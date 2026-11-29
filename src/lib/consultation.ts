@@ -38,12 +38,14 @@ export interface Orderable {
 /**
  * The lab's tests in use and the procedures a clinician does in the room, by
  * name, so one search finds both, each with its price. Imaging and the other
- * services stay out until a desk does them.
+ * services stay out until a desk does them. One already `picked` stays even
+ * once it is out of use, so its row can still be removed.
  */
-export function orderables(tests: readonly LabTest[], items: readonly PricedItem[]): Orderable[] {
+export function orderables(tests: readonly LabTest[], items: readonly PricedItem[], picked: ReadonlySet<string> = new Set()): Orderable[] {
+  const kept = tests.map(test => (picked.has(test.id) ? { ...test, isActive: true } : test));
   return [
-    ...offeredTests(tests, items).map(test => ({ kind: "test" as const, ...test })),
-    ...items.filter(item => item.category === "procedure" && item.isActive).map(item => ({ kind: "procedure" as const, id: item.id, name: item.name, priceCents: item.cashPriceCents })),
+    ...offeredTests(kept, items).map(test => ({ kind: "test" as const, ...test })),
+    ...items.filter(item => item.category === "procedure" && (item.isActive || picked.has(item.id))).map(item => ({ kind: "procedure" as const, id: item.id, name: item.name, priceCents: item.cashPriceCents })),
   ].sort((a, b) => a.name.localeCompare(b.name));
 }
 

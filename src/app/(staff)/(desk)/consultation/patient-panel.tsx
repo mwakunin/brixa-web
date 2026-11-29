@@ -665,7 +665,8 @@ function DiagnosisRow({ diagnosis, main, mainHeld, onMakeMain, onChanged }: {
           <span className="text-sm text-muted-foreground">{[diagnosis.rank === "principal" ? words.mainDiagnosis : words.otherDiagnosis, diagnosis.certainty === "confirmed" ? words.confirmed : words.notConfirmed].join(" · ")}</span>
         </span>
         <span className="flex flex-wrap gap-2">
-          {diagnosis.rank !== "principal" && <Button variant="quiet" disabled={busy || mainHeld} onClick={onMakeMain}>{main.kind === "no_answer" ? words.tryAgainShort : words.makeMain}</Button>}
+          {/* A change with no answer keeps its Try again, even once a fresh read shows it went through. */}
+          {(diagnosis.rank !== "principal" || main.kind === "no_answer") && <Button variant="quiet" disabled={busy || mainHeld} onClick={onMakeMain}>{main.kind === "no_answer" ? words.tryAgainShort : words.makeMain}</Button>}
           {diagnosis.certainty !== "confirmed" && <Button variant="quiet" aria-label={words.confirmWho(diagnosis.title)} disabled={busy || mainWaits} onClick={() => void run(confirm)}>{confirm.state.kind === "no_answer" ? words.tryAgainShort : words.confirm}</Button>}
           <Button variant="quiet" aria-label={words.ruleOutWho(diagnosis.title)} disabled={busy || mainWaits} onClick={() => void run(end)}>{end.state.kind === "no_answer" ? words.tryAgainShort : words.ruleOut}</Button>
         </span>
@@ -727,7 +728,7 @@ function Tests({ draft, ordered, held, onChange }: {
   const [find, setFind] = useState("");
   const tests = useLabTests();
   const prices = usePriceList();
-  const offered = tests.data && prices.data ? orderables(tests.data, prices.data) : null;
+  const offered = tests.data && prices.data ? orderables(tests.data, prices.data, new Set([...draft.picked, ...draft.procedures])) : null;
   const isPicked = (one: Orderable) => (one.kind === "test" ? draft.picked : draft.procedures).includes(one.id);
   const picked = (offered ?? []).filter(isPicked);
   const shown = offered && find.trim() ? testsMatching(offered, find).filter(one => !isPicked(one)).slice(0, 8) : [];

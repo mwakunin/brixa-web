@@ -154,6 +154,15 @@ describe("the tests and procedures the doctor can pick", () => {
 
     expect(orderables([test("t-fbc", "Full blood count", "i-fbc", false)], items)).toEqual([]);
   });
+
+  it("keep one already picked that is no longer in use, so the doctor can still remove it", () => {
+    const items = [item("i-old", "Old dressing", "procedure", 10_000, false), item("i-fbc", "Full blood count", "lab", 80_000)];
+
+    expect(orderables([test("t-fbc", "Full blood count", "i-fbc", false)], items, new Set(["i-old", "t-fbc"])).map(one => [one.kind, one.name])).toEqual([
+      ["test", "Full blood count"],
+      ["procedure", "Old dressing"],
+    ]);
+  });
 });
 
 const drug: Drug = { code: "AL-20-120-TAB", genericName: "Artemether/Lumefantrine", strength: "20 mg/120 mg", form: "Tablet", doseUnit: "tablet", route: "oral", controlledSchedule: null };
