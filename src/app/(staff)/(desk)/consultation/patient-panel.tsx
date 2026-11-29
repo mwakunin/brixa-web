@@ -150,6 +150,7 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
   const [medicineProblems, setMedicineProblems] = useState<MedicineProblems>({});
   const [doneNow, setDoneNow] = useState<string[]>([]);
   const main = useRef<HTMLButtonElement>(null);
+  const work = useRef<HTMLDivElement>(null);
 
   const order = useRepeatSafe<OrderBody, Order>(`order:${encounterId}`, async ({ key, body }, signal) =>
     unwrap(api.POST("/encounters/{id}/orders", { params: { path: { id: encounterId } }, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Order>);
@@ -170,6 +171,15 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
     if (problem?.kind === "no_answer")
       main.current?.focus();
   }, [problem?.kind]);
+
+  // What must be put right on a medicine is brought into view, and the keyboard taken to its field, as at triage.
+  useEffect(() => {
+    if (Object.keys(medicineProblems).length === 0)
+      return;
+    const first = work.current?.querySelector("[data-problem]");
+    first?.scrollIntoView({ block: "center" });
+    first?.parentElement?.querySelector<HTMLElement>("input, select, button")?.focus({ preventScroll: true });
+  }, [medicineProblems]);
 
   function changeNote(update: Partial<NoteDraft>) {
     setDraft(known => ({ ...known, note: { ...(known.note ?? note), ...update } }));
@@ -299,7 +309,8 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
           </p>
         )}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-5">
+      {/* Positioned, so a label kept for screen readers alone stays inside it and never makes the page scroll. */}
+      <div ref={work} className="relative flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-5">
         <div className="flex min-w-0 max-w-[1100px] flex-col gap-6">
           <div className="flex flex-col gap-1">
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
