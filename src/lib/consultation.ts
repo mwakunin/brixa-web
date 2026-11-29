@@ -1,0 +1,272 @@
+import type { paths } from "@/lib/api/schema";
+
+import { businessDate, printedDay } from "@/lib/dates";
+import { en } from "@/strings/en";
+
+/** The patient in front of the doctor (`GET /encounters/{id}/consultation`). */
+export type Consultation = paths["/encounters/{id}/consultation"]["get"]["responses"][200]["content"]["application/json"];
+export type Diagnosis = Consultation["diagnoses"][number];
+export type Order = Consultation["orders"][number];
+export type Note = Consultation["notes"][number];
+export type Vital = Consultation["vitals"][number];
+export type Allergy = Consultation["allergies"][number];
+
+/** A diagnosis found by name (`GET /icd-codes?q=`). */
+export type IcdCode = paths["/icd-codes"]["get"]["responses"][200]["content"]["application/json"]["codes"][number];
+/** A medicine found by name (`GET /drugs?q=`). */
+export type Drug = paths["/drugs"]["get"]["responses"][200]["content"]["application/json"]["drugs"][number];
+
+export type NoteBody = NonNullable<paths["/notes/{id}"]["put"]["requestBody"]>["content"]["application/json"];
+export type PrescriptionBody = NonNullable<paths["/encounters/{id}/prescriptions"]["post"]["requestBody"]>["content"]["application/json"];
+export type Frequency = PrescriptionBody["items"][number]["frequency"];
+
+const words = en.consultation;
+
+/** How many letters a search needs before it is sent, as the API asks. */
+export const SEARCH_FROM = 2;
+
+/** As long as the API takes each part of a note, and a medicine's instructions and reason. */
+export const LIMITS = { noteSection: 10_000, instructions: 200, reason: 200 } as const;
+
+/** The vital signs the header shows, in the mockup's order; blood pressure is its two readings as one. */
+const SHOWN_VITALS = ["temperature", "pulse", "respiratory_rate", "bp", "spo2", "weight", "height", "muac", "blood_glucose", "pain_score"] as const;
+type ShownVital = (typeof SHOWN_VITALS)[number];
+
+/** A number as a reading is said: no trailing zeros. */
+const said = (value: number) => String(Number(value.toFixed(2)));
+
+/**
+ * Today's vital signs as the header shows them: the latest standing reading
+ * of each, with its value in words, and blood pressure as upper / lower.
+ */
+export function vitalsShown(vitals: readonly Vital[]): { code: ShownVital; label: string; value: string }[] {
+  const latest = new Map<string, Vital>();
+  for (const vital of vitals) {
+    if (vital.enteredInError)
+      continue;
+    const known = latest.get(vital.code);
+    if (!known || vital.observedAt > known.observedAt)
+      latest.set(vital.code, vital);
+  }
+  const shown: { code: ShownVital; label: string; value: string }[] = [];
+  for (const code of SHOWN_VITALS) {
+    if (code === "bp") {
+      const upper = latest.get("bp_systolic");
+      const lower = latest.get("bp_diastolic");
+      if (upper && lower)
+        shown.push({ code, label: words.vitals.bp, value: words.vitalValues.bp(said(upper.value), said(lower.value)) });
+      continue;
+    }
+    const vital = latest.get(code);
+    if (vital)
+      shown.push({ code, label: words.vitals[code], value: words.vitalValues[code](said(vital.value)) });
+  }
+  return shown;
+}
+
+/** The allergies standing on record: those found, a standing "none known", or nobody has asked. */
+export function allergiesShown(allergies: readonly Allergy[]): { kind: "found"; lines: string[] } | { kind: "none_known" } | { kind: "not_asked" } {
+  const standing = allergies.filter(allergy => allergy.removedAt === null);
+  const found = standing.filter(allergy => allergy.category !== "none_known");
+  if (found.length > 0)
+    return { kind: "found", lines: found.map(allergy => (allergy.severity ? words.allergyWithSeverity(allergy.allergen ?? "", en.triage.severities[allergy.severity]) : allergy.allergen ?? "")) };
+  return standing.length > 0 ? { kind: "none_known" } : { kind: "not_asked" };
+}
+
+/** The last visit in one line: when, where, what was found and what was given. */
+export function lastVisitWords(last: Consultation["lastVisit"], today: string): string | null {
+  if (!last)
+    return null;
+  const when = printedDay(businessDate(new Date(last.startedAt)), today);
+  if (last.restricted)
+    return words.lastVisitRestricted(when);
+  const what = [last.diagnoses.join(", ").toLowerCase() || null, last.medicines.length > 0 ? words.given(last.medicines.join(", ").toLowerCase()) : null].filter(part => part !== null);
+  return words.lastVisit([when, last.clinic].filter(Boolean).join(", "), what.join(", "));
+}
+
+/** The doctor's note as typed: its four parts. */
+export interface NoteDraft {
+  presentingComplaint: string;
+  history: string;
+  examination: string;
+  plan: string;
+}
+
+export const NOTE_PARTS = ["presentingComplaint", "history", "examination", "plan"] as const;
+
+/** This doctor's own draft note on this visit, if they have begun one. */
+export function myDraft(notes: readonly Note[], membershipId: string): Note | null {
+  return notes.find(note => note.kind === "consultation" && note.status === "draft" && note.writtenBy.membershipId === membershipId && !note.enteredInError) ?? null;
+}
+
+/** The note to show: the draft as saved, else a new one that starts from the complaint taken at triage. */
+export function draftFrom(note: Note | null, complaint: string | null): NoteDraft {
+  if (note)
+    return { presentingComplaint: note.presentingComplaint ?? "", history: note.history ?? "", examination: note.examination ?? "", plan: note.plan ?? "" };
+  return { presentingComplaint: complaint ?? "", history: "", examination: "", plan: "" };
+}
+
+/** What a draft saves: each part as typed, trimmed; a blank part is left out. */
+export function noteBody(draft: NoteDraft): NoteBody {
+  return Object.fromEntries(NOTE_PARTS.map(part => [part, draft[part].trim()]).filter(([, text]) => text !== ""));
+}
+
+/** Whether two notes say the same, once trimmed. */
+export function sameNote(a: NoteDraft, b: NoteDraft): boolean {
+  return NOTE_PARTS.every(part => a[part].trim() === b[part].trim());
+}
+
+/** Whether the note says anything. */
+export function hasWords(draft: NoteDraft): boolean {
+  return NOTE_PARTS.some(part => draft[part].trim() !== "");
+}
+
+/** The lab tests ordered on this visit that the lab has not done: the patient has not been sent for them yet. */
+export function labNotSent(orders: readonly Order[]): Order["items"] {
+  return orders.flatMap(order => order.items.filter(item => item.kind === "lab" && item.status === "ordered"));
+}
+
+/** A medicine as the doctor sees it: "Artemether / lumefantrine 20 mg / 120 mg, tablet". */
+export function drugName(drug: Pick<Drug, "genericName" | "strength" | "form">): string {
+  return `${drug.genericName} ${drug.strength}, ${drug.form.toLowerCase()}`;
+}
+
+/** One medicine on the prescription, as typed. */
+export interface MedicineDraft {
+  /** This line's own id on the screen, as one drug may be written twice. */
+  line: string;
+  drug: Drug;
+  doseAmount: string;
+  frequency: Frequency | null;
+  days: string;
+  /** Only when needed (prn): how many to give in all. */
+  quantity: string;
+  instructions: string;
+  /** Asked for once the API finds an allergy to it. */
+  allergyOverride: string | null;
+}
+
+export type MedicineField = "doseAmount" | "frequency" | "days" | "quantity" | "allergyOverride";
+export type MedicineProblems = Record<string, Partial<Record<MedicineField, string>>>;
+
+/** A dose or quantity as typed, as the API takes it: digits, with a decimal point or comma. */
+function decimal(typed: string): string | null {
+  const text = typed.trim().replace(",", ".");
+  return /^\d+(?:\.\d+)?$/.test(text) && Number(text) > 0 ? text : null;
+}
+
+/** The prescription to send for the medicines as typed, or what must be put right first. */
+export function prescriptionBody(lines: readonly MedicineDraft[]): { ok: true; body: PrescriptionBody } | { ok: false; problems: MedicineProblems } {
+  const problems: MedicineProblems = {};
+  const items: PrescriptionBody["items"] = [];
+  for (const line of lines) {
+    const found: Partial<Record<MedicineField, string>> = {};
+    const dose = decimal(line.doseAmount);
+    if (dose === null)
+      found.doseAmount = words.problems.dose;
+    if (line.frequency === null)
+      found.frequency = words.problems.frequency;
+    const days = /^\d+$/.test(line.days.trim()) ? Number(line.days.trim()) : null;
+    const regular = line.frequency !== null && line.frequency !== "stat" && line.frequency !== "prn";
+    if (regular && (days === null || days < 1 || days > 365))
+      found.days = words.problems.days;
+    const quantity = decimal(line.quantity);
+    if (line.frequency === "prn" && quantity === null)
+      found.quantity = words.problems.quantity;
+    if (line.allergyOverride !== null && line.allergyOverride.trim().length < 3)
+      found.allergyOverride = words.problems.reason;
+    if (Object.keys(found).length > 0 || dose === null || line.frequency === null) {
+      problems[line.line] = found;
+      continue;
+    }
+    const instructions = line.instructions.trim();
+    items.push({
+      drugCode: line.drug.code,
+      doseAmount: dose,
+      frequency: line.frequency,
+      ...(line.frequency !== "stat" && days !== null ? { durationDays: days } : {}),
+      ...(line.frequency === "prn" && quantity !== null ? { quantity } : {}),
+      ...(instructions ? { instructions } : {}),
+      ...(line.allergyOverride !== null ? { allergyOverride: line.allergyOverride.trim() } : {}),
+    });
+  }
+  return Object.keys(problems).length > 0 ? { ok: false, problems } : { ok: true, body: { items } };
+}
+
+/**
+ * The medicine field a refused prescription's 422 names (`items.0.doseAmount`),
+ * by its place in what was sent, with the problem in our words. None for a
+ * path the screen has no field for.
+ */
+export function medicineFieldProblem(path: string, lines: readonly MedicineDraft[]): { line: string; field: MedicineField; problem: string } | null {
+  const [first, index, field] = path.split(".");
+  const line = first === "items" && /^\d+$/.test(index ?? "") ? lines[Number(index)] : undefined;
+  if (!line)
+    return null;
+  const fields: Partial<Record<string, MedicineField>> = { doseAmount: "doseAmount", durationDays: "days", quantity: "quantity", frequency: "frequency", allergyOverride: "allergyOverride" };
+  const named = field ? fields[field] : undefined;
+  // Too many to give, for a medicine taken regularly, is put right in its days.
+  const mapped = named === "quantity" && line.frequency !== "prn" ? "days" : named;
+  return mapped ? { line: line.line, field: mapped, problem: words.notAccepted[mapped] } : null;
+}
+
+/**
+ * What the doctor's one dark button does, from what is on the screen:
+ * - tests picked: order them (and the medicines written, if any), and send
+ *   the patient to the lab, to come back with the results;
+ * - tests ordered but the patient not sent: send them to the lab;
+ * - medicines written: prescribe, sign the note, and send them to the pharmacy;
+ * - else: sign the note, if there is one, and finish with them.
+ * A step that was done is not done again: what it made shows on the screen.
+ */
+export type Send
+  = | { kind: "lab"; tests: number; prescribe: boolean }
+    | { kind: "to_lab"; prescribe: boolean }
+    | { kind: "pharmacy"; sign: boolean }
+    | { kind: "finish"; sign: boolean };
+
+export function sendFor(on: { picked: number; notSent: number; medicines: number; noteHasWords: boolean }): Send {
+  const prescribe = on.medicines > 0;
+  if (on.picked > 0)
+    return { kind: "lab", tests: on.picked, prescribe };
+  if (on.notSent > 0)
+    return { kind: "to_lab", prescribe };
+  if (prescribe)
+    return { kind: "pharmacy", sign: on.noteHasWords };
+  return { kind: "finish", sign: on.noteHasWords };
+}
+
+/** The button's words for what it does, naming the patient. */
+export function sendLabel(send: Send, name: string): string {
+  switch (send.kind) {
+    case "lab":
+      return send.prescribe ? words.send.labPrescribe(send.tests, name) : words.send.lab(send.tests, name);
+    case "to_lab":
+      return send.prescribe ? words.send.toLabPrescribe(name) : words.send.toLab(name);
+    case "pharmacy":
+      return send.sign ? words.send.pharmacySign(name) : words.send.pharmacy(name);
+    case "finish":
+      return send.sign ? words.send.finishSign(name) : words.send.finish(name);
+  }
+}
+
+/** The label of a medicine's dose, in its dose unit: "Tablets each time", "mL each time". */
+export function doseLabel(unit: string): string {
+  const counted = /^[a-z]+$/.test(unit);
+  return words.doseEach(counted ? `${unit.charAt(0).toUpperCase()}${unit.slice(1)}s` : unit);
+}
+
+/**
+ * The word a medicine search sends: the first typed. The API matches words
+ * against the medicine's name alone, so "paracetamol 500" would find
+ * nothing; the rest narrow what it gives here (`drugsMatching`).
+ */
+export function drugSearchWord(typed: string): string {
+  return typed.trim().split(/\s+/)[0] ?? "";
+}
+
+/** The medicines whose name, strength and form hold every word typed, in any order and any case. */
+export function drugsMatching(drugs: readonly Drug[], typed: string): Drug[] {
+  const wanted = typed.toLowerCase().split(/\s+/).filter(Boolean);
+  return drugs.filter(drug => wanted.every(word => `${drug.genericName} ${drug.strength} ${drug.form}`.toLowerCase().includes(word)));
+}

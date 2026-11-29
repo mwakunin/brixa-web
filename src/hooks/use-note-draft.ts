@@ -1,0 +1,139 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import type { Note, NoteBody, NoteDraft } from "@/lib/consultation";
+
+import { changeConsultation } from "@/hooks/use-consultation";
+import { api } from "@/lib/api/client";
+import { failureText, unwrap } from "@/lib/api/refusal";
+import { ANSWER_WAIT_MS, IDEMPOTENCY_HEADER, noAnswer, toSend } from "@/lib/api/repeat-safe";
+import { draftFrom, hasWords, noteBody, sameNote } from "@/lib/consultation";
+
+/** How long after the typing pauses the draft is saved, and how soon a save with no answer is tried again. */
+const SAVE_AFTER_MS = 2_000;
+const RETRY_AFTER_MS = 10_000;
+
+type CreateBody = NoteBody & { kind: "consultation" };
+
+/**
+ * A first save still waiting for its answer, by visit, kept beyond the
+ * screen that sent it: it is sent again under its key, as it was sent, until
+ * one comes, so a dropped connection never makes two drafts (CLAUDE.md §3).
+ */
+const pendingCreates = new Map<string, { key: string; body: CreateBody }>();
+
+/** Where the doctor's draft stands: saved (when, if ever), being saved, or not saved and why. */
+export type NoteSaving
+  = | { kind: "saved"; at: string | null }
+    | { kind: "saving" }
+    | { kind: "unsaved"; why: string; noAnswer: boolean };
+
+function upsert(notes: readonly Note[], note: Note): Note[] {
+  return notes.some(known => known.id === note.id) ? notes.map(known => (known.id === note.id ? note : known)) : [...notes, note];
+}
+
+/**
+ * Saves the doctor's draft note as they type: the first save makes the draft
+ * (`POST /encounters/{id}/notes`), and each later one replaces its words
+ * (`PUT /notes/{id}`), once the typing has paused. Typing never waits on a
+ * save: the words stay on the screen whatever the connection does.
+ *
+ * A replacement is safe to send again with new words under a new key, as
+ * the last one sent wins. The first save is not: it waits for its answer
+ * under one key, and only then are the newer words sent.
+ *
+ * `flush` saves what is typed now, for the main button to sign it.
+ */
+export function useNoteDraft({ encounterId, saved, start, draft }: {
+  encounterId: string;
+  /** The draft as the API has it, if there is one. */
+  saved: Note | null;
+  /** What a new note starts from, so opening the patient saves nothing. */
+  start: NoteDraft;
+  draft: NoteDraft;
+}) {
+  const queryClient = useQueryClient();
+  const [status, setStatus] = useState<NoteSaving>({ kind: "saved", at: saved?.updatedAt ?? null });
+  const draftNow = useRef(draft);
+  const savedNow = useRef(saved);
+  const running = useRef<Promise<Note | null> | null>(null);
+  useEffect(() => {
+    draftNow.current = draft;
+    savedNow.current = saved;
+  }, [draft, saved]);
+
+  const save = useCallback(async (): Promise<Note | null> => {
+    if (running.current)
+      return running.current;
+    const run = (async () => {
+      setStatus({ kind: "saving" });
+      try {
+        let note = savedNow.current;
+        if (!note) {
+          const pending = pendingCreates.get(encounterId) ?? { ...toSend<CreateBody>(null, { kind: "consultation", ...noteBody(draftNow.current) }) };
+          pendingCreates.set(encounterId, pending);
+          try {
+            note = await unwrap(api.POST("/encounters/{id}/notes", { params: { path: { id: encounterId } }, body: pending.body, headers: { [IDEMPOTENCY_HEADER]: pending.key }, signal: AbortSignal.timeout(ANSWER_WAIT_MS) })) as Note;
+          }
+          catch (error) {
+            // An answer, done or refused, ends the first save; none keeps it waiting under its key.
+            if (!noAnswer(error))
+              pendingCreates.delete(encounterId);
+            throw error;
+          }
+          pendingCreates.delete(encounterId);
+          const made = note;
+          savedNow.current = made;
+          changeConsultation(queryClient, encounterId, known => ({ ...known, notes: upsert(known.notes, made) }));
+        }
+        const words = draftNow.current;
+        if (!sameNote(words, draftFrom(note, null))) {
+          const id = note.id;
+          note = await unwrap(api.PUT("/notes/{id}", { params: { path: { id } }, body: noteBody(words), headers: { [IDEMPOTENCY_HEADER]: toSend(null, null).key }, signal: AbortSignal.timeout(ANSWER_WAIT_MS) })) as Note;
+          const replaced = note;
+          savedNow.current = replaced;
+          changeConsultation(queryClient, encounterId, known => ({ ...known, notes: upsert(known.notes, replaced) }));
+        }
+        setStatus({ kind: "saved", at: note.updatedAt });
+        return note;
+      }
+      catch (error) {
+        setStatus({ kind: "unsaved", why: failureText(error), noAnswer: noAnswer(error) });
+        return null;
+      }
+    })();
+    running.current = run;
+    try {
+      return await run;
+    }
+    finally {
+      running.current = null;
+    }
+  }, [encounterId, queryClient]);
+
+  // What the API has differs from what is typed: a new note once it differs from where it started, else the saved words.
+  const unsaved = saved ? !sameNote(draft, draftFrom(saved, null)) : !sameNote(draft, start) && hasWords(draft);
+  // Saved once the typing pauses; tried again a little later while the last save failed.
+  useEffect(() => {
+    if (!unsaved && !pendingCreates.has(encounterId))
+      return;
+    const timer = setTimeout(() => void save(), status.kind === "unsaved" ? RETRY_AFTER_MS : SAVE_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [draft, unsaved, status.kind, encounterId, save]);
+
+  /** Saves the words typed now, if there are any to save: the note to sign, or null if it could not be saved (`status` says why). */
+  const flush = useCallback(async (): Promise<Note | null> => {
+    await running.current;
+    const note = savedNow.current;
+    const words = draftNow.current;
+    if (note && sameNote(words, draftFrom(note, null)))
+      return note;
+    if (!note && !hasWords(words))
+      return null;
+    return save();
+  }, [save]);
+
+  return { status, flush };
+}

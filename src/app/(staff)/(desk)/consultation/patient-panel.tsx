@@ -1,0 +1,623 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useId, useRef, useState } from "react";
+
+import type { paths } from "@/lib/api/schema";
+import type { Consultation, Diagnosis, MedicineDraft, MedicineProblems, Note, NoteDraft, Order, PrescriptionBody } from "@/lib/consultation";
+import type { QueueEntry } from "@/lib/triage";
+
+import { useWorking } from "@/components/facility-gate";
+import { TextField } from "@/components/text-field";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { changeConsultation, consultationKey, useConsultation, useIcdCodes } from "@/hooks/use-consultation";
+import { useDebounced } from "@/hooks/use-debounced";
+import { useLabTests, usePriceList } from "@/hooks/use-desk";
+import { type NoteSaving, useNoteDraft } from "@/hooks/use-note-draft";
+import { useRepeatSafe } from "@/hooks/use-repeat-safe";
+import { api } from "@/lib/api/client";
+import { ApiError, failureText, unwrap } from "@/lib/api/refusal";
+import { IDEMPOTENCY_HEADER, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
+import {
+  allergiesShown,
+  draftFrom,
+  hasWords,
+  labNotSent,
+  lastVisitWords,
+  medicineFieldProblem,
+  myDraft,
+  NOTE_PARTS,
+  LIMITS as NOTE_LIMITS,
+  prescriptionBody,
+  SEARCH_FROM,
+  sendFor,
+  sendLabel,
+  vitalsShown,
+} from "@/lib/consultation";
+import { businessDate, clockTime } from "@/lib/dates";
+import { formatKes } from "@/lib/money";
+import { ageWords } from "@/lib/triage";
+import { offeredTests, testsMatching } from "@/lib/walk-in";
+import { en } from "@/strings/en";
+
+import { AllergyForm } from "./allergy-form";
+import { Prescription } from "./prescription";
+
+const words = en.consultation;
+
+type OrderBody = NonNullable<paths["/encounters/{id}/orders"]["post"]["requestBody"]>["content"]["application/json"];
+type Finished = paths["/queue-entries/{id}/finish"]["post"]["responses"][200]["content"]["application/json"];
+
+/** What the doctor has picked and typed for one patient, kept by the desk while they see others. */
+export interface ConsultDraft {
+  /** The note as typed; null is the note as the API has it. */
+  note: NoteDraft | null;
+  /** The lab tests picked, by id, not yet ordered. */
+  picked: string[];
+  urgent: boolean;
+  medicines: MedicineDraft[];
+  /** Whether the prescription is open. */
+  prescribing: boolean;
+}
+
+export const emptyConsult: ConsultDraft = { note: null, picked: [], urgent: false, medicines: [], prescribing: false };
+
+/** A patient sent on: what their Done says. */
+export interface Sent {
+  entryId: string;
+  name: string;
+  kind: "lab" | "pharmacy" | "finish";
+  prescription: string | null;
+  savedAt: string;
+}
+
+function Shell({ children }: { children: React.ReactNode }) {
+  return <section aria-label={words.patient} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">{children}</section>;
+}
+
+function NameLine({ name, details }: { name: string; details: string }) {
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+      <h1 className="text-name font-bold">{name}</h1>
+      <span className="text-lg text-secondary-foreground">{details}</span>
+    </div>
+  );
+}
+
+/**
+ * The patient with the doctor: who they are and what triage found, pinned
+ * at the top; the note, the diagnoses, the tests and the prescription, which
+ * scroll; and one dark button that sends them on, pinned at the bottom.
+ * Everything comes from one read of the consultation, audited once.
+ */
+export function PatientPanel({ entry, draft, setDraft, onSent }: {
+  entry: QueueEntry;
+  draft: ConsultDraft;
+  setDraft: (update: (known: ConsultDraft) => ConsultDraft) => void;
+  onSent: (sent: Sent) => void;
+}) {
+  const consultation = useConsultation(entry.encounterId);
+  const details = [entry.patient.opNumber, entry.patient.sex ? en.patients.sex[entry.patient.sex] : en.triage.sexNotKnown, ageWords(entry.patient.ageYears)].filter(Boolean).join(" · ");
+  if (!consultation.data) {
+    return (
+      <Shell>
+        <div className="flex-none border-b border-secondary px-6 py-3.5"><NameLine name={entry.patient.name} details={details} /></div>
+        <div className="flex flex-1 flex-col gap-3 px-6 py-5">
+          {consultation.isError
+            ? (
+                <Alert variant="problem">
+                  <AlertDescription>{words.readFailed(failureText(consultation.error))}</AlertDescription>
+                  <Button variant="link" className="self-start" onClick={() => void consultation.refetch()}>{en.errors.tryAgain}</Button>
+                </Alert>
+              )
+            : <p role="status" className="text-muted-foreground">{words.opening}</p>}
+        </div>
+      </Shell>
+    );
+  }
+  return <Consult entry={entry} details={details} consultation={consultation.data} draft={draft} setDraft={setDraft} onSent={onSent} />;
+}
+
+/** The problem a step met, beside the main button: none, no answer yet (Try again), or a refusal in the API's words. */
+function stepProblem(states: WriteState<unknown, unknown>[]): WriteState<unknown, unknown> | null {
+  return states.find(state => state.kind === "no_answer") ?? states.find(state => state.kind === "refused") ?? null;
+}
+
+function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
+  entry: QueueEntry;
+  details: string;
+  consultation: Consultation;
+  draft: ConsultDraft;
+  setDraft: (update: (known: ConsultDraft) => ConsultDraft) => void;
+  onSent: (sent: Sent) => void;
+}) {
+  const { facility } = useWorking();
+  const queryClient = useQueryClient();
+  const encounterId = entry.encounterId;
+  const name = entry.patient.name;
+  const today = businessDate();
+  const complaint = consultation.complaint?.text ?? null;
+  const mine = myDraft(consultation.notes, facility.membershipId);
+  const start = draftFrom(null, complaint);
+  const note = draft.note ?? draftFrom(mine, complaint);
+  const saving = useNoteDraft({ encounterId, saved: mine, start, draft: note });
+  const notSent = labNotSent(consultation.orders);
+  const send = sendFor({ picked: draft.picked.length, notSent: notSent.length, medicines: draft.medicines.length, noteHasWords: hasWords(note) });
+  const allergies = allergiesShown(consultation.allergies);
+  const allergyWords = allergies.kind === "found" ? allergies.lines.join(", ") : allergies.kind === "none_known" ? words.noneKnown : words.notAsked;
+  const [recording, setRecording] = useState(false);
+  const [medicineProblems, setMedicineProblems] = useState<MedicineProblems>({});
+  const [doneNow, setDoneNow] = useState<string[]>([]);
+  const main = useRef<HTMLButtonElement>(null);
+
+  const order = useRepeatSafe<OrderBody, Order>(`order:${encounterId}`, async ({ key, body }, signal) =>
+    unwrap(api.POST("/encounters/{id}/orders", { params: { path: { id: encounterId } }, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Order>);
+  const prescribe = useRepeatSafe<PrescriptionBody, Order>(`prescribe:${encounterId}`, async ({ key, body }, signal) =>
+    unwrap(api.POST("/encounters/{id}/prescriptions", { params: { path: { id: encounterId } }, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Order>);
+  const sign = useRepeatSafe<{ noteId: string }, Note>(`sign:${encounterId}`, async ({ key, body }, signal) =>
+    unwrap(api.POST("/notes/{id}/sign", { params: { path: { id: body.noteId } }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Note>);
+  const finish = useRepeatSafe<{ entryId: string }, Finished>(`finish:${entry.entryId}`, async ({ key, body }, signal) =>
+    unwrap(api.POST("/queue-entries/{id}/finish", { params: { path: { id: body.entryId } }, body: {}, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
+  const steps = [order.state, prescribe.state, sign.state, finish.state] as WriteState<unknown, unknown>[];
+  const sending = steps.some(state => state.kind === "sending");
+  // While a step waits for its answer, what it sent is held as sent: the tests and medicines cannot change.
+  const held = waitingIn(order.state) !== null || waitingIn(prescribe.state) !== null;
+  const problem = stepProblem(steps);
+
+  // The button that pressed may be gone once an answer comes: the main one takes the keyboard's place.
+  useEffect(() => {
+    if (problem?.kind === "no_answer")
+      main.current?.focus();
+  }, [problem?.kind]);
+
+  function changeNote(update: Partial<NoteDraft>) {
+    setDraft(known => ({ ...known, note: { ...(known.note ?? note), ...update } }));
+  }
+
+  /** Sends the patient on, one step after another; a step done is shown as done and not done again. */
+  async function press() {
+    setDoneNow([]);
+    setMedicineProblems({});
+    const done: string[] = [];
+    const stop = () => setDoneNow(done);
+    const prescribing = draft.medicines.length > 0;
+    let prescription: PrescriptionBody | null = null;
+    if (prescribing) {
+      const waiting = waitingIn(prescribe.state);
+      const result = waiting ? { ok: true as const, body: waiting.body } : prescriptionBody(draft.medicines);
+      if (!result.ok) {
+        setMedicineProblems(result.problems);
+        return;
+      }
+      prescription = result.body;
+    }
+    // What is typed is saved first: the patient's panel goes once they are sent on.
+    if (hasWords(note) || mine) {
+      const saved = await saving.flush();
+      if (!saved && hasWords(note))
+        return stop();
+    }
+    if (send.kind === "lab") {
+      const tests = draft.picked.length;
+      const ended = await order.press(waitingIn(order.state)?.body ?? { urgency: draft.urgent ? "urgent" : "routine", items: draft.picked.map(labTestId => ({ labTestId })) });
+      if (ended.kind !== "done")
+        return stop();
+      const placed = ended.result;
+      changeConsultation(queryClient, encounterId, known => ({ ...known, orders: [...known.orders, placed] }));
+      setDraft(known => ({ ...known, picked: [], urgent: false }));
+      done.push(words.doneSteps.ordered(tests));
+    }
+    let number: string | null = null;
+    if (prescription) {
+      const ended = await prescribe.press(prescription);
+      if (ended.kind === "refused") {
+        refusedMedicines(ended.error);
+        return stop();
+      }
+      if (ended.kind !== "done")
+        return stop();
+      const written = ended.result;
+      changeConsultation(queryClient, encounterId, known => ({ ...known, orders: [...known.orders, written] }));
+      setDraft(known => ({ ...known, medicines: [], prescribing: false }));
+      number = written.prescription?.number ?? null;
+      done.push(number ? words.doneSteps.prescribedAs(number) : words.doneSteps.prescribed);
+    }
+    if (send.kind === "pharmacy" || send.kind === "finish") {
+      const current = myDraft(queryClient.getQueryData<Consultation>(consultationKey(encounterId))?.notes ?? [], facility.membershipId);
+      if (current) {
+        const ended = await sign.press({ noteId: current.id });
+        if (ended.kind !== "done")
+          return stop();
+        const signed = ended.result;
+        changeConsultation(queryClient, encounterId, known => ({ ...known, notes: known.notes.map(known => (known.id === signed.id ? signed : known)) }));
+        done.push(words.doneSteps.signed);
+      }
+    }
+    const ended = await finish.press({ entryId: entry.entryId });
+    if (ended.kind !== "done")
+      return stop();
+    onSent({
+      entryId: entry.entryId,
+      name,
+      kind: send.kind === "lab" || send.kind === "to_lab" ? "lab" : prescribing ? "pharmacy" : "finish",
+      prescription: number,
+      savedAt: ended.result.finished.endedAt ? clockTime(new Date(ended.result.finished.endedAt)) : clockTime(new Date()),
+    });
+  }
+
+  /** A refused prescription: an allergy asks for a reason on its medicine; a field the API names shows at that field. */
+  function refusedMedicines(error: unknown) {
+    if (!(error instanceof ApiError))
+      return;
+    const refusal = error.refusal;
+    if (refusal.kind === "refused" && refusal.code === "drug_allergy") {
+      const codes = new Set((Array.isArray(refusal.fields.allergies) ? refusal.fields.allergies : []).map(match => (match as { drugCode?: unknown }).drugCode));
+      setDraft(known => ({ ...known, medicines: known.medicines.map(line => (codes.has(line.drug.code) && line.allergyOverride === null ? { ...line, allergyOverride: "" } : line)) }));
+      return;
+    }
+    if (refusal.kind === "invalid") {
+      const found: MedicineProblems = {};
+      for (const issue of refusal.issues) {
+        const at = medicineFieldProblem(issue.path, draft.medicines);
+        if (at)
+          found[at.line] = { ...found[at.line], [at.field]: at.problem };
+      }
+      setMedicineProblems(found);
+    }
+  }
+
+  const label = sendLabel(send, name);
+  const mainLabel = sending ? words.sending : problem?.kind === "no_answer" ? words.tryAgain(label) : label;
+  const triaged = consultation.complaint ?? consultation.vitals.find(vital => !vital.enteredInError) ?? null;
+  const prescriptions = consultation.orders.filter(written => written.prescription !== null);
+  const lastVisit = lastVisitWords(consultation.lastVisit, today);
+
+  return (
+    <Shell>
+      <div className="flex flex-none flex-col gap-2 border-b border-secondary px-6 py-3.5">
+        <NameLine name={name} details={details} />
+        <div className="flex flex-wrap gap-x-5 gap-y-1 text-secondary-foreground">
+          <span>
+            {words.allergiesLabel}
+            {" "}
+            <strong className="text-foreground">{allergyWords}</strong>
+          </span>
+          {vitalsShown(consultation.vitals).map(vital => (
+            <span key={vital.code}>
+              {vital.label}
+              {" "}
+              <strong className="text-foreground">{vital.value}</strong>
+            </span>
+          ))}
+        </div>
+        {complaint && (
+          <p>
+            <span className="text-secondary-foreground">{words.todaysComplaint}</span>
+            {" "}
+            <strong>{complaint}</strong>
+          </p>
+        )}
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-5">
+        <div className="flex min-w-0 max-w-[1100px] flex-col gap-6">
+          <div className="flex flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+              {lastVisit ? <span>{lastVisit}</span> : <span className="text-secondary-foreground">{words.firstVisit}</span>}
+              {!recording && <Button variant="quiet" onClick={() => setRecording(true)}>{words.recordAllergy}</Button>}
+            </div>
+            {triaged && <p className="text-sm text-muted-foreground">{words.takenAtTriage(clockTime(new Date("recordedAt" in triaged ? triaged.recordedAt : triaged.observedAt)), triaged.recordedBy.name)}</p>}
+            {consultation.restricted.length > 0 && <p className="text-sm text-muted-foreground">{words.restricted(consultation.restricted.length)}</p>}
+          </div>
+          {recording && <AllergyForm patientId={entry.patient.id} encounterId={encounterId} onDone={() => setRecording(false)} />}
+          <NoteSection name={name} note={note} saving={saving.status} signed={consultation.notes.filter(written => written.status === "signed" && written.kind === "consultation")} onChange={changeNote} />
+          <Diagnoses encounterId={encounterId} diagnoses={consultation.diagnoses} />
+          <Tests
+            draft={draft}
+            ordered={consultation.orders.filter(placed => placed.prescription === null)}
+            held={held}
+            onChange={update => setDraft(known => ({ ...known, ...update(known) }))}
+          />
+          {(draft.prescribing || draft.medicines.length > 0 || prescriptions.length > 0) && (
+            <Prescription
+              lines={draft.medicines}
+              onChange={update => setDraft(known => ({ ...known, medicines: update(known.medicines) }))}
+              problems={medicineProblems}
+              held={held}
+              allergies={allergyWords}
+              written={prescriptions}
+            />
+          )}
+          <details className="border-t border-secondary pt-1">
+            <summary className="flex min-h-11 cursor-pointer items-center font-semibold text-link">{words.howItWorks}</summary>
+            <div className="flex flex-col gap-2 pb-2 text-secondary-foreground">
+              <p>{words.howTests}</p>
+              <p>{words.howNote}</p>
+              <p>{words.howPrescription}</p>
+            </div>
+          </details>
+        </div>
+      </div>
+      <div className="flex flex-none flex-col gap-2 border-t border-border bg-card px-6 py-3.5 shadow-[0_-6px_16px_rgba(15,23,42,0.06)]">
+        {problem?.kind === "no_answer" && (
+          <Alert variant="problem">
+            <AlertTitle>{en.writes.noAnswerTitle}</AlertTitle>
+            <AlertDescription>{en.writes.noAnswer}</AlertDescription>
+          </Alert>
+        )}
+        {problem?.kind === "refused" && (
+          <Alert variant="problem">
+            <AlertTitle>{words.notSent(name)}</AlertTitle>
+            <AlertDescription>{[failureText(problem.error), ...doneNow].join(" ")}</AlertDescription>
+          </Alert>
+        )}
+        {!problem && saving.status.kind === "unsaved" && doneNow.length === 0 && hasWords(note) && (
+          <Alert variant="problem">
+            <AlertTitle>{words.noteNotSaved}</AlertTitle>
+            <AlertDescription>{saving.status.why}</AlertDescription>
+          </Alert>
+        )}
+        <div className="flex flex-wrap gap-3">
+          <Button ref={main} className="flex-[1_1_300px]" disabled={sending} onClick={() => void press()}>{mainLabel}</Button>
+          {!draft.prescribing && draft.medicines.length === 0 && (
+            <Button variant="second" className="flex-[0_1_260px]" disabled={sending} onClick={() => setDraft(known => ({ ...known, prescribing: true }))}>{words.writePrescription}</Button>
+          )}
+        </div>
+        <p className="text-sm text-muted-foreground">{send.kind === "lab" ? words.underLab(name) : send.kind === "pharmacy" ? words.underPharmacy : send.kind === "to_lab" ? words.underToLab(name) : words.underFinish}</p>
+      </div>
+    </Shell>
+  );
+}
+
+/** The doctor's note: four parts, saved as a draft while typed, and signed when the patient leaves the doctor. */
+function NoteSection({ name, note, saving, signed, onChange }: {
+  name: string;
+  note: NoteDraft;
+  saving: NoteSaving;
+  signed: Note[];
+  onChange: (update: Partial<NoteDraft>) => void;
+}) {
+  const headingId = useId();
+  const labels: Record<(typeof NOTE_PARTS)[number], string> = { presentingComplaint: words.notePart.presentingComplaint(name), history: words.notePart.history, examination: words.notePart.examination, plan: words.notePart.plan };
+  return (
+    <section aria-labelledby={headingId} className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h2 id={headingId} className="text-lg font-semibold">{words.yourNote}</h2>
+        <span role="status" className="text-sm text-muted-foreground">
+          {saving.kind === "saving" ? words.noteSaving : saving.kind === "unsaved" ? (saving.noAnswer ? words.noteNoAnswer : words.noteRefused) : saving.at ? words.noteSavedAt(clockTime(new Date(saving.at))) : words.noteNotStarted}
+        </span>
+      </div>
+      {signed.map(written => (
+        <div key={written.id} className="flex flex-col gap-1 rounded-lg border border-border bg-muted px-3.5 py-2.5">
+          <span className="text-sm font-semibold">{words.signedBy(written.writtenBy.name, clockTime(new Date(written.signedAt ?? written.updatedAt)))}</span>
+          {NOTE_PARTS.map(part => written[part] && <p key={part}><span className="text-secondary-foreground">{`${labels[part]}: `}</span>{written[part]}</p>)}
+        </div>
+      ))}
+      <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
+        {NOTE_PARTS.map(part => (
+          <NotePart key={part} label={labels[part]} value={note[part]} onChange={value => onChange({ [part]: value })} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function NotePart({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  const id = useId();
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <label htmlFor={id} className="font-semibold">{label}</label>
+      <textarea id={id} rows={3} maxLength={NOTE_LIMITS.noteSection} value={value} onChange={event => onChange(event.target.value)} className="min-w-0 resize-y rounded-lg border border-input bg-card px-3 py-2.5 text-base text-foreground" />
+    </div>
+  );
+}
+
+/**
+ * The diagnoses, found by name with no codes shown (`GET /icd-codes?q=`).
+ * One is recorded as soon as it is picked, as not confirmed yet; the first
+ * is the main one. Each can then be confirmed, ruled out, or made the main one.
+ */
+function Diagnoses({ encounterId, diagnoses }: { encounterId: string; diagnoses: Diagnosis[] }) {
+  const queryClient = useQueryClient();
+  const [find, setFind] = useState("");
+  const typed = useDebounced(find, 300);
+  const codes = useIcdCodes(typed);
+  const standing = diagnoses.filter(diagnosis => diagnosis.endedAt === null);
+  const ended = diagnoses.filter(diagnosis => diagnosis.endedAt !== null);
+  const shown = find.trim().length >= SEARCH_FROM ? (codes.data ?? []).filter(code => !standing.some(diagnosis => diagnosis.code === code.code)).slice(0, 8) : [];
+  const add = useRepeatSafe<{ code: string; certainty: "provisional"; principal?: boolean }, Diagnosis>(`diagnose:${encounterId}`, async ({ key, body }, signal) =>
+    unwrap(api.POST("/encounters/{id}/diagnoses", { params: { path: { id: encounterId } }, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Diagnosis>);
+  const waiting = waitingIn(add.state);
+
+  function put(diagnosis: Diagnosis) {
+    changeConsultation(queryClient, encounterId, known => ({
+      ...known,
+      diagnoses: [
+        ...known.diagnoses.filter(known => known.id !== diagnosis.id).map(known => (diagnosis.rank === "principal" && known.rank === "principal" ? { ...known, rank: "secondary" as const } : known)),
+        diagnosis,
+      ].sort((a, b) => Number(a.endedAt !== null) - Number(b.endedAt !== null) || Number(a.rank !== "principal") - Number(b.rank !== "principal")),
+    }));
+  }
+
+  async function pick(code: string) {
+    const ended = await add.press(waiting?.body ?? { code, certainty: "provisional", ...(standing.length === 0 ? { principal: true } : {}) });
+    if (ended.kind === "done") {
+      put(ended.result);
+      setFind("");
+    }
+  }
+
+  return (
+    <section className="flex flex-col gap-2.5 border-t border-secondary pt-5">
+      <TextField
+        label={words.diagnosis}
+        labelClassName="text-lg"
+        type="search"
+        autoComplete="off"
+        placeholder={words.findDiagnosisHint}
+        value={find}
+        disabled={waiting !== null}
+        onChange={event => setFind(event.target.value)}
+        inputClassName="h-[52px]"
+      />
+      {codes.isError && <p role="alert" className="text-sm font-semibold text-problem-foreground">{words.searchFailed(failureText(codes.error))}</p>}
+      {find.trim().length >= SEARCH_FROM && codes.data && shown.length === 0 && <p className="text-secondary-foreground">{words.noDiagnosis}</p>}
+      {(shown.length > 0 || waiting) && (
+        <ul aria-label={words.diagnosesFound} className="flex flex-col gap-1">
+          {shown.map(code => (
+            <li key={code.code}>
+              <button type="button" disabled={add.state.kind === "sending" || (waiting !== null && waiting.body.code !== code.code)} onClick={() => void pick(code.code)} className="flex min-h-11 w-full items-center rounded-lg border border-border px-3.5 text-left hover:bg-muted disabled:opacity-60">
+                {code.title}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <WriteProblem state={add.state} tryAgain={waiting ? () => void pick(waiting.body.code) : null} />
+      {standing.map(diagnosis => <DiagnosisRow key={diagnosis.id} diagnosis={diagnosis} onChanged={put} />)}
+      {ended.length > 0 && <p className="text-sm text-muted-foreground">{words.ruledOut(ended.map(diagnosis => diagnosis.title).join(", "))}</p>}
+    </section>
+  );
+}
+
+function DiagnosisRow({ diagnosis, onChanged }: { diagnosis: Diagnosis; onChanged: (diagnosis: Diagnosis) => void }) {
+  const id = diagnosis.id;
+  const confirm = useRepeatSafe<null, Diagnosis>(`confirm:${id}`, async ({ key }, signal) =>
+    unwrap(api.POST("/diagnoses/{id}/confirm", { params: { path: { id } }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Diagnosis>);
+  const end = useRepeatSafe<null, Diagnosis>(`rule-out:${id}`, async ({ key }, signal) =>
+    unwrap(api.POST("/diagnoses/{id}/end", { params: { path: { id } }, body: { reason: "ruled_out" }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Diagnosis>);
+  const principal = useRepeatSafe<null, Diagnosis>(`principal:${id}`, async ({ key }, signal) =>
+    unwrap(api.POST("/diagnoses/{id}/principal", { params: { path: { id } }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Diagnosis>);
+  const busy = [confirm.state, end.state, principal.state].some(state => state.kind === "sending");
+
+  async function run(action: typeof confirm) {
+    const ended = await action.press(null);
+    if (ended.kind === "done")
+      onChanged(ended.result);
+  }
+
+  const states = [confirm.state, end.state, principal.state] as WriteState<unknown, unknown>[];
+  const problem = stepProblem(states);
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-border px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <span className="flex flex-col">
+          <span className="font-bold">{diagnosis.title}</span>
+          <span className="text-sm text-muted-foreground">{[diagnosis.rank === "principal" ? words.mainDiagnosis : words.otherDiagnosis, diagnosis.certainty === "confirmed" ? words.confirmed : words.notConfirmed].join(" · ")}</span>
+        </span>
+        <span className="flex flex-wrap gap-2">
+          {diagnosis.rank !== "principal" && <Button variant="quiet" disabled={busy} onClick={() => void run(principal)}>{principal.state.kind === "no_answer" ? words.tryAgainShort : words.makeMain}</Button>}
+          {diagnosis.certainty !== "confirmed" && <Button variant="quiet" aria-label={words.confirmWho(diagnosis.title)} disabled={busy} onClick={() => void run(confirm)}>{confirm.state.kind === "no_answer" ? words.tryAgainShort : words.confirm}</Button>}
+          <Button variant="quiet" aria-label={words.ruleOutWho(diagnosis.title)} disabled={busy} onClick={() => void run(end)}>{end.state.kind === "no_answer" ? words.tryAgainShort : words.ruleOut}</Button>
+        </span>
+      </div>
+      {problem && <p role="alert" className="text-sm font-semibold text-problem-foreground">{problem.kind === "refused" ? failureText(problem.error) : en.writes.noAnswerTitle}</p>}
+    </div>
+  );
+}
+
+/** A write's problem beside what sent it: no answer, with Try again, or a refusal in the API's words. */
+function WriteProblem({ state, tryAgain }: { state: WriteState<unknown, unknown>; tryAgain: (() => void) | null }) {
+  if (state.kind === "no_answer") {
+    return (
+      <Alert variant="problem">
+        <AlertTitle>{en.writes.noAnswerTitle}</AlertTitle>
+        <AlertDescription>{en.writes.noAnswer}</AlertDescription>
+        {tryAgain && <Button variant="link" className="self-start" onClick={tryAgain}>{en.errors.tryAgain}</Button>}
+      </Alert>
+    );
+  }
+  if (state.kind === "refused") {
+    return (
+      <Alert variant="problem">
+        <AlertTitle>{en.writes.notDone}</AlertTitle>
+        <AlertDescription>{failureText(state.error)}</AlertDescription>
+      </Alert>
+    );
+  }
+  return null;
+}
+
+/**
+ * The lab tests: those ordered on this visit, and those picked, found by
+ * name with their price, ordered when the main button is pressed.
+ */
+function Tests({ draft, ordered, held, onChange }: {
+  draft: ConsultDraft;
+  ordered: Order[];
+  held: boolean;
+  onChange: (update: (known: ConsultDraft) => Partial<ConsultDraft>) => void;
+}) {
+  const [find, setFind] = useState("");
+  const tests = useLabTests();
+  const prices = usePriceList();
+  const offered = tests.data && prices.data ? offeredTests(tests.data, prices.data) : null;
+  const picked = (offered ?? []).filter(test => draft.picked.includes(test.id));
+  const shown = offered && find.trim() ? testsMatching(offered, find).filter(test => !draft.picked.includes(test.id)).slice(0, 8) : [];
+  const items = ordered.flatMap(placed => placed.items.filter(item => item.kind === "lab").map(item => ({ ...item, urgency: placed.urgency })));
+  return (
+    <section className="flex flex-col gap-2.5 border-t border-secondary pt-5">
+      <fieldset disabled={held} className="flex min-w-0 flex-col gap-2.5">
+        <TextField
+          label={words.tests}
+          labelClassName="text-lg"
+          type="search"
+          autoComplete="off"
+          placeholder={words.findTestHint}
+          value={find}
+          onChange={event => setFind(event.target.value)}
+          inputClassName="h-[52px]"
+        />
+        {(tests.isError || prices.isError) && <p role="alert" className="text-sm font-semibold text-problem-foreground">{words.testsReadFailed(failureText(tests.error ?? prices.error))}</p>}
+        {offered && find.trim() && shown.length === 0 && <p className="text-secondary-foreground">{words.noTest}</p>}
+        {shown.length > 0 && (
+          <ul aria-label={words.testsFound} className="flex flex-col gap-1">
+            {shown.map(test => (
+              <li key={test.id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChange(known => ({ picked: [...known.picked, test.id] }));
+                    setFind("");
+                  }}
+                  className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg border border-border px-3.5 text-left hover:bg-muted"
+                >
+                  <span>{test.name}</span>
+                  <span className="text-secondary-foreground">{test.priceCents === null ? words.noPrice : formatKes(test.priceCents)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {picked.map(test => (
+          <div key={test.id} className="flex items-center justify-between gap-3 rounded-lg border border-border px-3.5 py-1">
+            <span className="font-semibold">{test.name}</span>
+            <span className="flex items-center gap-3">
+              <span>{test.priceCents === null ? words.noPrice : formatKes(test.priceCents)}</span>
+              <Button variant="link" aria-label={words.removeWho(test.name)} onClick={() => onChange(known => ({ picked: known.picked.filter(id => id !== test.id) }))}>{words.remove}</Button>
+            </span>
+          </div>
+        ))}
+        {picked.length > 0 && (
+          <label className="flex min-h-11 items-center gap-2.5">
+            <input type="checkbox" checked={draft.urgent} onChange={event => onChange(() => ({ urgent: event.target.checked }))} className="size-[22px] accent-selected" />
+            {words.urgent}
+          </label>
+        )}
+      </fieldset>
+      {items.length > 0 && (
+        <ul aria-label={words.testsOrdered} className="flex flex-col gap-1">
+          {items.map(item => (
+            <li key={item.id} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted px-3.5 py-2">
+              <span className="flex flex-col">
+                <span className="font-semibold">{item.name}</span>
+                <span className="text-sm text-secondary-foreground">{[words.itemStatus[item.status], item.urgency === "urgent" ? words.urgentShort : null].filter(Boolean).join(" · ")}</span>
+              </span>
+              {item.amountCents !== null && <span>{formatKes(item.amountCents)}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
