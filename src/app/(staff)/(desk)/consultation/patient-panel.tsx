@@ -301,7 +301,7 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
         if (ended.kind !== "done")
           return false;
         const placed = ended.result;
-        changeConsultation(queryClient, encounterId, known => ({ ...known, orders: [...known.orders, placed] }));
+        changeConsultation(queryClient, encounterId, known => ({ ...known, orders: withOrder(known.orders, placed) }));
         setDraft(known => ({ ...known, picked: [], urgent: false, progress: { ...known.progress, ordered: known.progress.ordered + tests } }));
       }
       // The procedures the doctor did, in an order of their own, then each recorded as done by them.
@@ -310,7 +310,7 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
         if (ended.kind !== "done")
           return false;
         const placed = ended.result;
-        changeConsultation(queryClient, encounterId, known => ({ ...known, orders: [...known.orders, placed] }));
+        changeConsultation(queryClient, encounterId, known => ({ ...known, orders: withOrder(known.orders, placed) }));
         // Added to any still to record from an earlier press, whose recording was refused: none is dropped.
         const ordered = placed.items.map(item => item.id);
         toRecord = [...toRecord, ...ordered];
@@ -329,7 +329,7 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
         if (ended.kind !== "done")
           return false;
         const written = ended.result;
-        changeConsultation(queryClient, encounterId, known => ({ ...known, orders: [...known.orders, written] }));
+        changeConsultation(queryClient, encounterId, known => ({ ...known, orders: withOrder(known.orders, written) }));
         prescribed = { number: written.prescription?.number ?? null };
         setDraft(known => ({ ...known, medicines: [], prescribing: false, progress: { ...known.progress, prescribed } }));
       }
@@ -567,12 +567,13 @@ function Diagnoses({ encounterId, diagnoses }: { encounterId: string; diagnoses:
     changeConsultation(queryClient, encounterId, known => {
       const cached = known.diagnoses.find(shown => shown.id === diagnosis.id);
       // A main change's answer moves the rank alone: one replayed after no answer predates what the screen shows since,
-      // a ruling out included. Any other answer is the diagnosis as it now stands, at the rank shown.
+      // a ruling out included, and one for a diagnosis since ruled out demotes nothing, as the read that showed it ruled
+      // out showed the main one too. Any other answer is the diagnosis as it now stands, at the rank shown.
       const current = !cached ? diagnosis : ranks ? { ...cached, rank: diagnosis.rank } : { ...diagnosis, rank: cached.rank };
       return {
         ...known,
         diagnoses: [
-          ...known.diagnoses.filter(known => known.id !== diagnosis.id).map(known => (ranks && current.rank === "principal" && known.rank === "principal" ? { ...known, rank: "secondary" as const } : known)),
+          ...known.diagnoses.filter(known => known.id !== diagnosis.id).map(known => (ranks && current.rank === "principal" && current.endedAt === null && known.rank === "principal" ? { ...known, rank: "secondary" as const } : known)),
           current,
         ].sort((a, b) => Number(a.endedAt !== null) - Number(b.endedAt !== null) || Number(a.rank !== "principal") - Number(b.rank !== "principal")),
       };
@@ -681,6 +682,14 @@ function DiagnosisRow({ diagnosis, main, mainHeld, onMakeMain, onChanged }: {
       {problem && <p role="alert" className="text-sm font-semibold text-problem-foreground">{problem.kind === "refused" ? failureText(problem.error) : en.writes.noAnswerTitle}</p>}
     </div>
   );
+}
+
+/**
+ * The visit's orders with one a write answered. One already there came with a read since, its answer replayed after
+ * none came, and the read is the newer: it stays as read, and is never shown twice.
+ */
+function withOrder(orders: Order[], placed: Order): Order[] {
+  return orders.some(known => known.id === placed.id) ? orders : [...orders, placed];
 }
 
 /** A test or a procedure picked, with its price, until the main button sends it. */
