@@ -311,9 +311,10 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
           return false;
         const placed = ended.result;
         changeConsultation(queryClient, encounterId, known => ({ ...known, orders: [...known.orders, placed] }));
-        toRecord = placed.items.map(item => item.id);
-        const ordered = toRecord;
-        setDraft(known => ({ ...known, procedures: [], progress: { ...known.progress, toRecord: ordered } }));
+        // Added to any still to record from an earlier press, whose recording was refused: none is dropped.
+        const ordered = placed.items.map(item => item.id);
+        toRecord = [...toRecord, ...ordered];
+        setDraft(known => ({ ...known, procedures: [], progress: { ...known.progress, toRecord: [...known.progress.toRecord, ...ordered] } }));
       }
       for (const itemId of toRecord) {
         const ended = await record.press({ itemId });
@@ -644,6 +645,9 @@ function DiagnosisRow({ diagnosis, main, mainHeld, onMakeMain, onChanged }: {
   const end = useRepeatSafe<null, Diagnosis>(`rule-out:${id}`, async ({ key }, signal) =>
     unwrap(api.POST("/diagnoses/{id}/end", { params: { path: { id } }, body: { reason: "ruled_out" }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Diagnosis>);
   const busy = [confirm.state, end.state].some(state => state.kind === "sending");
+  // While making this one the main one waits for its answer, it is neither confirmed nor ruled out: its Try again stays
+  // on the screen, and the answer, when it comes, is the diagnosis as the screen shows it.
+  const mainWaits = waitingIn(main) !== null;
 
   async function run(action: typeof confirm) {
     const ended = await action.press(null);
@@ -662,8 +666,8 @@ function DiagnosisRow({ diagnosis, main, mainHeld, onMakeMain, onChanged }: {
         </span>
         <span className="flex flex-wrap gap-2">
           {diagnosis.rank !== "principal" && <Button variant="quiet" disabled={busy || mainHeld} onClick={onMakeMain}>{main.kind === "no_answer" ? words.tryAgainShort : words.makeMain}</Button>}
-          {diagnosis.certainty !== "confirmed" && <Button variant="quiet" aria-label={words.confirmWho(diagnosis.title)} disabled={busy} onClick={() => void run(confirm)}>{confirm.state.kind === "no_answer" ? words.tryAgainShort : words.confirm}</Button>}
-          <Button variant="quiet" aria-label={words.ruleOutWho(diagnosis.title)} disabled={busy} onClick={() => void run(end)}>{end.state.kind === "no_answer" ? words.tryAgainShort : words.ruleOut}</Button>
+          {diagnosis.certainty !== "confirmed" && <Button variant="quiet" aria-label={words.confirmWho(diagnosis.title)} disabled={busy || mainWaits} onClick={() => void run(confirm)}>{confirm.state.kind === "no_answer" ? words.tryAgainShort : words.confirm}</Button>}
+          <Button variant="quiet" aria-label={words.ruleOutWho(diagnosis.title)} disabled={busy || mainWaits} onClick={() => void run(end)}>{end.state.kind === "no_answer" ? words.tryAgainShort : words.ruleOut}</Button>
         </span>
       </div>
       {problem && <p role="alert" className="text-sm font-semibold text-problem-foreground">{problem.kind === "refused" ? failureText(problem.error) : en.writes.noAnswerTitle}</p>}
