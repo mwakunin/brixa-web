@@ -50,8 +50,13 @@ describe("a triage field the API did not accept", () => {
     expect(triageFieldProblem("allergies.0.allergen", body)?.field).toBe("allergen");
   });
 
+  it("is the clinic, for where the patient goes next", () => {
+    expect(triageFieldProblem("nextServicePointId", body)).toEqual({ field: "clinic", problem: "That clinic is not one the patient can go to. Choose it again." });
+  });
+
   it("is none for a path the screen has no field for", () => {
-    expect(triageFieldProblem("nextServicePointId", body)).toBeNull();
+    expect(triageFieldProblem("readings", body)).toBeNull();
+    expect(triageFieldProblem("allergies.0.category", body)).toBeNull();
   });
 });
 

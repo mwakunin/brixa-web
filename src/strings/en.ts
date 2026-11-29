@@ -463,6 +463,7 @@ export const en = {
       complaint: "Say it in one line, in 2 to 200 characters.",
       reading: "No reading could be this: check it for a typing slip.",
       allergen: "Say it in one line, up to 100 characters.",
+      clinic: "That clinic is not one the patient can go to. Choose it again.",
     },
   },
   /** The cashier: who has money due, their bill, and the cashier's own shift. */
