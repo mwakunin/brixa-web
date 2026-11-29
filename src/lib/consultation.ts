@@ -1,5 +1,8 @@
 import type { paths } from "@/lib/api/schema";
 
+import type { WriteState } from "@/lib/api/repeat-safe";
+
+import { ApiError } from "@/lib/api/refusal";
 import { businessDate, printedDay } from "@/lib/dates";
 import { en } from "@/strings/en";
 
@@ -215,24 +218,25 @@ export function medicineFieldProblem(path: string, lines: readonly MedicineDraft
  * - tests picked: order them (and the medicines written, if any), and send
  *   the patient to the lab, to come back with the results;
  * - tests ordered but the patient not sent: send them to the lab;
- * - medicines written: prescribe, sign the note, and send them to the pharmacy;
+ * - medicines written, or prescribed by an earlier press that stopped short:
+ *   prescribe, sign the note, and send them to the pharmacy;
  * - else: sign the note, if there is one, and finish with them.
  * A step that was done is not done again: what it made shows on the screen.
  */
 export type Send
   = | { kind: "lab"; tests: number; prescribe: boolean }
     | { kind: "to_lab"; prescribe: boolean }
-    | { kind: "pharmacy"; sign: boolean }
+    | { kind: "pharmacy"; prescribe: boolean; sign: boolean }
     | { kind: "finish"; sign: boolean };
 
-export function sendFor(on: { picked: number; notSent: number; medicines: number; noteHasWords: boolean }): Send {
+export function sendFor(on: { picked: number; notSent: number; medicines: number; prescribed: boolean; noteHasWords: boolean }): Send {
   const prescribe = on.medicines > 0;
   if (on.picked > 0)
     return { kind: "lab", tests: on.picked, prescribe };
   if (on.notSent > 0)
     return { kind: "to_lab", prescribe };
-  if (prescribe)
-    return { kind: "pharmacy", sign: on.noteHasWords };
+  if (prescribe || on.prescribed)
+    return { kind: "pharmacy", prescribe, sign: on.noteHasWords };
   return { kind: "finish", sign: on.noteHasWords };
 }
 
@@ -244,7 +248,9 @@ export function sendLabel(send: Send, name: string): string {
     case "to_lab":
       return send.prescribe ? words.send.toLabPrescribe(name) : words.send.toLab(name);
     case "pharmacy":
-      return send.sign ? words.send.pharmacySign(name) : words.send.pharmacy(name);
+      if (send.prescribe)
+        return send.sign ? words.send.pharmacySign(name) : words.send.pharmacy(name);
+      return send.sign ? words.send.toPharmacySign(name) : words.send.toPharmacy(name);
     case "finish":
       return send.sign ? words.send.finishSign(name) : words.send.finish(name);
   }
@@ -269,4 +275,32 @@ export function drugSearchWord(typed: string): string {
 export function drugsMatching(drugs: readonly Drug[], typed: string): Drug[] {
   const wanted = typed.toLowerCase().split(/\s+/).filter(Boolean);
   return drugs.filter(drug => wanted.every(word => `${drug.genericName} ${drug.strength} ${drug.form}`.toLowerCase().includes(word)));
+}
+
+/**
+ * The medicine fields a refused prescription named, in our words, by their
+ * place in what was sent: none for any other state. Read from the action's
+ * state, so a panel shown again after a refusal that came while the doctor
+ * was with another patient shows them too.
+ */
+export function refusedMedicineFields(state: WriteState<PrescriptionBody, unknown>, lines: readonly MedicineDraft[]): MedicineProblems {
+  if (state.kind !== "refused" || !(state.error instanceof ApiError) || state.error.refusal.kind !== "invalid")
+    return {};
+  const found: MedicineProblems = {};
+  for (const issue of state.error.refusal.issues) {
+    const at = medicineFieldProblem(issue.path, lines);
+    if (at)
+      found[at.line] = { ...found[at.line], [at.field]: at.problem };
+  }
+  return found;
+}
+
+/** The medicines a refused prescription found the patient allergic to, by drug code: each then asks for a reason. */
+export function allergicCodes(state: WriteState<PrescriptionBody, unknown>): string[] {
+  if (state.kind !== "refused" || !(state.error instanceof ApiError))
+    return [];
+  const refusal = state.error.refusal;
+  if (refusal.kind !== "refused" || refusal.code !== "drug_allergy" || !Array.isArray(refusal.fields.allergies))
+    return [];
+  return refusal.fields.allergies.map(match => (match as { drugCode?: unknown }).drugCode).filter((code): code is string => typeof code === "string");
 }

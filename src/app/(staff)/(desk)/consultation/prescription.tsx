@@ -28,10 +28,12 @@ function newLine(drug: Drug): MedicineDraft {
  * patient. Nothing is sent until the main button; the pharmacy works out how
  * many to give, except for a medicine taken when needed.
  */
-export function Prescription({ lines, onChange, problems, held, allergies, written }: {
+export function Prescription({ lines, onChange, problems, needsReason, held, allergies, written }: {
   lines: MedicineDraft[];
   onChange: (update: (known: MedicineDraft[]) => MedicineDraft[]) => void;
   problems: MedicineProblems;
+  /** The medicines, by drug code, the API found the patient allergic to: each asks for a reason. */
+  needsReason: ReadonlySet<string>;
   held: boolean;
   /** The allergies on record, as the header says them, for the line on what was checked. */
   allergies: string;
@@ -89,7 +91,7 @@ export function Prescription({ lines, onChange, problems, held, allergies, writt
           </ul>
         )}
         {lines.map(line => (
-          <Medicine key={line.line} line={line} problems={problems[line.line] ?? {}} onChange={update => change(line.line, update)} onRemove={() => onChange(known => known.filter(medicine => medicine.line !== line.line))} />
+          <Medicine key={line.line} line={line} needsReason={needsReason.has(line.drug.code)} problems={problems[line.line] ?? {}} onChange={update => change(line.line, update)} onRemove={() => onChange(known => known.filter(medicine => medicine.line !== line.line))} />
         ))}
       </fieldset>
       {lines.length > 0 && <p className="text-sm text-muted-foreground">{words.allergyCheck(allergies)}</p>}
@@ -97,8 +99,9 @@ export function Prescription({ lines, onChange, problems, held, allergies, writt
   );
 }
 
-function Medicine({ line, problems, onChange, onRemove }: {
+function Medicine({ line, needsReason, problems, onChange, onRemove }: {
   line: MedicineDraft;
+  needsReason: boolean;
   problems: Partial<Record<MedicineField, string>>;
   onChange: (update: Partial<MedicineDraft>) => void;
   onRemove: () => void;
@@ -142,8 +145,8 @@ function Medicine({ line, problems, onChange, onRemove }: {
           : line.frequency !== "stat" && <TextField label={words.forDays} inputMode="numeric" autoComplete="off" maxLength={3} value={line.days} onChange={event => onChange({ days: event.target.value })} problem={problems.days} inputClassName="text-lg font-semibold" />}
       </div>
       <TextField label={words.tellPatient} hint={words.tellPatientHint} autoComplete="off" maxLength={LIMITS.instructions} value={line.instructions} onChange={event => onChange({ instructions: event.target.value })} />
-      {line.allergyOverride !== null && (
-        <TextField label={words.allergyReason} hint={words.allergyReasonHint} autoComplete="off" maxLength={LIMITS.reason} value={line.allergyOverride} onChange={event => onChange({ allergyOverride: event.target.value })} problem={problems.allergyOverride} />
+      {(line.allergyOverride !== null || needsReason) && (
+        <TextField label={words.allergyReason} hint={words.allergyReasonHint} autoComplete="off" maxLength={LIMITS.reason} value={line.allergyOverride ?? ""} onChange={event => onChange({ allergyOverride: event.target.value })} problem={problems.allergyOverride} />
       )}
     </div>
   );

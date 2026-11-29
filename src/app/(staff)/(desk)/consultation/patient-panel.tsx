@@ -17,19 +17,20 @@ import { useLabTests, usePriceList } from "@/hooks/use-desk";
 import { type NoteSaving, useNoteDraft } from "@/hooks/use-note-draft";
 import { useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
-import { ApiError, failureText, unwrap } from "@/lib/api/refusal";
+import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
 import {
+  allergicCodes,
   allergiesShown,
   draftFrom,
   hasWords,
   labNotSent,
   lastVisitWords,
-  medicineFieldProblem,
   myDraft,
   NOTE_PARTS,
   LIMITS as NOTE_LIMITS,
   prescriptionBody,
+  refusedMedicineFields,
   SEARCH_FROM,
   sendFor,
   sendLabel,
@@ -59,9 +60,18 @@ export interface ConsultDraft {
   medicines: MedicineDraft[];
   /** Whether the prescription is open. */
   prescribing: boolean;
+  /** What the one button has done so far, kept until the patient is sent on, so a press that stopped short is resumed. */
+  progress: Progress;
 }
 
-export const emptyConsult: ConsultDraft = { note: null, picked: [], urgent: false, medicines: [], prescribing: false };
+/** The steps a press has done: how many tests it ordered, the prescription it wrote, and whether it signed the note. */
+interface Progress {
+  ordered: number;
+  prescribed: { number: string | null } | null;
+  signed: boolean;
+}
+
+export const emptyConsult: ConsultDraft = { note: null, picked: [], urgent: false, medicines: [], prescribing: false, progress: { ordered: 0, prescribed: null, signed: false } };
 
 /** A patient sent on: what their Done says. */
 export interface Sent {
@@ -138,17 +148,20 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
   const name = entry.patient.name;
   const today = businessDate();
   const complaint = consultation.complaint?.text ?? null;
+  const { progress } = draft;
   const mine = myDraft(consultation.notes, facility.membershipId);
   const start = draftFrom(null, complaint);
   const note = draft.note ?? draftFrom(mine, complaint);
-  const saving = useNoteDraft({ encounterId, saved: mine, start, draft: note });
+  // Once a press has signed the note, nothing more is saved or signed until the patient is sent on.
+  const saving = useNoteDraft({ encounterId, saved: mine, start, draft: progress.signed ? start : note });
   const notSent = labNotSent(consultation.orders);
-  const send = sendFor({ picked: draft.picked.length, notSent: notSent.length, medicines: draft.medicines.length, noteHasWords: hasWords(note) });
+  const noteToSign = hasWords(note) && !progress.signed;
+  const send = sendFor({ picked: draft.picked.length, notSent: notSent.length, medicines: draft.medicines.length, prescribed: progress.prescribed !== null, noteHasWords: noteToSign });
   const allergies = allergiesShown(consultation.allergies);
   const allergyWords = allergies.kind === "found" ? allergies.lines.join(", ") : allergies.kind === "none_known" ? words.noneKnown : words.notAsked;
   const [recording, setRecording] = useState(false);
-  const [medicineProblems, setMedicineProblems] = useState<MedicineProblems>({});
-  const [doneNow, setDoneNow] = useState<string[]>([]);
+  // A press runs its steps one after another: while it runs, what it sends cannot be changed under it.
+  const [running, setRunning] = useState(false);
   const main = useRef<HTMLButtonElement>(null);
   const work = useRef<HTMLDivElement>(null);
 
@@ -161,10 +174,28 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
   const finish = useRepeatSafe<{ entryId: string }, Finished>(`finish:${entry.entryId}`, async ({ key, body }, signal) =>
     unwrap(api.POST("/queue-entries/{id}/finish", { params: { path: { id: body.entryId } }, body: {}, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
   const steps = [order.state, prescribe.state, sign.state, finish.state] as WriteState<unknown, unknown>[];
-  const sending = steps.some(state => state.kind === "sending");
+  const sending = running || steps.some(state => state.kind === "sending");
   // While a step waits for its answer, what it sent is held as sent: the tests and medicines cannot change.
-  const held = waitingIn(order.state) !== null || waitingIn(prescribe.state) !== null;
+  const held = running || waitingIn(order.state) !== null || waitingIn(prescribe.state) !== null;
   const problem = stepProblem(steps);
+  const doneSoFar = [
+    progress.ordered > 0 ? words.doneSteps.ordered(progress.ordered) : null,
+    progress.prescribed ? (progress.prescribed.number ? words.doneSteps.prescribedAs(progress.prescribed.number) : words.doneSteps.prescribed) : null,
+    progress.signed ? words.doneSteps.signed : null,
+  ].filter(done => done !== null);
+
+  // A refused prescription shows at its medicines whichever panel pressed: the refusal may have come while the doctor was
+  // with another patient, before this panel was shown again (the first state), or after (a later one).
+  const [medicineProblems, setMedicineProblems] = useState<MedicineProblems>(() => refusedMedicineFields(prescribe.state, draft.medicines));
+  const [needsReason, setNeedsReason] = useState<ReadonlySet<string>>(() => new Set(allergicCodes(prescribe.state)));
+  const [answered, setAnswered] = useState(prescribe.state);
+  if (prescribe.state !== answered) {
+    setAnswered(prescribe.state);
+    if (prescribe.state.kind === "refused") {
+      setMedicineProblems(refusedMedicineFields(prescribe.state, draft.medicines));
+      setNeedsReason(known => new Set([...known, ...allergicCodes(prescribe.state)]));
+    }
+  }
 
   // The button that pressed may be gone once an answer comes: the main one takes the keyboard's place.
   useEffect(() => {
@@ -185,95 +216,80 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
     setDraft(known => ({ ...known, note: { ...(known.note ?? note), ...update } }));
   }
 
+  /** Records a step done, for a later press to resume after it. */
+  function advance(update: Partial<Progress>) {
+    setDraft(known => ({ ...known, progress: { ...known.progress, ...update } }));
+  }
+
   /** Sends the patient on, one step after another; a step done is shown as done and not done again. */
   async function press() {
-    setDoneNow([]);
     setMedicineProblems({});
-    const done: string[] = [];
-    const stop = () => setDoneNow(done);
-    const prescribing = draft.medicines.length > 0;
+    // A medicine the patient is allergic to asks for a reason before it is sent again.
+    const lines = draft.medicines.map(line => (needsReason.has(line.drug.code) && line.allergyOverride === null ? { ...line, allergyOverride: "" } : line));
     let prescription: PrescriptionBody | null = null;
-    if (prescribing) {
+    if (lines.length > 0) {
       const waiting = waitingIn(prescribe.state);
-      const result = waiting ? { ok: true as const, body: waiting.body } : prescriptionBody(draft.medicines);
+      const result = waiting ? { ok: true as const, body: waiting.body } : prescriptionBody(lines);
       if (!result.ok) {
         setMedicineProblems(result.problems);
         return;
       }
       prescription = result.body;
     }
-    // What is typed is saved first: the patient's panel goes once they are sent on.
-    if (hasWords(note) || mine) {
-      const saved = await saving.flush();
-      if (!saved && hasWords(note))
-        return stop();
+    setRunning(true);
+    try {
+      await steps();
     }
-    if (send.kind === "lab") {
-      const tests = draft.picked.length;
-      const ended = await order.press(waitingIn(order.state)?.body ?? { urgency: draft.urgent ? "urgent" : "routine", items: draft.picked.map(labTestId => ({ labTestId })) });
-      if (ended.kind !== "done")
-        return stop();
-      const placed = ended.result;
-      changeConsultation(queryClient, encounterId, known => ({ ...known, orders: [...known.orders, placed] }));
-      setDraft(known => ({ ...known, picked: [], urgent: false }));
-      done.push(words.doneSteps.ordered(tests));
+    finally {
+      setRunning(false);
     }
-    let number: string | null = null;
-    if (prescription) {
-      const ended = await prescribe.press(prescription);
-      if (ended.kind === "refused") {
-        refusedMedicines(ended.error);
-        return stop();
-      }
-      if (ended.kind !== "done")
-        return stop();
-      const written = ended.result;
-      changeConsultation(queryClient, encounterId, known => ({ ...known, orders: [...known.orders, written] }));
-      setDraft(known => ({ ...known, medicines: [], prescribing: false }));
-      number = written.prescription?.number ?? null;
-      done.push(number ? words.doneSteps.prescribedAs(number) : words.doneSteps.prescribed);
-    }
-    if (send.kind === "pharmacy" || send.kind === "finish") {
-      const current = myDraft(queryClient.getQueryData<Consultation>(consultationKey(encounterId))?.notes ?? [], facility.membershipId);
-      if (current) {
-        const ended = await sign.press({ noteId: current.id });
-        if (ended.kind !== "done")
-          return stop();
-        const signed = ended.result;
-        changeConsultation(queryClient, encounterId, known => ({ ...known, notes: known.notes.map(known => (known.id === signed.id ? signed : known)) }));
-        done.push(words.doneSteps.signed);
-      }
-    }
-    const ended = await finish.press({ entryId: entry.entryId });
-    if (ended.kind !== "done")
-      return stop();
-    onSent({
-      entryId: entry.entryId,
-      name,
-      kind: send.kind === "lab" || send.kind === "to_lab" ? "lab" : prescribing ? "pharmacy" : "finish",
-      prescription: number,
-      savedAt: ended.result.finished.endedAt ? clockTime(new Date(ended.result.finished.endedAt)) : clockTime(new Date()),
-    });
-  }
 
-  /** A refused prescription: an allergy asks for a reason on its medicine; a field the API names shows at that field. */
-  function refusedMedicines(error: unknown) {
-    if (!(error instanceof ApiError))
-      return;
-    const refusal = error.refusal;
-    if (refusal.kind === "refused" && refusal.code === "drug_allergy") {
-      const codes = new Set((Array.isArray(refusal.fields.allergies) ? refusal.fields.allergies : []).map(match => (match as { drugCode?: unknown }).drugCode));
-      setDraft(known => ({ ...known, medicines: known.medicines.map(line => (codes.has(line.drug.code) && line.allergyOverride === null ? { ...line, allergyOverride: "" } : line)) }));
-      return;
-    }
-    if (refusal.kind === "invalid") {
-      const found: MedicineProblems = {};
-      for (const issue of refusal.issues) {
-        const at = medicineFieldProblem(issue.path, draft.medicines);
-        if (at)
-          found[at.line] = { ...found[at.line], [at.field]: at.problem };
+    async function steps() {
+      let prescribed = progress.prescribed;
+      // What is typed is saved first: the patient's panel goes once they are sent on, and a note not saved is not signed.
+      if (!progress.signed && (hasWords(note) || mine) && !(await saving.flush()))
+        return;
+      if (send.kind === "lab") {
+        const tests = draft.picked.length;
+        const ended = await order.press(waitingIn(order.state)?.body ?? { urgency: draft.urgent ? "urgent" : "routine", items: draft.picked.map(labTestId => ({ labTestId })) });
+        if (ended.kind !== "done")
+          return;
+        const placed = ended.result;
+        changeConsultation(queryClient, encounterId, known => ({ ...known, orders: [...known.orders, placed] }));
+        setDraft(known => ({ ...known, picked: [], urgent: false, progress: { ...known.progress, ordered: known.progress.ordered + tests } }));
       }
-      setMedicineProblems(found);
+      if (prescription) {
+        const ended = await prescribe.press(prescription);
+        if (ended.kind !== "done")
+          return;
+        const written = ended.result;
+        changeConsultation(queryClient, encounterId, known => ({ ...known, orders: [...known.orders, written] }));
+        prescribed = { number: written.prescription?.number ?? null };
+        setDraft(known => ({ ...known, medicines: [], prescribing: false, progress: { ...known.progress, prescribed } }));
+      }
+      if ((send.kind === "pharmacy" || send.kind === "finish") && noteToSign) {
+        const current = myDraft(queryClient.getQueryData<Consultation>(consultationKey(encounterId))?.notes ?? [], facility.membershipId);
+        if (current) {
+          const ended = await sign.press({ noteId: current.id });
+          if (ended.kind !== "done")
+            return;
+          const signed = ended.result;
+          changeConsultation(queryClient, encounterId, known => ({ ...known, notes: known.notes.map(known => (known.id === signed.id ? signed : known)) }));
+          // The words signed are the note now: nothing typed is kept to save again.
+          setDraft(known => ({ ...known, note: null }));
+          advance({ signed: true });
+        }
+      }
+      const ended = await finish.press({ entryId: entry.entryId });
+      if (ended.kind !== "done")
+        return;
+      onSent({
+        entryId: entry.entryId,
+        name,
+        kind: send.kind === "lab" || send.kind === "to_lab" ? "lab" : send.kind,
+        prescription: prescribed?.number ?? null,
+        savedAt: ended.result.finished.endedAt ? clockTime(new Date(ended.result.finished.endedAt)) : clockTime(new Date()),
+      });
     }
   }
 
@@ -321,7 +337,7 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
             {consultation.restricted.length > 0 && <p className="text-sm text-muted-foreground">{words.restricted(consultation.restricted.length)}</p>}
           </div>
           {recording && <AllergyForm patientId={entry.patient.id} encounterId={encounterId} onDone={() => setRecording(false)} />}
-          <NoteSection name={name} note={note} saving={saving.status} signed={consultation.notes.filter(written => written.status === "signed" && written.kind === "consultation")} onChange={changeNote} />
+          <NoteSection name={name} note={note} saving={saving.status} signedNow={progress.signed} held={held} signed={consultation.notes.filter(written => written.status === "signed" && written.kind === "consultation")} onChange={changeNote} />
           <Diagnoses encounterId={encounterId} diagnoses={consultation.diagnoses} />
           <Tests
             draft={draft}
@@ -334,6 +350,7 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
               lines={draft.medicines}
               onChange={update => setDraft(known => ({ ...known, medicines: update(known.medicines) }))}
               problems={medicineProblems}
+              needsReason={needsReason}
               held={held}
               allergies={allergyWords}
               written={prescriptions}
@@ -359,10 +376,10 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
         {problem?.kind === "refused" && (
           <Alert variant="problem">
             <AlertTitle>{words.notSent(name)}</AlertTitle>
-            <AlertDescription>{[failureText(problem.error), ...doneNow].join(" ")}</AlertDescription>
+            <AlertDescription>{[failureText(problem.error), ...doneSoFar].join(" ")}</AlertDescription>
           </Alert>
         )}
-        {!problem && saving.status.kind === "unsaved" && doneNow.length === 0 && hasWords(note) && (
+        {!problem && saving.status.kind === "unsaved" && (
           <Alert variant="problem">
             <AlertTitle>{words.noteNotSaved}</AlertTitle>
             <AlertDescription>{saving.status.why}</AlertDescription>
@@ -381,10 +398,13 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
 }
 
 /** The doctor's note: four parts, saved as a draft while typed, and signed when the patient leaves the doctor. */
-function NoteSection({ name, note, saving, signed, onChange }: {
+function NoteSection({ name, note, saving, signedNow, held, signed, onChange }: {
   name: string;
   note: NoteDraft;
   saving: NoteSaving;
+  /** Whether the button signed the note: it is shown with the signed ones, and nothing more is typed. */
+  signedNow: boolean;
+  held: boolean;
   signed: Note[];
   onChange: (update: Partial<NoteDraft>) => void;
 }) {
@@ -395,7 +415,7 @@ function NoteSection({ name, note, saving, signed, onChange }: {
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h2 id={headingId} className="text-lg font-semibold">{words.yourNote}</h2>
         <span role="status" className="text-sm text-muted-foreground">
-          {saving.kind === "saving" ? words.noteSaving : saving.kind === "unsaved" ? (saving.noAnswer ? words.noteNoAnswer : words.noteRefused) : saving.at ? words.noteSavedAt(clockTime(new Date(saving.at))) : words.noteNotStarted}
+          {signedNow ? words.noteSigned : saving.kind === "saving" ? words.noteSaving : saving.kind === "unsaved" ? (saving.noAnswer ? words.noteNoAnswer : words.noteRefused) : saving.at ? words.noteSavedAt(clockTime(new Date(saving.at))) : words.noteNotStarted}
         </span>
       </div>
       {signed.map(written => (
@@ -404,21 +424,23 @@ function NoteSection({ name, note, saving, signed, onChange }: {
           {NOTE_PARTS.map(part => written[part] && <p key={part}><span className="text-secondary-foreground">{`${labels[part]}: `}</span>{written[part]}</p>)}
         </div>
       ))}
-      <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
-        {NOTE_PARTS.map(part => (
-          <NotePart key={part} label={labels[part]} value={note[part]} onChange={value => onChange({ [part]: value })} />
-        ))}
-      </div>
+      {!signedNow && (
+        <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
+          {NOTE_PARTS.map(part => (
+            <NotePart key={part} label={labels[part]} value={note[part]} disabled={held} onChange={value => onChange({ [part]: value })} />
+          ))}
+        </div>
+      )}
     </section>
   );
 }
 
-function NotePart({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+function NotePart({ label, value, disabled, onChange }: { label: string; value: string; disabled: boolean; onChange: (value: string) => void }) {
   const id = useId();
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <label htmlFor={id} className="font-semibold">{label}</label>
-      <textarea id={id} rows={3} maxLength={NOTE_LIMITS.noteSection} value={value} onChange={event => onChange(event.target.value)} className="min-w-0 resize-y rounded-lg border border-input bg-card px-3 py-2.5 text-base text-foreground" />
+      <textarea id={id} rows={3} maxLength={NOTE_LIMITS.noteSection} value={value} disabled={disabled} onChange={event => onChange(event.target.value)} className="min-w-0 resize-y rounded-lg border border-input bg-card px-3 py-2.5 text-base text-foreground disabled:bg-muted" />
     </div>
   );
 }

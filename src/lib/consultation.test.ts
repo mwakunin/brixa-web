@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { Allergy, Consultation, Drug, MedicineDraft, Note, Order, Vital } from "./consultation";
+import type { Allergy, Consultation, Drug, MedicineDraft, Note, Order, PrescriptionBody, Vital } from "./consultation";
+
+import { ApiError } from "./api/refusal";
 
 import {
   allergiesShown,
@@ -10,12 +12,14 @@ import {
   drugSearchWord,
   drugsMatching,
   hasWords,
+  allergicCodes,
   labNotSent,
   lastVisitWords,
   medicineFieldProblem,
   myDraft,
   noteBody,
   prescriptionBody,
+  refusedMedicineFields,
   sameNote,
   sendFor,
   sendLabel,
@@ -188,7 +192,7 @@ describe("a medicine on the prescription", () => {
 });
 
 describe("what the doctor's one button does", () => {
-  const on = { picked: 0, notSent: 0, medicines: 0, noteHasWords: true };
+  const on = { picked: 0, notSent: 0, medicines: 0, prescribed: false, noteHasWords: true };
 
   it("orders the tests picked and sends the patient to the lab, prescribing too when medicines are written", () => {
     expect(sendLabel(sendFor({ ...on, picked: 2 }), "Amina")).toBe("Order 2 tests and send Amina to the lab");
@@ -204,8 +208,35 @@ describe("what the doctor's one button does", () => {
     expect(sendLabel(sendFor({ ...on, medicines: 1 }), "Amina")).toBe("Sign the note, prescribe and send Amina to the pharmacy");
   });
 
+  it("after a press that prescribed and stopped short, sends the patient to the pharmacy without prescribing again", () => {
+    expect(sendLabel(sendFor({ ...on, prescribed: true }), "Amina")).toBe("Sign the note and send Amina to the pharmacy");
+    expect(sendLabel(sendFor({ ...on, prescribed: true, noteHasWords: false }), "Amina")).toBe("Send Amina to the pharmacy");
+  });
+
   it("signs the note and finishes, or only finishes when there is no note", () => {
     expect(sendLabel(sendFor(on), "Amina")).toBe("Sign the note and finish with Amina");
     expect(sendLabel(sendFor({ ...on, noteHasWords: false }), "Amina")).toBe("Finish with Amina");
+  });
+});
+
+describe("a refused prescription, read from its action", () => {
+  const sent = { key: "k", body: { items: [] } as PrescriptionBody };
+  const lines = [line({}), line({ line: "l2", drug: { ...drug, code: "PCM-500-TAB" } })];
+
+  it("shows a field the API did not accept at that medicine", () => {
+    const state = { kind: "refused" as const, action: sent, error: new ApiError({ kind: "invalid", issues: [{ path: "items.1.doseAmount", message: "Invalid" }] }, 422) };
+    expect(refusedMedicineFields(state, lines)).toEqual({ l2: { doseAmount: "Not a dose that can be given: check it." } });
+    expect(allergicCodes(state)).toEqual([]);
+  });
+
+  it("asks for a reason on each medicine the patient is allergic to", () => {
+    const state = { kind: "refused" as const, action: sent, error: new ApiError({ kind: "refused", code: "drug_allergy", message: "Allergic", fields: { allergies: [{ drugCode: "PCM-500-TAB", allergen: "Paracetamol" }] } }, 409) };
+    expect(allergicCodes(state)).toEqual(["PCM-500-TAB"]);
+    expect(refusedMedicineFields(state, lines)).toEqual({});
+  });
+
+  it("is nothing while it is sent, done or ready", () => {
+    expect(refusedMedicineFields({ kind: "ready" }, lines)).toEqual({});
+    expect(allergicCodes({ kind: "sending", action: sent })).toEqual([]);
   });
 });

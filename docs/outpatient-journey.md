@@ -61,6 +61,11 @@ None of the screens is dropped. A waivers list for the in-charge is added. Gap n
   3. The in-charge approves it from `GET /adjustments?status=pending`, the same day. They must be someone other than the cashier (rule 24).
 
   Today's practice of approving by phone may still prompt the in-charge. The visit stays open until the waiver is decided. The API needs no change.
+- **Procedures** (the owner, 2026-11-29): a dressing or a suture is done by the clinician in the consultation room, or by a nurse on the clinician's instruction.
+  1. The consultation screen orders procedures with the tests, each with its price. Each is either **Done now**, marked done by the clinician (`POST /order-items/{id}/done`), or **For the nurse**, with the instruction. Each one for the nurse is sent as an order of its own, so it carries its instruction (`indication`). No API change.
+  2. A nurse's **Procedures** desk lists those waiting, each with its instruction and Done. It needs gap 23, and a sketch walked through with the staff first.
+  - Imaging stays out until a desk does it. Consumables used are charged as they are today, until the owner decides how (above).
+  - The order: consultation (web #22); then the clinician's part, in a small PR; the nurse's desk sketched while the lab desk is built; then gap 23 and the desk. Back with results (board 7), with the earlier visits link, follows the lab desk.
 - **No patient import for the pilot.** The old records are on paper, and the pilot starts afresh. The owner left the import for later.
 - **English** on every screen, and a **desktop** at every desk.
 - **eTIMS** is not needed for now. **SHA** comes after go-live.
@@ -184,6 +189,7 @@ Found while drawing each screen against the API, settled by the walkthrough and 
 20. ~~**The waiver list named no patient.**~~ Fixed in brixa-api #44 (2026-11-24). The Waivers board (9b) picks a waiver by who it is for, and says who asked and who decided, but `GET /adjustments` gave only ids. Each row now names the patient, the visit, the bill's total and the people, and `?encounterId=` lists one visit's waivers, so the cashier's bill shows those still waiting. Open: the board's **Reject, with a reason** has no reason in the API, so a rejection is told to the cashier by word for now. A known limit: `GET /adjustments` gives at most 100, newest first, with no paging. The queue and **Decided today** assume a day's waivers fit in that, as they do at a Level 4 hospital where waivers are decided the same day. Paging, and a filter for the day decided, are a brixa-api follow-up if they ever do not.
 21. ~~**The triage desk could not tell its own patient.**~~ Fixed in brixa-api #45 (2026-11-24). A queue names who is serving each entry by membership, and the app did not know its own: `GET /me/facilities` now gives each facility's `membershipId`, so **With you now** is the nurse's own patients, and another nurse's are listed as with them.
 22. **A medicine cannot be found by its strength or form** (found while building consultation, web #22). `GET /drugs?q=` matches each word against the generic name alone, at most 20, so "paracetamol 500" finds nothing, and "paracetamol" gives 20 of the catalogue's 98. The consultation screen sends the first word and narrows what comes back by the rest, against the name, strength and form; a product past the first 20 cannot be reached. The brixa-api fix: match each word against the name, strength and form.
+23. **A nurse has no list of the procedures waiting.** The lab and the pharmacy work from their worklists; a procedure ordered for a nurse has none. The brixa-api fix: a worklist of the service items ordered and not done, each with the patient, the instruction (the order's `indication`) and who ordered it.
 
 **Still open:**
 - whether a patient who buys the rest of a medicine elsewhere needs a printed note of what is left;

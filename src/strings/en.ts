@@ -542,6 +542,7 @@ export const en = {
     tryAgainAllergy: "Try again: save the allergy",
     cancel: "Do not record one",
     yourNote: "Your note",
+    noteSigned: "Your note is signed.",
     notePart: {
       presentingComplaint: (name: string) => `What brings ${name} in`,
       history: "History",
@@ -622,6 +623,8 @@ export const en = {
       toLabPrescribe: (name: string) => `Prescribe and send ${name} to the lab`,
       pharmacy: (name: string) => `Prescribe and send ${name} to the pharmacy`,
       pharmacySign: (name: string) => `Sign the note, prescribe and send ${name} to the pharmacy`,
+      toPharmacy: (name: string) => `Send ${name} to the pharmacy`,
+      toPharmacySign: (name: string) => `Sign the note and send ${name} to the pharmacy`,
       finish: (name: string) => `Finish with ${name}`,
       finishSign: (name: string) => `Sign the note and finish with ${name}`,
     },

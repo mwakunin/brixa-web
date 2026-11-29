@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Clock, TriangleAlert } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import type { QueueEntry } from "@/lib/triage";
 
@@ -78,6 +78,11 @@ export function ConsultationDesk() {
   const [changing, setChanging] = useState(false);
   const clinicId = changing ? null : clinicToWorkIn(open, idParam(params.get("clinic")), remembered);
   const clinic = open.find(point => point.id === clinicId) ?? null;
+  // The clinic shown now, for an answer that comes after the doctor changed it.
+  const clinicNow = useRef(clinicId);
+  useEffect(() => {
+    clinicNow.current = clinicId;
+  }, [clinicId]);
   const queue = useQueue(clinicId);
   const entries = queue.data?.entries ?? [];
   const mine = entries.filter(entry => entry.status === "serving" && entry.servedBy?.membershipId === facility.membershipId);
@@ -126,9 +131,10 @@ export function ConsultationDesk() {
     if (clinicId)
       void queryClient.invalidateQueries({ queryKey: queueKey(clinicId) });
     void queryClient.invalidateQueries({ queryKey: servicePointsKey });
-    // The Done takes the panel only while the doctor is still on this patient: another chosen meanwhile keeps theirs.
+    // The Done takes the panel only while the doctor is still on this patient, in this clinic: another patient chosen, or
+    // another clinic, meanwhile keeps the panel it shows.
     const current = idParam(new URLSearchParams(window.location.search).get("entry"));
-    if (current === null || current === done.entryId) {
+    if (clinicNow.current === clinicId && (current === null || current === done.entryId)) {
       setSent(done);
       address(null);
     }

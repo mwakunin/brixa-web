@@ -123,6 +123,16 @@ export function useNoteDraft({ encounterId, saved, start, draft }: {
     return () => clearTimeout(timer);
   }, [draft, unsaved, status.kind, encounterId, save]);
 
+  // Words not saved yet are saved as the panel goes, when the doctor turns to another patient before the typing paused.
+  const unsavedNow = useRef(unsaved);
+  useEffect(() => {
+    unsavedNow.current = unsaved;
+  }, [unsaved]);
+  useEffect(() => () => {
+    if (unsavedNow.current || pendingCreates.has(encounterId))
+      void save();
+  }, [encounterId, save]);
+
   /** Saves the words typed now, if there are any to save: the note to sign, or null if it could not be saved (`status` says why). */
   const flush = useCallback(async (): Promise<Note | null> => {
     await running.current;
