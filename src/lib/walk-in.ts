@@ -89,7 +89,7 @@ export function offeredTests(tests: readonly LabTest[], items: readonly PricedIt
 }
 
 /** The tests whose name holds every word typed, in any order and any case. */
-export function testsMatching(tests: readonly OfferedTest[], typed: string): OfferedTest[] {
+export function testsMatching<Test extends { name: string }>(tests: readonly Test[], typed: string): Test[] {
   const words = typed.toLowerCase().split(/\s+/).filter(Boolean);
   return tests.filter(test => words.every(word => test.name.toLowerCase().includes(word)));
 }

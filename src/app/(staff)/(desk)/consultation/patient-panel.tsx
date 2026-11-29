@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 
 import type { paths } from "@/lib/api/schema";
-import type { Consultation, Diagnosis, MedicineDraft, MedicineProblems, Note, NoteDraft, Order, PrescriptionBody } from "@/lib/consultation";
+import type { Consultation, Diagnosis, MedicineDraft, MedicineProblems, Note, NoteDraft, Order, Orderable, PrescriptionBody } from "@/lib/consultation";
 import type { AllergyDraft, QueueEntry } from "@/lib/triage";
 
 import { useWorking } from "@/components/facility-gate";
@@ -18,7 +18,7 @@ import { type NoteSaving, useNoteDraft } from "@/hooks/use-note-draft";
 import { useAwaited, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
+import { IDEMPOTENCY_HEADER, READY, sentIn, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
 import {
   allergicCodes,
   allergiesShown,
@@ -29,6 +29,7 @@ import {
   myDraft,
   NOTE_PARTS,
   LIMITS as NOTE_LIMITS,
+  orderables,
   prescriptionBody,
   refusedMedicineFields,
   SEARCH_FROM,
@@ -39,7 +40,7 @@ import {
 import { businessDate, clockTime } from "@/lib/dates";
 import { formatKes } from "@/lib/money";
 import { ageWords, emptyAllergy } from "@/lib/triage";
-import { offeredTests, testsMatching } from "@/lib/walk-in";
+import { testsMatching } from "@/lib/walk-in";
 import { en } from "@/strings/en";
 
 import { AllergyForm } from "./allergy-form";
@@ -57,6 +58,8 @@ export interface ConsultDraft {
   /** The lab tests picked, by id, not yet ordered. */
   picked: string[];
   urgent: boolean;
+  /** The procedures picked, by catalogue item, recorded as done by the main button. */
+  procedures: string[];
   medicines: MedicineDraft[];
   /** Whether the prescription is open. */
   prescribing: boolean;
@@ -64,16 +67,36 @@ export interface ConsultDraft {
   allergy: AllergyDraft | null;
   /** What the one button has done so far, kept until the patient is sent on, so a press that stopped short is resumed. */
   progress: Progress;
+  /**
+   * Whether the one button is sending the patient on. Kept with the patient, not the panel: a press goes on when the
+   * doctor turns to another patient, and their panel shown again holds what it checked as it started.
+   */
+  pressing: boolean;
 }
 
-/** The steps a press has done: how many tests it ordered, the prescription it wrote, and whether it signed the note. */
+/**
+ * The steps a press has done: how many tests it ordered, the procedures it ordered and has still to record as done
+ * (order items) and how many it recorded, the prescription it wrote, and whether it signed the note.
+ */
 interface Progress {
   ordered: number;
+  toRecord: string[];
+  recorded: number;
   prescribed: { number: string | null } | null;
   signed: boolean;
 }
 
-export const emptyConsult: ConsultDraft = { note: null, picked: [], urgent: false, medicines: [], prescribing: false, allergy: null, progress: { ordered: 0, prescribed: null, signed: false } };
+export const emptyConsult: ConsultDraft = {
+  note: null,
+  picked: [],
+  urgent: false,
+  procedures: [],
+  medicines: [],
+  prescribing: false,
+  allergy: null,
+  progress: { ordered: 0, toRecord: [], recorded: 0, prescribed: null, signed: false },
+  pressing: false,
+};
 
 /** A patient sent on: what their Done says. */
 export interface Sent {
@@ -162,7 +185,7 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
   const allergies = allergiesShown(consultation.allergies);
   const allergyWords = allergies.kind === "found" ? allergies.lines.join(", ") : allergies.kind === "none_known" ? words.noneKnown : words.notAsked;
   // A press runs its steps one after another: while it runs, what it sends cannot be changed under it.
-  const [running, setRunning] = useState(false);
+  const running = draft.pressing;
   const main = useRef<HTMLButtonElement>(null);
   const work = useRef<HTMLDivElement>(null);
   // An allergy typed, or sent and not answered yet, is saved before the patient goes: medicines are checked against those on record.
@@ -172,19 +195,25 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
 
   const order = useRepeatSafe<OrderBody, Order>(`order:${encounterId}`, async ({ key, body }, signal) =>
     unwrap(api.POST("/encounters/{id}/orders", { params: { path: { id: encounterId } }, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Order>);
+  const procedures = useRepeatSafe<OrderBody, Order>(`procedures:${encounterId}`, async ({ key, body }, signal) =>
+    unwrap(api.POST("/encounters/{id}/orders", { params: { path: { id: encounterId } }, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Order>);
+  const record = useRepeatSafe<{ itemId: string }, Order>(`record:${encounterId}`, async ({ key, body }, signal) =>
+    unwrap(api.POST("/order-items/{id}/done", { params: { path: { id: body.itemId } }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Order>);
   const prescribe = useRepeatSafe<PrescriptionBody, Order>(`prescribe:${encounterId}`, async ({ key, body }, signal) =>
     unwrap(api.POST("/encounters/{id}/prescriptions", { params: { path: { id: encounterId } }, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Order>);
   const sign = useRepeatSafe<{ noteId: string }, Note>(`sign:${encounterId}`, async ({ key, body }, signal) =>
     unwrap(api.POST("/notes/{id}/sign", { params: { path: { id: body.noteId } }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Note>);
   const finish = useRepeatSafe<{ entryId: string }, Finished>(`finish:${entry.entryId}`, async ({ key, body }, signal) =>
     unwrap(api.POST("/queue-entries/{id}/finish", { params: { path: { id: body.entryId } }, body: {}, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
-  const steps = [order.state, prescribe.state, sign.state, finish.state] as WriteState<unknown, unknown>[];
+  const steps = [order.state, procedures.state, record.state, prescribe.state, sign.state, finish.state] as WriteState<unknown, unknown>[];
   const sending = running || steps.some(state => state.kind === "sending");
   // While a step waits for its answer, what it sent is held as sent: the note, the tests and the medicines cannot change.
-  const held = running || [order.state, prescribe.state, sign.state, finish.state].some(state => waitingIn(state as WriteState<unknown, unknown>) !== null);
+  const held = running || steps.some(state => waitingIn(state) !== null);
   const problem = stepProblem(steps);
   const doneSoFar = [
     progress.ordered > 0 ? words.doneSteps.ordered(progress.ordered) : null,
+    progress.recorded > 0 ? words.doneSteps.recorded(progress.recorded) : null,
+    progress.toRecord.length > 0 ? words.doneSteps.toRecord : null,
     progress.prescribed ? (progress.prescribed.number ? words.doneSteps.prescribedAs(progress.prescribed.number) : words.doneSteps.prescribed) : null,
     progress.signed ? words.doneSteps.signed : null,
   ].filter(done => done !== null);
@@ -248,32 +277,56 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
       }
       prescription = result.body;
     }
-    setRunning(true);
+    setDraft(known => ({ ...known, pressing: true }));
+    let sent = false;
     try {
-      await steps();
+      sent = await steps();
     }
     finally {
-      setRunning(false);
+      // A patient sent on has no draft left to change.
+      if (!sent)
+        setDraft(known => ({ ...known, pressing: false }));
     }
 
-    async function steps() {
+    /** The steps in turn, each done once; whether the patient was sent on. */
+    async function steps(): Promise<boolean> {
       let prescribed = progress.prescribed;
+      let toRecord = progress.toRecord;
       // What is typed is saved first: the patient's panel goes once they are sent on, and a note not saved is not signed.
       if (!progress.signed && (hasWords(note) || mine) && !(await saving.flush()))
-        return;
+        return false;
       if (send.kind === "lab") {
         const tests = draft.picked.length;
         const ended = await order.press(waitingIn(order.state)?.body ?? { urgency: draft.urgent ? "urgent" : "routine", items: draft.picked.map(labTestId => ({ labTestId })) });
         if (ended.kind !== "done")
-          return;
+          return false;
         const placed = ended.result;
         changeConsultation(queryClient, encounterId, known => ({ ...known, orders: [...known.orders, placed] }));
         setDraft(known => ({ ...known, picked: [], urgent: false, progress: { ...known.progress, ordered: known.progress.ordered + tests } }));
       }
+      // The procedures the doctor did, in an order of their own, then each recorded as done by them.
+      if (draft.procedures.length > 0) {
+        const ended = await procedures.press(waitingIn(procedures.state)?.body ?? { items: draft.procedures.map(billableItemId => ({ billableItemId })) });
+        if (ended.kind !== "done")
+          return false;
+        const placed = ended.result;
+        changeConsultation(queryClient, encounterId, known => ({ ...known, orders: [...known.orders, placed] }));
+        toRecord = placed.items.map(item => item.id);
+        const ordered = toRecord;
+        setDraft(known => ({ ...known, procedures: [], progress: { ...known.progress, toRecord: ordered } }));
+      }
+      for (const itemId of toRecord) {
+        const ended = await record.press({ itemId });
+        if (ended.kind !== "done")
+          return false;
+        const done = ended.result;
+        changeConsultation(queryClient, encounterId, known => ({ ...known, orders: known.orders.map(placed => (placed.id === done.id ? done : placed)) }));
+        setDraft(known => ({ ...known, progress: { ...known.progress, toRecord: known.progress.toRecord.filter(id => id !== itemId), recorded: known.progress.recorded + 1 } }));
+      }
       if (prescription) {
         const ended = await prescribe.press(prescription);
         if (ended.kind !== "done")
-          return;
+          return false;
         const written = ended.result;
         changeConsultation(queryClient, encounterId, known => ({ ...known, orders: [...known.orders, written] }));
         prescribed = { number: written.prescription?.number ?? null };
@@ -284,7 +337,7 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
         if (current) {
           const ended = await sign.press({ noteId: current.id });
           if (ended.kind !== "done")
-            return;
+            return false;
           const signed = ended.result;
           changeConsultation(queryClient, encounterId, known => ({ ...known, notes: known.notes.map(known => (known.id === signed.id ? signed : known)) }));
           // The words signed are the note now: nothing typed is kept to save again.
@@ -294,7 +347,7 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
       }
       const ended = await finish.press({ entryId: entry.entryId });
       if (ended.kind !== "done")
-        return;
+        return false;
       onSent({
         entryId: entry.entryId,
         name,
@@ -302,6 +355,7 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
         prescription: prescribed?.number ?? null,
         savedAt: ended.result.finished.endedAt ? clockTime(new Date(ended.result.finished.endedAt)) : clockTime(new Date()),
       });
+      return true;
     }
   }
 
@@ -363,7 +417,7 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
               first={allergyFirst ? (allergyAwaited ? words.allergyTryFirst(name) : words.allergyFirst(name)) : null}
             />
           )}
-          <NoteSection name={name} note={note} saving={saving.status} signedNow={progress.signed} held={held} signed={consultation.notes.filter(written => written.status === "signed" && written.kind === "consultation")} onChange={changeNote} />
+          <NoteSection name={name} note={note} saving={saving.status} signedNow={progress.signed} held={held} signed={consultation.notes.filter(written => written.status === "signed" && written.kind === "consultation" && !written.enteredInError)} onChange={changeNote} />
           <Diagnoses encounterId={encounterId} diagnoses={consultation.diagnoses} />
           <Tests
             draft={draft}
@@ -386,6 +440,7 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
             <summary className="flex min-h-11 cursor-pointer items-center font-semibold text-link">{words.howItWorks}</summary>
             <div className="flex flex-col gap-2 pb-2 text-secondary-foreground">
               <p>{words.howTests}</p>
+              <p>{words.howProcedures}</p>
               <p>{words.howNote}</p>
               <p>{words.howPrescription}</p>
             </div>
@@ -417,7 +472,12 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
             <Button variant="second" className="flex-[0_1_260px]" disabled={sending} onClick={() => setDraft(known => ({ ...known, prescribing: true }))}>{words.writePrescription}</Button>
           )}
         </div>
-        <p className="text-sm text-muted-foreground">{send.kind === "lab" ? words.underLab(name) : send.kind === "pharmacy" ? words.underPharmacy : send.kind === "to_lab" ? words.underToLab(name) : words.underFinish}</p>
+        <p className="text-sm text-muted-foreground">
+          {[
+            send.kind === "lab" ? words.underLab(name) : send.kind === "pharmacy" ? words.underPharmacy : send.kind === "to_lab" ? words.underToLab(name) : words.underFinish,
+            draft.procedures.length > 0 ? words.underProcedures(draft.procedures.length) : null,
+          ].filter(Boolean).join(" ")}
+        </p>
       </div>
     </Shell>
   );
@@ -487,9 +547,13 @@ function Diagnoses({ encounterId, diagnoses }: { encounterId: string; diagnoses:
   const add = useRepeatSafe<{ code: string; certainty: "provisional"; principal?: boolean }, Diagnosis>(`diagnose:${encounterId}`, async ({ key, body }, signal) =>
     unwrap(api.POST("/encounters/{id}/diagnoses", { params: { path: { id: encounterId } }, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Diagnosis>);
   const waiting = waitingIn(add.state);
-  // One main diagnosis is changed at a time: the API answers with the new main one alone, so two at once could be shown
-  // the wrong way round.
-  const [changingMain, setChangingMain] = useState(false);
+  // One main diagnosis is changed at a time, for the whole visit, until its answer comes: the API answers with the new
+  // main one alone, so two at once could be shown the wrong way round. One action for the visit, so a change left
+  // with no answer still holds the others when the patient is shown again, and only its own Try again is offered.
+  const principal = useRepeatSafe<{ diagnosisId: string }, Diagnosis>(`principal:${encounterId}`, async ({ key, body }, signal) =>
+    unwrap(api.POST("/diagnoses/{id}/principal", { params: { path: { id: body.diagnosisId } }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Diagnosis>);
+  const changing = waitingIn(principal.state);
+  const mainFor = sentIn(principal.state)?.body.diagnosisId ?? null;
 
   /**
    * Shows a diagnosis as the API answered. Only adding one or making one the main one changes which is main: a
@@ -506,6 +570,12 @@ function Diagnoses({ encounterId, diagnoses }: { encounterId: string; diagnoses:
         ].sort((a, b) => Number(a.endedAt !== null) - Number(b.endedAt !== null) || Number(a.rank !== "principal") - Number(b.rank !== "principal")),
       };
     });
+  }
+
+  async function makeMain(diagnosisId: string) {
+    const ended = await principal.press({ diagnosisId });
+    if (ended.kind === "done")
+      put(ended.result, true);
   }
 
   async function pick(code: string) {
@@ -543,46 +613,45 @@ function Diagnoses({ encounterId, diagnoses }: { encounterId: string; diagnoses:
         </ul>
       )}
       <WriteProblem state={add.state} tryAgain={waiting ? () => void pick(waiting.body.code) : null} />
-      {standing.map(diagnosis => <DiagnosisRow key={diagnosis.id} diagnosis={diagnosis} changingMain={changingMain} onChangingMain={setChangingMain} onChanged={put} />)}
+      {standing.map(diagnosis => (
+        <DiagnosisRow
+          key={diagnosis.id}
+          diagnosis={diagnosis}
+          main={mainFor === diagnosis.id ? principal.state : READY}
+          mainHeld={principal.state.kind === "sending" || (changing !== null && changing.body.diagnosisId !== diagnosis.id)}
+          onMakeMain={() => void makeMain(diagnosis.id)}
+          onChanged={changed => put(changed, false)}
+        />
+      ))}
       {ended.length > 0 && <p className="text-sm text-muted-foreground">{words.ruledOut(ended.map(diagnosis => diagnosis.title).join(", "))}</p>}
     </section>
   );
 }
 
-function DiagnosisRow({ diagnosis, changingMain, onChangingMain, onChanged }: {
+function DiagnosisRow({ diagnosis, main, mainHeld, onMakeMain, onChanged }: {
   diagnosis: Diagnosis;
-  /** Whether a main diagnosis is being changed, here or on another row. */
-  changingMain: boolean;
-  onChangingMain: (changing: boolean) => void;
-  /** Shows the API's answer; `ranks` when the write was one that changes which diagnosis is main. */
-  onChanged: (diagnosis: Diagnosis, ranks: boolean) => void;
+  /** Where making this one the main one stands. */
+  main: WriteState<unknown, unknown>;
+  /** Whether a main change is being sent, or another row's waits for its answer. */
+  mainHeld: boolean;
+  onMakeMain: () => void;
+  /** Shows the API's answer to a confirmation or a ruling out. */
+  onChanged: (diagnosis: Diagnosis) => void;
 }) {
   const id = diagnosis.id;
   const confirm = useRepeatSafe<null, Diagnosis>(`confirm:${id}`, async ({ key }, signal) =>
     unwrap(api.POST("/diagnoses/{id}/confirm", { params: { path: { id } }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Diagnosis>);
   const end = useRepeatSafe<null, Diagnosis>(`rule-out:${id}`, async ({ key }, signal) =>
     unwrap(api.POST("/diagnoses/{id}/end", { params: { path: { id } }, body: { reason: "ruled_out" }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Diagnosis>);
-  const principal = useRepeatSafe<null, Diagnosis>(`principal:${id}`, async ({ key }, signal) =>
-    unwrap(api.POST("/diagnoses/{id}/principal", { params: { path: { id } }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Diagnosis>);
-  const busy = [confirm.state, end.state, principal.state].some(state => state.kind === "sending");
+  const busy = [confirm.state, end.state].some(state => state.kind === "sending");
 
-  async function run(action: typeof confirm, ranks = false) {
+  async function run(action: typeof confirm) {
     const ended = await action.press(null);
     if (ended.kind === "done")
-      onChanged(ended.result, ranks);
+      onChanged(ended.result);
   }
 
-  async function makeMain() {
-    onChangingMain(true);
-    try {
-      await run(principal, true);
-    }
-    finally {
-      onChangingMain(false);
-    }
-  }
-
-  const states = [confirm.state, end.state, principal.state] as WriteState<unknown, unknown>[];
+  const states = [confirm.state, end.state, main] as WriteState<unknown, unknown>[];
   const problem = stepProblem(states);
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border px-3.5 py-2.5">
@@ -592,12 +661,28 @@ function DiagnosisRow({ diagnosis, changingMain, onChangingMain, onChanged }: {
           <span className="text-sm text-muted-foreground">{[diagnosis.rank === "principal" ? words.mainDiagnosis : words.otherDiagnosis, diagnosis.certainty === "confirmed" ? words.confirmed : words.notConfirmed].join(" · ")}</span>
         </span>
         <span className="flex flex-wrap gap-2">
-          {diagnosis.rank !== "principal" && <Button variant="quiet" disabled={busy || changingMain} onClick={() => void makeMain()}>{principal.state.kind === "no_answer" ? words.tryAgainShort : words.makeMain}</Button>}
+          {diagnosis.rank !== "principal" && <Button variant="quiet" disabled={busy || mainHeld} onClick={onMakeMain}>{main.kind === "no_answer" ? words.tryAgainShort : words.makeMain}</Button>}
           {diagnosis.certainty !== "confirmed" && <Button variant="quiet" aria-label={words.confirmWho(diagnosis.title)} disabled={busy} onClick={() => void run(confirm)}>{confirm.state.kind === "no_answer" ? words.tryAgainShort : words.confirm}</Button>}
           <Button variant="quiet" aria-label={words.ruleOutWho(diagnosis.title)} disabled={busy} onClick={() => void run(end)}>{end.state.kind === "no_answer" ? words.tryAgainShort : words.ruleOut}</Button>
         </span>
       </div>
       {problem && <p role="alert" className="text-sm font-semibold text-problem-foreground">{problem.kind === "refused" ? failureText(problem.error) : en.writes.noAnswerTitle}</p>}
+    </div>
+  );
+}
+
+/** A test or a procedure picked, with its price, until the main button sends it. */
+function Picked({ one, onRemove }: { one: Orderable; onRemove: () => void }) {
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3.5 py-1">
+      <span className="font-semibold">
+        {one.name}
+        {one.kind === "procedure" && <span className="font-normal text-secondary-foreground">{` · ${words.procedure}`}</span>}
+      </span>
+      <span className="flex items-center gap-3">
+        <span>{one.priceCents === null ? words.noPrice : formatKes(one.priceCents)}</span>
+        <Button variant="link" aria-label={words.removeWho(one.name)} onClick={onRemove}>{words.remove}</Button>
+      </span>
     </div>
   );
 }
@@ -625,8 +710,9 @@ function WriteProblem({ state, tryAgain }: { state: WriteState<unknown, unknown>
 }
 
 /**
- * The lab tests: those ordered on this visit, and those picked, found by
- * name with their price, ordered when the main button is pressed.
+ * The lab tests and the procedures, found in one search by name with their
+ * price: those on this visit, and those picked. The main button orders the
+ * tests, and records the procedures as done by the doctor.
  */
 function Tests({ draft, ordered, held, onChange }: {
   draft: ConsultDraft;
@@ -637,10 +723,21 @@ function Tests({ draft, ordered, held, onChange }: {
   const [find, setFind] = useState("");
   const tests = useLabTests();
   const prices = usePriceList();
-  const offered = tests.data && prices.data ? offeredTests(tests.data, prices.data) : null;
-  const picked = (offered ?? []).filter(test => draft.picked.includes(test.id));
-  const shown = offered && find.trim() ? testsMatching(offered, find).filter(test => !draft.picked.includes(test.id)).slice(0, 8) : [];
-  const items = ordered.flatMap(placed => placed.items.filter(item => item.kind === "lab").map(item => ({ ...item, urgency: placed.urgency })));
+  const offered = tests.data && prices.data ? orderables(tests.data, prices.data) : null;
+  const isPicked = (one: Orderable) => (one.kind === "test" ? draft.picked : draft.procedures).includes(one.id);
+  const picked = (offered ?? []).filter(isPicked);
+  const shown = offered && find.trim() ? testsMatching(offered, find).filter(one => !isPicked(one)).slice(0, 8) : [];
+  const items = ordered.flatMap(placed => placed.items.filter(item => item.kind === "lab" || item.kind === "service").map(item => ({ ...item, urgency: placed.urgency })));
+
+  function pick(one: Orderable) {
+    onChange(known => (one.kind === "test" ? { picked: [...known.picked, one.id] } : { procedures: [...known.procedures, one.id] }));
+    setFind("");
+  }
+
+  function drop(one: Orderable) {
+    onChange(known => (one.kind === "test" ? { picked: known.picked.filter(id => id !== one.id) } : { procedures: known.procedures.filter(id => id !== one.id) }));
+  }
+
   return (
     <section className="flex flex-col gap-2.5 border-t border-secondary pt-5">
       <fieldset disabled={held} className="flex min-w-0 flex-col gap-2.5">
@@ -658,38 +755,32 @@ function Tests({ draft, ordered, held, onChange }: {
         {offered && find.trim() && shown.length === 0 && <p className="text-secondary-foreground">{words.noTest}</p>}
         {shown.length > 0 && (
           <ul aria-label={words.testsFound} className="flex flex-col gap-1">
-            {shown.map(test => (
-              <li key={test.id}>
+            {shown.map(one => (
+              <li key={`${one.kind}:${one.id}`}>
                 <button
                   type="button"
-                  onClick={() => {
-                    onChange(known => ({ picked: [...known.picked, test.id] }));
-                    setFind("");
-                  }}
+                  onClick={() => pick(one)}
                   className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg border border-border px-3.5 text-left hover:bg-muted"
                 >
-                  <span>{test.name}</span>
-                  <span className="text-secondary-foreground">{test.priceCents === null ? words.noPrice : formatKes(test.priceCents)}</span>
+                  <span>
+                    {one.name}
+                    {one.kind === "procedure" && <span className="text-secondary-foreground">{` · ${words.procedure}`}</span>}
+                  </span>
+                  <span className="text-secondary-foreground">{one.priceCents === null ? words.noPrice : formatKes(one.priceCents)}</span>
                 </button>
               </li>
             ))}
           </ul>
         )}
-        {picked.map(test => (
-          <div key={test.id} className="flex items-center justify-between gap-3 rounded-lg border border-border px-3.5 py-1">
-            <span className="font-semibold">{test.name}</span>
-            <span className="flex items-center gap-3">
-              <span>{test.priceCents === null ? words.noPrice : formatKes(test.priceCents)}</span>
-              <Button variant="link" aria-label={words.removeWho(test.name)} onClick={() => onChange(known => ({ picked: known.picked.filter(id => id !== test.id) }))}>{words.remove}</Button>
-            </span>
-          </div>
-        ))}
-        {picked.length > 0 && (
+        {picked.filter(one => one.kind === "test").map(one => <Picked key={one.id} one={one} onRemove={() => drop(one)} />)}
+        {/* The tests' urgency, under the tests it is for. */}
+        {draft.picked.length > 0 && (
           <label className="flex min-h-11 items-center gap-2.5">
             <input type="checkbox" checked={draft.urgent} onChange={event => onChange(() => ({ urgent: event.target.checked }))} className="size-[22px] accent-selected" />
             {words.urgent}
           </label>
         )}
+        {picked.filter(one => one.kind === "procedure").map(one => <Picked key={one.id} one={one} onRemove={() => drop(one)} />)}
       </fieldset>
       {items.length > 0 && (
         <ul aria-label={words.testsOrdered} className="flex flex-col gap-1">
@@ -697,7 +788,9 @@ function Tests({ draft, ordered, held, onChange }: {
             <li key={item.id} className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted px-3.5 py-2">
               <span className="flex flex-col">
                 <span className="font-semibold">{item.name}</span>
-                <span className="text-sm text-secondary-foreground">{[words.itemStatus[item.status], item.urgency === "urgent" ? words.urgentShort : null].filter(Boolean).join(" · ")}</span>
+                <span className="text-sm text-secondary-foreground">
+                  {item.kind === "service" ? words.procedureStatus[item.status] : [words.itemStatus[item.status], item.urgency === "urgent" ? words.urgentShort : null].filter(Boolean).join(" · ")}
+                </span>
               </span>
               {item.amountCents !== null && <span>{formatKes(item.amountCents)}</span>}
             </li>
