@@ -86,8 +86,15 @@ export function TriageForm({ entry, clinics, clinicsRead, draft, setDraft, onSen
     unwrap(api.POST("/queue-entries/{id}/triage", { params: { path: { id: entry.entryId } }, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
   const { state } = triage;
   const waiting = waitingIn(state);
-  // A form shown again, after a refusal that came while the nurse was with another patient, shows it at its fields too.
+  // A refusal shows at its fields whichever form pressed: it may have come while the nurse was with another patient, before
+  // this form was shown again (the first state), or after, while it was being sent (a later one).
   const [problems, setProblems] = useState<TriageProblems>(() => refusedFields(state));
+  const [answered, setAnswered] = useState(state);
+  if (state !== answered) {
+    setAnswered(state);
+    if (state.kind === "refused")
+      setProblems(refusedFields(state));
+  }
 
   // The button that pressed may be gone once an answer comes: the main one takes the keyboard's place.
   useEffect(() => {
@@ -95,10 +102,14 @@ export function TriageForm({ entry, clinics, clinicsRead, draft, setDraft, onSen
       main.current?.focus();
   }, [state.kind]);
 
-  // What must be put right is brought into view: the first problem, wherever the form was scrolled to.
+  // What must be put right is brought into view, and the keyboard taken there, so a screen reader reads the first problem with
+  // its field: an input, or the first choice of a group, whose problem the group describes.
   useEffect(() => {
-    if (Object.keys(problems).length > 0)
-      form.current?.querySelector("[data-problem]")?.scrollIntoView({ block: "center" });
+    if (Object.keys(problems).length === 0)
+      return;
+    const first = form.current?.querySelector("[data-problem]");
+    first?.scrollIntoView({ block: "center" });
+    first?.parentElement?.querySelector<HTMLElement>("input, button")?.focus({ preventScroll: true });
   }, [problems]);
 
   function change(update: (known: TriageDraft) => TriageDraft) {
@@ -123,11 +134,7 @@ export function TriageForm({ entry, clinics, clinicsRead, draft, setDraft, onSen
         priority: result.body.priority,
         savedAt: clockTime(new Date(ended.result.finished.endedAt ?? Date.now())),
       });
-      return;
     }
-    // A refusal naming a field shows at that field, in our words.
-    if (ended.kind === "refused")
-      setProblems(refusedFields(ended));
   }
 
   const mainLabel = state.kind === "sending"

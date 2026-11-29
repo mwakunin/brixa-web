@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { ApiError, EmptyAnswer, refusalOf } from "./refusal";
-import { ActionStore, noAnswer, sentIn, settle, toSend, waitingIn } from "./repeat-safe";
+import { ActionStore, inTurn, noAnswer, sentIn, settle, toSend, waitingIn } from "./repeat-safe";
 
 const visit: { patientId: string; kind: "opd" | "emergency" } = { patientId: "p-1", kind: "opd" };
 
@@ -125,5 +125,63 @@ describe("the actions a tab keeps", () => {
     store.set("start:p-1", { kind: "sending", action: sent });
 
     expect(seen).toEqual(["p-1"]);
+  });
+});
+
+describe("writes to one record, in turn", () => {
+  function later<T>() {
+    let end!: (value: T) => void;
+    let fail!: (error: unknown) => void;
+    const promise = new Promise<T>((resolve, reject) => {
+      end = resolve;
+      fail = reject;
+    });
+    return { promise, end, fail };
+  }
+
+  it("start one after another, whichever screen started them, each given what the one before it saved", async () => {
+    const runs = new Map<string, Promise<string | null>>();
+    const first = later<string | null>();
+    const seen: (string | null | undefined)[] = [];
+
+    void inTurn(runs, "note:n-1", async () => first.promise);
+    const second = inTurn(runs, "note:n-1", async (earlier) => {
+      seen.push(earlier);
+      return "D";
+    });
+    await Promise.resolve();
+
+    expect(seen).toEqual([]);
+
+    first.end("C");
+
+    await expect(second).resolves.toBe("D");
+    expect(seen).toEqual(["C"]);
+  });
+
+  it("are not held up by one that failed, which hands on nothing", async () => {
+    const runs = new Map<string, Promise<string | null>>();
+    const first = later<string | null>();
+    void inTurn(runs, "note:n-1", async () => first.promise).catch(() => {});
+    const second = inTurn(runs, "note:n-1", async earlier => `after ${String(earlier)}`);
+
+    first.fail(new TypeError("Failed to fetch"));
+
+    await expect(second).resolves.toBe("after undefined");
+  });
+
+  it("do not wait for writes to another record", async () => {
+    const runs = new Map<string, Promise<string | null>>();
+    void inTurn(runs, "note:n-1", async () => later<string | null>().promise);
+
+    await expect(inTurn(runs, "note:n-2", async () => "other")).resolves.toBe("other");
+  });
+
+  it("are forgotten once the last has ended", async () => {
+    const runs = new Map<string, Promise<string | null>>();
+    await inTurn(runs, "note:n-1", async () => "C");
+    await Promise.resolve();
+
+    expect(runs.size).toBe(0);
   });
 });

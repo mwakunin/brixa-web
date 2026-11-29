@@ -22,8 +22,13 @@ describe("the desks a person has", () => {
   });
 
   it("are none while no desk for their roles is built", () => {
-    expect(desksFor(["doctor"])).toEqual([]);
+    expect(desksFor(["pharmacist"])).toEqual([]);
     expect(desksFor([])).toEqual([]);
+  });
+
+  it("send a doctor or a clinical officer to the consultation desk", () => {
+    expect(desksFor(["doctor"]).map(desk => desk.id)).toEqual(["consultation"]);
+    expect(desksFor(["clinical_officer"]).map(desk => desk.id)).toEqual(["consultation"]);
   });
 });
 

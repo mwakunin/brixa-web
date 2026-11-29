@@ -115,7 +115,7 @@ const isVitalSign = (code: string): code is VitalSign => VITAL_SIGNS.some(sign =
 /**
  * The field a refused triage's 422 names (its path, as `readings.0.value`),
  * with the problem in our words: a reading by its place in what was sent,
- * the complaint, or an allergy's name. None for a path the screen has no
+ * the complaint, an allergy's name, or the clinic. None for a path the screen has no
  * field for.
  */
 export function triageFieldProblem(path: string, sent: TriageBody | null): { field: TriageField; problem: string } | null {
@@ -129,6 +129,8 @@ export function triageFieldProblem(path: string, sent: TriageBody | null): { fie
   }
   if (first === "allergies" && last === "allergen")
     return { field: "allergen", problem: words.allergen };
+  if (first === "nextServicePointId")
+    return { field: "clinic", problem: words.clinic };
   return null;
 }
 
