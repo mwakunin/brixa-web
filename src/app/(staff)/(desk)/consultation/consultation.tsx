@@ -91,12 +91,14 @@ export function ConsultationDesk() {
   const chosenId = idParam(params.get("entry"));
   // The patient last shown: their panel stays while sending them on awaits its answer, though the queue's next read may
   // already have dropped them, so Try again is still there.
-  const [shown, setShown] = useState<QueueEntry | null>(null);
-  const shownAwaited = useAwaited(`finish:${shown?.entryId ?? ""}`);
+  // Kept with the clinic they were seen in: another clinic chosen meanwhile shows its own patients.
+  const [shown, setShown] = useState<{ entry: QueueEntry; clinicId: string } | null>(null);
+  const shownAwaited = useAwaited(`finish:${shown?.entry.entryId ?? ""}`);
   const chosen = mine.find(entry => entry.entryId === chosenId) ?? null;
-  const withYou = chosen ?? (shown && shownAwaited ? shown : null) ?? mine[0] ?? null;
-  if (withYou && withYou !== shown)
-    setShown(withYou);
+  const kept = shown && shownAwaited && shown.clinicId === clinicId ? shown.entry : null;
+  const withYou = chosen ?? kept ?? mine[0] ?? null;
+  if (withYou && clinicId && withYou !== shown?.entry)
+    setShown({ entry: withYou, clinicId });
   const [drafts, setDrafts] = useState<Record<string, ConsultDraft>>({});
   // The patient last sent on from here: their Done shows until the doctor chooses or calls in another.
   const [sent, setSent] = useState<Sent | null>(null);
@@ -120,9 +122,12 @@ export function ConsultationDesk() {
   }
 
   function called(entryId: string) {
-    setSent(null);
     if (clinicId)
       void queryClient.invalidateQueries({ queryKey: queueKey(clinicId) });
+    // A call answered after the doctor changed clinic leaves the clinic now shown as it is.
+    if (clinicNow.current !== clinicId)
+      return;
+    setSent(null);
     address(entryId);
   }
 

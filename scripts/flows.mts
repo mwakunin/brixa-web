@@ -1754,11 +1754,13 @@ const consultationFlow: Flow = {
       expect("notes saved", (await consultationOf(visits[0]!)).notes.length, 0);
     });
 
-    await step("the note is saved as a draft as it is typed, and when the doctor turns to another patient before the typing paused", async () => {
+    await step("the note is saved as a draft as it is typed, and when the doctor turns to another patient before the typing paused; an allergy half typed is kept", async () => {
       await page.getByLabel("History", { exact: true }).fill("Flows: travelled two weeks ago");
       await page.getByText(/^Draft, saved at \d\d:\d\d/).waitFor();
       const { notes } = await consultationOf(visits[0]!);
       expect("the draft, as saved", notes.map(note => [note.status, note.history]), [["draft", "Flows: travelled two weeks ago"]]);
+      await page.getByRole("button", { name: "Record an allergy" }).click();
+      await page.getByLabel("What the patient is allergic to").fill("Flows: penicillin");
       await page.getByLabel("Examination", { exact: true }).fill("Flows: febrile, chest clear");
       await page.getByRole("region", { name: `Waiting for ${clinic}` }).getByRole("button", { name: `Call in ${second}` }).click();
       await heading(page).filter({ hasText: second }).waitFor();
@@ -1771,6 +1773,8 @@ const consultationFlow: Flow = {
       expect("the words typed before turning away, saved", examination, "Flows: febrile, chest clear");
       await page.getByRole("region", { name: `Waiting for ${clinic}` }).getByRole("button", { name: new RegExp(`^${first}`) }).click();
       await heading(page).filter({ hasText: first }).waitFor();
+      expect("the allergy half typed, kept", await page.getByLabel("What the patient is allergic to").inputValue(), "Flows: penicillin");
+      await page.getByRole("button", { name: "Do not record one" }).click();
     });
 
     await step("a diagnosis found by name is recorded as not confirmed yet, then confirmed", async () => {
@@ -1804,9 +1808,10 @@ const consultationFlow: Flow = {
       await page.getByRole("button", { name: `Try again: order 1 test and send ${first} to the lab` }).click();
       await page.getByRole("status").filter({ hasText: `${first} is on the way to the lab, and comes back to you with the results.` }).waitFor();
       await page.unroute(ordersCall);
-      expect("one key, sent twice", [orderKeys.length, orderKeys[0] === orderKeys[1]], [2, true]);
-      const { orders } = await consultationOf(visits[0]!);
+      expect("one key, sent twice", [orderKeys.length, orderKeys[0] !== "" && orderKeys[0] === orderKeys[1]], [2, true]);
+      const { orders, notes } = await consultationOf(visits[0]!);
       expect("the tests ordered", orders.flatMap(order => order.items.map(item => [item.name, item.status])), [["Malaria rapid test", "ordered"]]);
+      expect("the note, left unsigned for the results", notes.map(note => note.status), ["draft"]);
     });
 
     await step("a prescription asks for what is missing at each field, then the note is signed, the medicine prescribed, and the patient sent to the pharmacy", async () => {

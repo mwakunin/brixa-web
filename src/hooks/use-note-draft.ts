@@ -24,6 +24,13 @@ type CreateBody = NoteBody & { kind: "consultation" };
  */
 const pendingCreates = new Map<string, { key: string; body: CreateBody }>();
 
+/**
+ * A replacement still waiting for its answer, by note: it too is sent again
+ * under its key, as it was sent, until one comes. Only then are newer words
+ * sent, so an old replacement arriving late never undoes a newer one.
+ */
+const pendingReplacements = new Map<string, { key: string; body: NoteBody }>();
+
 /** Where the doctor's draft stands: saved (when, if ever), being saved, or not saved and why. */
 export type NoteSaving
   = | { kind: "saved"; at: string | null }
@@ -40,9 +47,9 @@ function upsert(notes: readonly Note[], note: Note): Note[] {
  * (`PUT /notes/{id}`), once the typing has paused. Typing never waits on a
  * save: the words stay on the screen whatever the connection does.
  *
- * A replacement is safe to send again with new words under a new key, as
- * the last one sent wins. The first save is not: it waits for its answer
- * under one key, and only then are the newer words sent.
+ * Each save waits for its answer under one key, sent again as it was until
+ * one comes, and only then are the newer words sent: a dropped connection
+ * never makes two drafts, and an old replacement never lands after a newer.
  *
  * `flush` saves what is typed now, for the main button to sign it.
  */
@@ -88,10 +95,23 @@ export function useNoteDraft({ encounterId, saved, start, draft }: {
           savedNow.current = made;
           changeConsultation(queryClient, encounterId, known => ({ ...known, notes: upsert(known.notes, made) }));
         }
-        const words = draftNow.current;
-        if (!sameNote(words, draftFrom(note, null))) {
+        // A replacement still awaiting its answer goes first, as it was sent; then the words typed now, if they differ.
+        for (let round = 0; round < 2; round++) {
           const id = note.id;
-          note = await unwrap(api.PUT("/notes/{id}", { params: { path: { id } }, body: noteBody(words), headers: { [IDEMPOTENCY_HEADER]: toSend(null, null).key }, signal: AbortSignal.timeout(ANSWER_WAIT_MS) })) as Note;
+          const pending = pendingReplacements.get(id);
+          if (!pending && sameNote(draftNow.current, draftFrom(note, null)))
+            break;
+          const sent = pending ?? toSend(null, noteBody(draftNow.current));
+          pendingReplacements.set(id, sent);
+          try {
+            note = await unwrap(api.PUT("/notes/{id}", { params: { path: { id } }, body: sent.body, headers: { [IDEMPOTENCY_HEADER]: sent.key }, signal: AbortSignal.timeout(ANSWER_WAIT_MS) })) as Note;
+          }
+          catch (error) {
+            if (!noAnswer(error))
+              pendingReplacements.delete(id);
+            throw error;
+          }
+          pendingReplacements.delete(id);
           const replaced = note;
           savedNow.current = replaced;
           changeConsultation(queryClient, encounterId, known => ({ ...known, notes: upsert(known.notes, replaced) }));
@@ -116,12 +136,13 @@ export function useNoteDraft({ encounterId, saved, start, draft }: {
   // What the API has differs from what is typed: a new note once it differs from where it started, else the saved words.
   const unsaved = saved ? !sameNote(draft, draftFrom(saved, null)) : !sameNote(draft, start) && hasWords(draft);
   // Saved once the typing pauses; tried again a little later while the last save failed.
+  const awaited = pendingCreates.has(encounterId) || (saved !== null && pendingReplacements.has(saved.id));
   useEffect(() => {
-    if (!unsaved && !pendingCreates.has(encounterId))
+    if (!unsaved && !awaited)
       return;
     const timer = setTimeout(() => void save(), status.kind === "unsaved" ? RETRY_AFTER_MS : SAVE_AFTER_MS);
     return () => clearTimeout(timer);
-  }, [draft, unsaved, status.kind, encounterId, save]);
+  }, [draft, unsaved, awaited, status.kind, save]);
 
   // Words not saved yet are saved as the panel goes, when the doctor turns to another patient before the typing paused.
   const unsavedNow = useRef(unsaved);
@@ -129,7 +150,7 @@ export function useNoteDraft({ encounterId, saved, start, draft }: {
     unsavedNow.current = unsaved;
   }, [unsaved]);
   useEffect(() => () => {
-    if (unsavedNow.current || pendingCreates.has(encounterId))
+    if (unsavedNow.current || pendingCreates.has(encounterId) || (savedNow.current !== null && pendingReplacements.has(savedNow.current.id)))
       void save();
   }, [encounterId, save]);
 

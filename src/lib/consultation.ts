@@ -187,7 +187,8 @@ export function prescriptionBody(lines: readonly MedicineDraft[]): { ok: true; b
       drugCode: line.drug.code,
       doseAmount: dose,
       frequency: line.frequency,
-      ...(line.frequency !== "stat" && days !== null ? { durationDays: days } : {}),
+      // Days only where the field is shown: a value left in it before the doctor chose "when needed" is not sent.
+      ...(regular && days !== null ? { durationDays: days } : {}),
       ...(line.frequency === "prn" && quantity !== null ? { quantity } : {}),
       ...(instructions ? { instructions } : {}),
       ...(line.allergyOverride !== null ? { allergyOverride: line.allergyOverride.trim() } : {}),

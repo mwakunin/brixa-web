@@ -163,6 +163,8 @@ describe("a medicine on the prescription", () => {
   it("has no days once only, and how many in all when needed", () => {
     expect(prescriptionBody([line({ frequency: "stat", days: "3" })])).toEqual({ ok: true, body: { items: [{ drugCode: "AL-20-120-TAB", doseAmount: "4", frequency: "stat" }] } });
     expect(prescriptionBody([line({ frequency: "prn", days: "", quantity: "10" })])).toEqual({ ok: true, body: { items: [{ drugCode: "AL-20-120-TAB", doseAmount: "4", frequency: "prn", quantity: "10" }] } });
+    // Days typed before "when needed" was chosen are hidden, and not sent.
+    expect(prescriptionBody([line({ frequency: "prn", days: "999", quantity: "10" })])).toEqual({ ok: true, body: { items: [{ drugCode: "AL-20-120-TAB", doseAmount: "4", frequency: "prn", quantity: "10" }] } });
   });
 
   it("asks for what is missing at its field, and sends nothing", () => {

@@ -5,7 +5,7 @@ import { useState } from "react";
 
 import type { paths } from "@/lib/api/schema";
 import type { Allergy } from "@/lib/consultation";
-import type { AllergyCategory, Severity } from "@/lib/triage";
+import type { AllergyDraft } from "@/lib/triage";
 
 import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -29,15 +29,20 @@ const LIMITS = { allergen: 100, reaction: 200 };
 
 /**
  * Recording an allergy the doctor finds (`POST /patients/{id}/allergies`),
- * as the nurse does at triage. Repeat-safe: with no answer, what was sent is
- * held and the only way on is Try again.
+ * as the nurse does at triage. What is typed is kept by the desk with the
+ * patient, so turning to another patient loses nothing. Repeat-safe: with no
+ * answer, what was sent is held and the only way on is Try again.
  */
-export function AllergyForm({ patientId, encounterId, onDone }: { patientId: string; encounterId: string; onDone: () => void }) {
+export function AllergyForm({ patientId, encounterId, allergy, onChange, onDone }: {
+  patientId: string;
+  encounterId: string;
+  allergy: AllergyDraft;
+  onChange: (update: Partial<AllergyDraft>) => void;
+  /** Closes the form, once the allergy is saved or the doctor decides not to record one. */
+  onDone: () => void;
+}) {
   const queryClient = useQueryClient();
-  const [allergen, setAllergen] = useState("");
-  const [category, setCategory] = useState<AllergyCategory>("drug");
-  const [reaction, setReaction] = useState("");
-  const [severity, setSeverity] = useState<Severity | null>(null);
+  const { allergen, category, reaction, severity } = allergy;
   const [problem, setProblem] = useState<string | undefined>();
   const record = useRepeatSafe<AllergyBody, Allergy>(`allergy:${patientId}`, async ({ key, body }, signal) =>
     unwrap(api.POST("/patients/{id}/allergies", { params: { path: { id: patientId } }, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Allergy>);
@@ -66,10 +71,10 @@ export function AllergyForm({ patientId, encounterId, onDone }: { patientId: str
     <div className="flex max-w-[900px] flex-col gap-4 rounded-lg border border-border p-4">
       <fieldset disabled={waiting !== null} className="flex min-w-0 flex-col gap-4">
         <legend className="pb-1 font-semibold">{words.recordAllergy}</legend>
-        <TextField label={asked.allergen} hint={asked.allergenHint} autoComplete="off" maxLength={LIMITS.allergen} value={allergen} onChange={event => setAllergen(event.target.value)} problem={problem} />
-        <Choice legend={asked.category} options={(["drug", "food", "environment", "other"] as const).map(value => ({ value, label: asked.categories[value] }))} value={category} onChange={setCategory} />
-        <TextField label={asked.reaction} hint={asked.reactionHint} autoComplete="off" maxLength={LIMITS.reaction} value={reaction} onChange={event => setReaction(event.target.value)} />
-        <Choice legend={asked.severity} options={(["mild", "moderate", "severe"] as const).map(value => ({ value, label: asked.severities[value] }))} value={severity} onChange={value => setSeverity(known => (known === value ? null : value))} />
+        <TextField label={asked.allergen} hint={asked.allergenHint} autoComplete="off" maxLength={LIMITS.allergen} value={allergen} onChange={event => onChange({ allergen: event.target.value })} problem={problem} />
+        <Choice legend={asked.category} options={(["drug", "food", "environment", "other"] as const).map(value => ({ value, label: asked.categories[value] }))} value={category} onChange={value => onChange({ category: value })} />
+        <TextField label={asked.reaction} hint={asked.reactionHint} autoComplete="off" maxLength={LIMITS.reaction} value={reaction} onChange={event => onChange({ reaction: event.target.value })} />
+        <Choice legend={asked.severity} options={(["mild", "moderate", "severe"] as const).map(value => ({ value, label: asked.severities[value] }))} value={severity} onChange={value => onChange({ severity: severity === value ? null : value })} />
       </fieldset>
       {state.kind === "no_answer" && (
         <Alert variant="problem">

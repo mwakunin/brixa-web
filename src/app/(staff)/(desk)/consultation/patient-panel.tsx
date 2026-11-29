@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import type { paths } from "@/lib/api/schema";
 import type { Consultation, Diagnosis, MedicineDraft, MedicineProblems, Note, NoteDraft, Order, PrescriptionBody } from "@/lib/consultation";
-import type { QueueEntry } from "@/lib/triage";
+import type { AllergyDraft, QueueEntry } from "@/lib/triage";
 
 import { useWorking } from "@/components/facility-gate";
 import { TextField } from "@/components/text-field";
@@ -38,7 +38,7 @@ import {
 } from "@/lib/consultation";
 import { businessDate, clockTime } from "@/lib/dates";
 import { formatKes } from "@/lib/money";
-import { ageWords } from "@/lib/triage";
+import { ageWords, emptyAllergy } from "@/lib/triage";
 import { offeredTests, testsMatching } from "@/lib/walk-in";
 import { en } from "@/strings/en";
 
@@ -60,6 +60,8 @@ export interface ConsultDraft {
   medicines: MedicineDraft[];
   /** Whether the prescription is open. */
   prescribing: boolean;
+  /** An allergy being recorded, as typed; null while the form is closed. */
+  allergy: AllergyDraft | null;
   /** What the one button has done so far, kept until the patient is sent on, so a press that stopped short is resumed. */
   progress: Progress;
 }
@@ -71,7 +73,7 @@ interface Progress {
   signed: boolean;
 }
 
-export const emptyConsult: ConsultDraft = { note: null, picked: [], urgent: false, medicines: [], prescribing: false, progress: { ordered: 0, prescribed: null, signed: false } };
+export const emptyConsult: ConsultDraft = { note: null, picked: [], urgent: false, medicines: [], prescribing: false, allergy: null, progress: { ordered: 0, prescribed: null, signed: false } };
 
 /** A patient sent on: what their Done says. */
 export interface Sent {
@@ -159,7 +161,6 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
   const send = sendFor({ picked: draft.picked.length, notSent: notSent.length, medicines: draft.medicines.length, prescribed: progress.prescribed !== null, noteHasWords: noteToSign });
   const allergies = allergiesShown(consultation.allergies);
   const allergyWords = allergies.kind === "found" ? allergies.lines.join(", ") : allergies.kind === "none_known" ? words.noneKnown : words.notAsked;
-  const [recording, setRecording] = useState(false);
   // A press runs its steps one after another: while it runs, what it sends cannot be changed under it.
   const [running, setRunning] = useState(false);
   const main = useRef<HTMLButtonElement>(null);
@@ -175,8 +176,8 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
     unwrap(api.POST("/queue-entries/{id}/finish", { params: { path: { id: body.entryId } }, body: {}, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
   const steps = [order.state, prescribe.state, sign.state, finish.state] as WriteState<unknown, unknown>[];
   const sending = running || steps.some(state => state.kind === "sending");
-  // While a step waits for its answer, what it sent is held as sent: the tests and medicines cannot change.
-  const held = running || waitingIn(order.state) !== null || waitingIn(prescribe.state) !== null;
+  // While a step waits for its answer, what it sent is held as sent: the note, the tests and the medicines cannot change.
+  const held = running || [order.state, prescribe.state, sign.state, finish.state].some(state => waitingIn(state as WriteState<unknown, unknown>) !== null);
   const problem = stepProblem(steps);
   const doneSoFar = [
     progress.ordered > 0 ? words.doneSteps.ordered(progress.ordered) : null,
@@ -331,12 +332,20 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
           <div className="flex flex-col gap-1">
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
               {lastVisit ? <span>{lastVisit}</span> : <span className="text-secondary-foreground">{words.firstVisit}</span>}
-              {!recording && <Button variant="quiet" onClick={() => setRecording(true)}>{words.recordAllergy}</Button>}
+              {!draft.allergy && <Button variant="quiet" onClick={() => setDraft(known => ({ ...known, allergy: emptyAllergy }))}>{words.recordAllergy}</Button>}
             </div>
             {triaged && <p className="text-sm text-muted-foreground">{words.takenAtTriage(clockTime(new Date("recordedAt" in triaged ? triaged.recordedAt : triaged.observedAt)), triaged.recordedBy.name)}</p>}
             {consultation.restricted.length > 0 && <p className="text-sm text-muted-foreground">{words.restricted(consultation.restricted.length)}</p>}
           </div>
-          {recording && <AllergyForm patientId={entry.patient.id} encounterId={encounterId} onDone={() => setRecording(false)} />}
+          {draft.allergy && (
+            <AllergyForm
+              patientId={entry.patient.id}
+              encounterId={encounterId}
+              allergy={draft.allergy}
+              onChange={update => setDraft(known => ({ ...known, allergy: known.allergy && { ...known.allergy, ...update } }))}
+              onDone={() => setDraft(known => ({ ...known, allergy: null }))}
+            />
+          )}
           <NoteSection name={name} note={note} saving={saving.status} signedNow={progress.signed} held={held} signed={consultation.notes.filter(written => written.status === "signed" && written.kind === "consultation")} onChange={changeNote} />
           <Diagnoses encounterId={encounterId} diagnoses={consultation.diagnoses} />
           <Tests
@@ -461,6 +470,9 @@ function Diagnoses({ encounterId, diagnoses }: { encounterId: string; diagnoses:
   const add = useRepeatSafe<{ code: string; certainty: "provisional"; principal?: boolean }, Diagnosis>(`diagnose:${encounterId}`, async ({ key, body }, signal) =>
     unwrap(api.POST("/encounters/{id}/diagnoses", { params: { path: { id: encounterId } }, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Diagnosis>);
   const waiting = waitingIn(add.state);
+  // One main diagnosis is changed at a time: the API answers with the new main one alone, so two at once could be shown
+  // the wrong way round.
+  const [changingMain, setChangingMain] = useState(false);
 
   function put(diagnosis: Diagnosis) {
     changeConsultation(queryClient, encounterId, known => ({
@@ -507,13 +519,19 @@ function Diagnoses({ encounterId, diagnoses }: { encounterId: string; diagnoses:
         </ul>
       )}
       <WriteProblem state={add.state} tryAgain={waiting ? () => void pick(waiting.body.code) : null} />
-      {standing.map(diagnosis => <DiagnosisRow key={diagnosis.id} diagnosis={diagnosis} onChanged={put} />)}
+      {standing.map(diagnosis => <DiagnosisRow key={diagnosis.id} diagnosis={diagnosis} changingMain={changingMain} onChangingMain={setChangingMain} onChanged={put} />)}
       {ended.length > 0 && <p className="text-sm text-muted-foreground">{words.ruledOut(ended.map(diagnosis => diagnosis.title).join(", "))}</p>}
     </section>
   );
 }
 
-function DiagnosisRow({ diagnosis, onChanged }: { diagnosis: Diagnosis; onChanged: (diagnosis: Diagnosis) => void }) {
+function DiagnosisRow({ diagnosis, changingMain, onChangingMain, onChanged }: {
+  diagnosis: Diagnosis;
+  /** Whether a main diagnosis is being changed, here or on another row. */
+  changingMain: boolean;
+  onChangingMain: (changing: boolean) => void;
+  onChanged: (diagnosis: Diagnosis) => void;
+}) {
   const id = diagnosis.id;
   const confirm = useRepeatSafe<null, Diagnosis>(`confirm:${id}`, async ({ key }, signal) =>
     unwrap(api.POST("/diagnoses/{id}/confirm", { params: { path: { id } }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Diagnosis>);
@@ -529,6 +547,16 @@ function DiagnosisRow({ diagnosis, onChanged }: { diagnosis: Diagnosis; onChange
       onChanged(ended.result);
   }
 
+  async function makeMain() {
+    onChangingMain(true);
+    try {
+      await run(principal);
+    }
+    finally {
+      onChangingMain(false);
+    }
+  }
+
   const states = [confirm.state, end.state, principal.state] as WriteState<unknown, unknown>[];
   const problem = stepProblem(states);
   return (
@@ -539,7 +567,7 @@ function DiagnosisRow({ diagnosis, onChanged }: { diagnosis: Diagnosis; onChange
           <span className="text-sm text-muted-foreground">{[diagnosis.rank === "principal" ? words.mainDiagnosis : words.otherDiagnosis, diagnosis.certainty === "confirmed" ? words.confirmed : words.notConfirmed].join(" · ")}</span>
         </span>
         <span className="flex flex-wrap gap-2">
-          {diagnosis.rank !== "principal" && <Button variant="quiet" disabled={busy} onClick={() => void run(principal)}>{principal.state.kind === "no_answer" ? words.tryAgainShort : words.makeMain}</Button>}
+          {diagnosis.rank !== "principal" && <Button variant="quiet" disabled={busy || changingMain} onClick={() => void makeMain()}>{principal.state.kind === "no_answer" ? words.tryAgainShort : words.makeMain}</Button>}
           {diagnosis.certainty !== "confirmed" && <Button variant="quiet" aria-label={words.confirmWho(diagnosis.title)} disabled={busy} onClick={() => void run(confirm)}>{confirm.state.kind === "no_answer" ? words.tryAgainShort : words.confirm}</Button>}
           <Button variant="quiet" aria-label={words.ruleOutWho(diagnosis.title)} disabled={busy} onClick={() => void run(end)}>{end.state.kind === "no_answer" ? words.tryAgainShort : words.ruleOut}</Button>
         </span>
