@@ -555,6 +555,9 @@ function Diagnoses({ encounterId, diagnoses }: { encounterId: string; diagnoses:
     unwrap(api.POST("/diagnoses/{id}/principal", { params: { path: { id: body.diagnosisId } }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Diagnosis>);
   const changing = waitingIn(principal.state);
   const mainFor = sentIn(principal.state)?.body.diagnosisId ?? null;
+  // The diagnosis a main change is for may no longer stand, ruled out by another clinician on the visit meanwhile: its
+  // row is gone, so the change's Try again, or its refusal, shows here instead, and the other rows are never held for good.
+  const mainRowGone = mainFor !== null && !standing.some(diagnosis => diagnosis.id === mainFor);
 
   /**
    * Shows a diagnosis as the API answered. Only adding one or making one the main one changes which is main: a
@@ -562,12 +565,15 @@ function Diagnoses({ encounterId, diagnoses }: { encounterId: string; diagnoses:
    */
   function put(diagnosis: Diagnosis, ranks: boolean) {
     changeConsultation(queryClient, encounterId, known => {
-      const rank = ranks ? diagnosis.rank : known.diagnoses.find(shown => shown.id === diagnosis.id)?.rank ?? diagnosis.rank;
+      const cached = known.diagnoses.find(shown => shown.id === diagnosis.id);
+      // A main change's answer moves the rank alone: one replayed after no answer predates what the screen shows since,
+      // a ruling out included. Any other answer is the diagnosis as it now stands, at the rank shown.
+      const current = !cached ? diagnosis : ranks ? { ...cached, rank: diagnosis.rank } : { ...diagnosis, rank: cached.rank };
       return {
         ...known,
         diagnoses: [
-          ...known.diagnoses.filter(known => known.id !== diagnosis.id).map(known => (ranks && rank === "principal" && known.rank === "principal" ? { ...known, rank: "secondary" as const } : known)),
-          { ...diagnosis, rank },
+          ...known.diagnoses.filter(known => known.id !== diagnosis.id).map(known => (ranks && current.rank === "principal" && known.rank === "principal" ? { ...known, rank: "secondary" as const } : known)),
+          current,
         ].sort((a, b) => Number(a.endedAt !== null) - Number(b.endedAt !== null) || Number(a.rank !== "principal") - Number(b.rank !== "principal")),
       };
     });
@@ -614,6 +620,7 @@ function Diagnoses({ encounterId, diagnoses }: { encounterId: string; diagnoses:
         </ul>
       )}
       <WriteProblem state={add.state} tryAgain={waiting ? () => void pick(waiting.body.code) : null} />
+      {mainRowGone && <WriteProblem state={principal.state} tryAgain={changing ? () => void makeMain(changing.body.diagnosisId) : null} />}
       {standing.map(diagnosis => (
         <DiagnosisRow
           key={diagnosis.id}
