@@ -60,14 +60,14 @@ A production build is used because `next dev` adds cross-origin checks of its ow
 
 brixa-api's `docs/deployment.md` §6 runs the app beside the API on one VM, from its `deploy/vm/compose.yaml`. The app's part of that:
 
-- **The image** is this repository's `Dockerfile`. It builds Next's standalone server, which runs without `node_modules`:
+- **The image** is this repository's `Dockerfile`. It builds Next's standalone server: Next copies in only the files from `node_modules` that the server uses, so the image installs no dependencies of its own:
 
   ```sh
   docker build --build-arg NEXT_PUBLIC_API_URL=https://api.<domain> -t brixa-web:<release> .
   ```
 
   The build stops if `NEXT_PUBLIC_API_URL` is missing. The address is built into the app's code (§2), so staging and production each need a build of their own.
-- **It runs** `node server.js` as the `node` user, on `PORT` and `HOSTNAME`: 3000 on every interface by default. `compose.yaml` sets 127.0.0.1, so only Caddy reaches it.
+- **It runs** `node server.js` as the `node` user, on `PORT` and `HOSTNAME`: 3000 on every interface by default. `compose.yaml` sets 127.0.0.1, so it cannot be reached from outside the VM. Programs on the VM itself can still reach it, and the internet reaches it only through Caddy.
 - **It holds nothing**, and needs no secret. It serves the screens, and the browser calls the API itself (§1).
 - **`NEXT_OUTPUT=standalone`** makes the standalone build, and only the `Dockerfile` sets it. Elsewhere, `pnpm build` and `pnpm start` work as before, as in §3.
 

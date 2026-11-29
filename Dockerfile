@@ -33,8 +33,8 @@ COPY . .
 RUN pnpm build
 
 # --- runtime ----------------------------------------------------------------
-# The standalone server and the files it traced, with no node_modules of its
-# own and no compiler.
+# The standalone server, with only the node_modules files it uses, which Next
+# traced and copied in. No install and no compiler.
 FROM node:${NODE_VERSION} AS runtime
 WORKDIR /app
 ENV NODE_ENV=production \
