@@ -541,6 +541,8 @@ export const en = {
     savingAllergy: "Saving…",
     tryAgainAllergy: "Try again: save the allergy",
     cancel: "Do not record one",
+    allergyFirst: (name: string) => `Save this allergy before ${name} is sent on, or choose Do not record one.`,
+    allergyTryFirst: (name: string) => `Try again to save this allergy before ${name} is sent on.`,
     yourNote: "Your note",
     noteSigned: "Your note is signed.",
     notePart: {

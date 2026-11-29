@@ -130,3 +130,22 @@ export class ActionStore {
     };
   }
 }
+
+/**
+ * Runs `write` once every earlier run under `name` has ended, and hands it
+ * what the last of them returned (nothing if it failed). Writes to one
+ * record then reach the API in the order they were started, whichever screen
+ * started them: an old one still running after its screen was left never
+ * lands after a newer one.
+ */
+export function inTurn<Result>(runs: Map<string, Promise<Result>>, name: string, write: (earlier: Result | undefined) => Promise<Result>): Promise<Result> {
+  const before = runs.get(name);
+  const run = (before ?? Promise.resolve(undefined)).then(earlier => earlier, () => undefined).then(write);
+  runs.set(name, run);
+  const forget = () => {
+    if (runs.get(name) === run)
+      runs.delete(name);
+  };
+  run.then(forget, forget);
+  return run;
+}

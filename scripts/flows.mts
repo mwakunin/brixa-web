@@ -1754,7 +1754,7 @@ const consultationFlow: Flow = {
       expect("notes saved", (await consultationOf(visits[0]!)).notes.length, 0);
     });
 
-    await step("the note is saved as a draft as it is typed, and when the doctor turns to another patient before the typing paused; an allergy half typed is kept", async () => {
+    await step("the note is saved as a draft as it is typed, and when the doctor turns to another patient before the typing paused; an allergy half typed is kept, and saved or dropped before the patient goes", async () => {
       await page.getByLabel("History", { exact: true }).fill("Flows: travelled two weeks ago");
       await page.getByText(/^Draft, saved at \d\d:\d\d/).waitFor();
       const { notes } = await consultationOf(visits[0]!);
@@ -1774,6 +1774,10 @@ const consultationFlow: Flow = {
       await page.getByRole("region", { name: `Waiting for ${clinic}` }).getByRole("button", { name: new RegExp(`^${first}`) }).click();
       await heading(page).filter({ hasText: first }).waitFor();
       expect("the allergy half typed, kept", await page.getByLabel("What the patient is allergic to").inputValue(), "Flows: penicillin");
+      await page.getByRole("button", { name: `Sign the note and finish with ${first}` }).click();
+      await page.getByRole("alert").filter({ hasText: `Save this allergy before ${first} is sent on, or choose Do not record one.` }).waitFor();
+      expect("the keyboard, at the allergy's save button", await focused(page.getByRole("button", { name: "Save the allergy" })), true);
+      expect("the note, not signed while an allergy is unsaved", (await consultationOf(visits[0]!)).notes.map(note => note.status), ["draft"]);
       await page.getByRole("button", { name: "Do not record one" }).click();
     });
 

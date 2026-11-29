@@ -8,7 +8,7 @@ import type { Note, NoteBody, NoteDraft } from "@/lib/consultation";
 import { changeConsultation } from "@/hooks/use-consultation";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
-import { ANSWER_WAIT_MS, IDEMPOTENCY_HEADER, noAnswer, toSend } from "@/lib/api/repeat-safe";
+import { ANSWER_WAIT_MS, IDEMPOTENCY_HEADER, inTurn, noAnswer, toSend } from "@/lib/api/repeat-safe";
 import { draftFrom, hasWords, noteBody, sameNote } from "@/lib/consultation";
 
 /** How long after the typing pauses the draft is saved, and how soon a save with no answer is tried again. */
@@ -31,6 +31,13 @@ const pendingCreates = new Map<string, { key: string; body: CreateBody }>();
  */
 const pendingReplacements = new Map<string, { key: string; body: NoteBody }>();
 
+/**
+ * The save running for each visit, whichever panel started it. A panel left
+ * while its save runs lets it finish; a save from the panel shown again waits
+ * for it, so the older words never land after the newer.
+ */
+const runs = new Map<string, Promise<Note | null>>();
+
 /** Where the doctor's draft stands: saved (when, if ever), being saved, or not saved and why. */
 export type NoteSaving
   = | { kind: "saved"; at: string | null }
@@ -50,6 +57,7 @@ function upsert(notes: readonly Note[], note: Note): Note[] {
  * Each save waits for its answer under one key, sent again as it was until
  * one comes, and only then are the newer words sent: a dropped connection
  * never makes two drafts, and an old replacement never lands after a newer.
+ * Saves for one visit run one at a time, even across panels.
  *
  * `flush` saves what is typed now, for the main button to sign it.
  */
@@ -74,8 +82,11 @@ export function useNoteDraft({ encounterId, saved, start, draft }: {
   const save = useCallback(async (): Promise<Note | null> => {
     if (running.current)
       return running.current;
-    const run = (async () => {
-      setStatus({ kind: "saving" });
+    setStatus({ kind: "saving" });
+    const run = inTurn(runs, encounterId, async (earlier) => {
+      // What a save started before this one saved is what the API has now, though this panel may not have seen it yet.
+      if (earlier)
+        savedNow.current = earlier;
       try {
         let note = savedNow.current;
         if (!note) {
@@ -123,7 +134,7 @@ export function useNoteDraft({ encounterId, saved, start, draft }: {
         setStatus({ kind: "unsaved", why: failureText(error), noAnswer: noAnswer(error) });
         return null;
       }
-    })();
+    });
     running.current = run;
     try {
       return await run;

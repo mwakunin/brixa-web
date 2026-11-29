@@ -15,7 +15,7 @@ import { changeConsultation, consultationKey, useConsultation, useIcdCodes } fro
 import { useDebounced } from "@/hooks/use-debounced";
 import { useLabTests, usePriceList } from "@/hooks/use-desk";
 import { type NoteSaving, useNoteDraft } from "@/hooks/use-note-draft";
-import { useRepeatSafe } from "@/hooks/use-repeat-safe";
+import { useAwaited, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
@@ -165,6 +165,10 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
   const [running, setRunning] = useState(false);
   const main = useRef<HTMLButtonElement>(null);
   const work = useRef<HTMLDivElement>(null);
+  // An allergy typed, or sent and not answered yet, is saved before the patient goes: medicines are checked against those on record.
+  const allergyAwaited = useAwaited(`allergy:${entry.patient.id}`);
+  const allergySave = useRef<HTMLButtonElement>(null);
+  const [allergyFirst, setAllergyFirst] = useState(false);
 
   const order = useRepeatSafe<OrderBody, Order>(`order:${encounterId}`, async ({ key, body }, signal) =>
     unwrap(api.POST("/encounters/{id}/orders", { params: { path: { id: encounterId } }, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Order>);
@@ -224,6 +228,13 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
 
   /** Sends the patient on, one step after another; a step done is shown as done and not done again. */
   async function press() {
+    if (draft.allergy && (allergyAwaited || draft.allergy.allergen.trim().length > 0)) {
+      setAllergyFirst(true);
+      allergySave.current?.scrollIntoView({ block: "center" });
+      allergySave.current?.focus({ preventScroll: true });
+      return;
+    }
+    setAllergyFirst(false);
     setMedicineProblems({});
     // A medicine the patient is allergic to asks for a reason before it is sent again.
     const lines = draft.medicines.map(line => (needsReason.has(line.drug.code) && line.allergyOverride === null ? { ...line, allergyOverride: "" } : line));
@@ -343,7 +354,12 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
               encounterId={encounterId}
               allergy={draft.allergy}
               onChange={update => setDraft(known => ({ ...known, allergy: known.allergy && { ...known.allergy, ...update } }))}
-              onDone={() => setDraft(known => ({ ...known, allergy: null }))}
+              onDone={() => {
+                setDraft(known => ({ ...known, allergy: null }));
+                setAllergyFirst(false);
+              }}
+              saveRef={allergySave}
+              first={allergyFirst ? (allergyAwaited ? words.allergyTryFirst(name) : words.allergyFirst(name)) : null}
             />
           )}
           <NoteSection name={name} note={note} saving={saving.status} signedNow={progress.signed} held={held} signed={consultation.notes.filter(written => written.status === "signed" && written.kind === "consultation")} onChange={changeNote} />
@@ -474,20 +490,27 @@ function Diagnoses({ encounterId, diagnoses }: { encounterId: string; diagnoses:
   // the wrong way round.
   const [changingMain, setChangingMain] = useState(false);
 
-  function put(diagnosis: Diagnosis) {
-    changeConsultation(queryClient, encounterId, known => ({
-      ...known,
-      diagnoses: [
-        ...known.diagnoses.filter(known => known.id !== diagnosis.id).map(known => (diagnosis.rank === "principal" && known.rank === "principal" ? { ...known, rank: "secondary" as const } : known)),
-        diagnosis,
-      ].sort((a, b) => Number(a.endedAt !== null) - Number(b.endedAt !== null) || Number(a.rank !== "principal") - Number(b.rank !== "principal")),
-    }));
+  /**
+   * Shows a diagnosis as the API answered. Only adding one or making one the main one changes which is main: a
+   * confirmation or a ruling out answers with the rank it found, which a main change sent meanwhile may have changed.
+   */
+  function put(diagnosis: Diagnosis, ranks: boolean) {
+    changeConsultation(queryClient, encounterId, known => {
+      const rank = ranks ? diagnosis.rank : known.diagnoses.find(shown => shown.id === diagnosis.id)?.rank ?? diagnosis.rank;
+      return {
+        ...known,
+        diagnoses: [
+          ...known.diagnoses.filter(known => known.id !== diagnosis.id).map(known => (ranks && rank === "principal" && known.rank === "principal" ? { ...known, rank: "secondary" as const } : known)),
+          { ...diagnosis, rank },
+        ].sort((a, b) => Number(a.endedAt !== null) - Number(b.endedAt !== null) || Number(a.rank !== "principal") - Number(b.rank !== "principal")),
+      };
+    });
   }
 
   async function pick(code: string) {
     const ended = await add.press(waiting?.body ?? { code, certainty: "provisional", ...(standing.length === 0 ? { principal: true } : {}) });
     if (ended.kind === "done") {
-      put(ended.result);
+      put(ended.result, true);
       setFind("");
     }
   }
@@ -530,7 +553,8 @@ function DiagnosisRow({ diagnosis, changingMain, onChangingMain, onChanged }: {
   /** Whether a main diagnosis is being changed, here or on another row. */
   changingMain: boolean;
   onChangingMain: (changing: boolean) => void;
-  onChanged: (diagnosis: Diagnosis) => void;
+  /** Shows the API's answer; `ranks` when the write was one that changes which diagnosis is main. */
+  onChanged: (diagnosis: Diagnosis, ranks: boolean) => void;
 }) {
   const id = diagnosis.id;
   const confirm = useRepeatSafe<null, Diagnosis>(`confirm:${id}`, async ({ key }, signal) =>
@@ -541,16 +565,16 @@ function DiagnosisRow({ diagnosis, changingMain, onChangingMain, onChanged }: {
     unwrap(api.POST("/diagnoses/{id}/principal", { params: { path: { id } }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Diagnosis>);
   const busy = [confirm.state, end.state, principal.state].some(state => state.kind === "sending");
 
-  async function run(action: typeof confirm) {
+  async function run(action: typeof confirm, ranks = false) {
     const ended = await action.press(null);
     if (ended.kind === "done")
-      onChanged(ended.result);
+      onChanged(ended.result, ranks);
   }
 
   async function makeMain() {
     onChangingMain(true);
     try {
-      await run(principal);
+      await run(principal, true);
     }
     finally {
       onChangingMain(false);

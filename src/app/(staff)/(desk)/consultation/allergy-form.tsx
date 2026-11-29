@@ -1,6 +1,8 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
+import type { Ref } from "react";
+
 import { useState } from "react";
 
 import type { paths } from "@/lib/api/schema";
@@ -33,13 +35,17 @@ const LIMITS = { allergen: 100, reaction: 200 };
  * patient, so turning to another patient loses nothing. Repeat-safe: with no
  * answer, what was sent is held and the only way on is Try again.
  */
-export function AllergyForm({ patientId, encounterId, allergy, onChange, onDone }: {
+export function AllergyForm({ patientId, encounterId, allergy, onChange, onDone, saveRef, first }: {
   patientId: string;
   encounterId: string;
   allergy: AllergyDraft;
   onChange: (update: Partial<AllergyDraft>) => void;
   /** Closes the form, once the allergy is saved or the doctor decides not to record one. */
   onDone: () => void;
+  /** The save button, for the main button to take the keyboard to it. */
+  saveRef: Ref<HTMLButtonElement>;
+  /** Why the patient was not sent on: this allergy is to be saved first. */
+  first: string | null;
 }) {
   const queryClient = useQueryClient();
   const { allergen, category, reaction, severity } = allergy;
@@ -88,8 +94,9 @@ export function AllergyForm({ patientId, encounterId, allergy, onChange, onDone 
           <AlertDescription>{failureText(state.error)}</AlertDescription>
         </Alert>
       )}
+      {first && <p role="alert" className="font-semibold text-problem-foreground">{first}</p>}
       <div className="flex flex-wrap items-center gap-3">
-        <Button variant="quiet" disabled={state.kind === "sending"} onClick={() => void press()}>
+        <Button ref={saveRef} variant="quiet" disabled={state.kind === "sending"} onClick={() => void press()}>
           {state.kind === "sending" ? words.savingAllergy : state.kind === "no_answer" ? words.tryAgainAllergy : words.saveAllergy}
         </Button>
         {waiting === null && <Button variant="link" onClick={onDone}>{words.cancel}</Button>}
