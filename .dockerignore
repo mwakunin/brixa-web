@@ -1,0 +1,11 @@
+# Only what the build needs. Everything else stays out, so no .env file,
+# screenshot or local build reaches an image.
+*
+!src/
+!public/
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!next.config.ts
+!tsconfig.json
+!postcss.config.mjs
