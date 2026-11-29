@@ -35,7 +35,7 @@ const LIMITS = { allergen: 100, reaction: 200 };
  * patient, so turning to another patient loses nothing. Repeat-safe: with no
  * answer, what was sent is held and the only way on is Try again.
  */
-export function AllergyForm({ patientId, encounterId, allergy, onChange, onDone, saveRef, first }: {
+export function AllergyForm({ patientId, encounterId, allergy, onChange, onDone, saveRef, running, first }: {
   patientId: string;
   encounterId: string;
   allergy: AllergyDraft;
@@ -44,6 +44,8 @@ export function AllergyForm({ patientId, encounterId, allergy, onChange, onDone,
   onDone: () => void;
   /** The save button, for the main button to take the keyboard to it. */
   saveRef: Ref<HTMLButtonElement>;
+  /** Whether the main button is sending the patient on: it checked this form as it started, so nothing changes in it meanwhile. */
+  running: boolean;
   /** Why the patient was not sent on: this allergy is to be saved first. */
   first: string | null;
 }) {
@@ -75,7 +77,7 @@ export function AllergyForm({ patientId, encounterId, allergy, onChange, onDone,
 
   return (
     <div className="flex max-w-[900px] flex-col gap-4 rounded-lg border border-border p-4">
-      <fieldset disabled={waiting !== null} className="flex min-w-0 flex-col gap-4">
+      <fieldset disabled={waiting !== null || running} className="flex min-w-0 flex-col gap-4">
         <legend className="pb-1 font-semibold">{words.recordAllergy}</legend>
         <TextField label={asked.allergen} hint={asked.allergenHint} autoComplete="off" maxLength={LIMITS.allergen} value={allergen} onChange={event => onChange({ allergen: event.target.value })} problem={problem} />
         <Choice legend={asked.category} options={(["drug", "food", "environment", "other"] as const).map(value => ({ value, label: asked.categories[value] }))} value={category} onChange={value => onChange({ category: value })} />
@@ -96,10 +98,10 @@ export function AllergyForm({ patientId, encounterId, allergy, onChange, onDone,
       )}
       {first && <p role="alert" className="font-semibold text-problem-foreground">{first}</p>}
       <div className="flex flex-wrap items-center gap-3">
-        <Button ref={saveRef} variant="quiet" disabled={state.kind === "sending"} onClick={() => void press()}>
+        <Button ref={saveRef} variant="quiet" disabled={state.kind === "sending" || running} onClick={() => void press()}>
           {state.kind === "sending" ? words.savingAllergy : state.kind === "no_answer" ? words.tryAgainAllergy : words.saveAllergy}
         </Button>
-        {waiting === null && <Button variant="link" onClick={onDone}>{words.cancel}</Button>}
+        {waiting === null && <Button variant="link" disabled={running} onClick={onDone}>{words.cancel}</Button>}
       </div>
     </div>
   );

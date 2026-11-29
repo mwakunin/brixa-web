@@ -14,8 +14,8 @@ export const consultationKey = (encounterId: string) => ["encounters", encounter
  * The patient in front of the doctor, in one read
  * (`GET /encounters/{id}/consultation`). Audited, so it is read when the
  * doctor has the patient with them, and not again because the window was
- * looked at. The doctor's own writes change it in place (`changeConsultation`)
- * rather than reading it again.
+ * looked at or the connection came back. The doctor's own writes change it
+ * in place (`changeConsultation`) rather than reading it again.
  */
 export function useConsultation(encounterId: string) {
   return useQuery({
@@ -23,6 +23,7 @@ export function useConsultation(encounterId: string) {
     queryFn: async () => unwrap(api.GET("/encounters/{id}/consultation", { params: { path: { id: encounterId } } })),
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
 }
 

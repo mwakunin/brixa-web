@@ -34,9 +34,11 @@ const pendingReplacements = new Map<string, { key: string; body: NoteBody }>();
 /**
  * The save running for each visit, whichever panel started it. A panel left
  * while its save runs lets it finish; a save from the panel shown again waits
- * for it, so the older words never land after the newer.
+ * for it, so the older words never land after the newer. Each hands the next
+ * the note as the API last answered it, even when its own words were not
+ * saved: a draft it made is never made twice.
  */
-const runs = new Map<string, Promise<Note | null>>();
+const runs = new Map<string, Promise<{ note: Note | null; saved: boolean }>>();
 
 /** Where the doctor's draft stands: saved (when, if ever), being saved, or not saved and why. */
 export type NoteSaving
@@ -84,9 +86,9 @@ export function useNoteDraft({ encounterId, saved, start, draft }: {
       return running.current;
     setStatus({ kind: "saving" });
     const run = inTurn(runs, encounterId, async (earlier) => {
-      // What a save started before this one saved is what the API has now, though this panel may not have seen it yet.
-      if (earlier)
-        savedNow.current = earlier;
+      // The note as the save before this one left it is what the API has now, though this panel may not have seen it yet.
+      if (earlier?.note)
+        savedNow.current = earlier.note;
       try {
         let note = savedNow.current;
         if (!note) {
@@ -128,13 +130,13 @@ export function useNoteDraft({ encounterId, saved, start, draft }: {
           changeConsultation(queryClient, encounterId, known => ({ ...known, notes: upsert(known.notes, replaced) }));
         }
         setStatus({ kind: "saved", at: note.updatedAt });
-        return note;
+        return { note, saved: true };
       }
       catch (error) {
         setStatus({ kind: "unsaved", why: failureText(error), noAnswer: noAnswer(error) });
-        return null;
+        return { note: savedNow.current, saved: false };
       }
-    });
+    }).then(ended => (ended.saved ? ended.note : null));
     running.current = run;
     try {
       return await run;

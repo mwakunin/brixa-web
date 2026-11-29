@@ -343,7 +343,7 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
           <div className="flex flex-col gap-1">
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
               {lastVisit ? <span>{lastVisit}</span> : <span className="text-secondary-foreground">{words.firstVisit}</span>}
-              {!draft.allergy && <Button variant="quiet" onClick={() => setDraft(known => ({ ...known, allergy: emptyAllergy }))}>{words.recordAllergy}</Button>}
+              {!draft.allergy && <Button variant="quiet" disabled={running} onClick={() => setDraft(known => ({ ...known, allergy: emptyAllergy }))}>{words.recordAllergy}</Button>}
             </div>
             {triaged && <p className="text-sm text-muted-foreground">{words.takenAtTriage(clockTime(new Date("recordedAt" in triaged ? triaged.recordedAt : triaged.observedAt)), triaged.recordedBy.name)}</p>}
             {consultation.restricted.length > 0 && <p className="text-sm text-muted-foreground">{words.restricted(consultation.restricted.length)}</p>}
@@ -359,6 +359,7 @@ function Consult({ entry, details, consultation, draft, setDraft, onSent }: {
                 setAllergyFirst(false);
               }}
               saveRef={allergySave}
+              running={running}
               first={allergyFirst ? (allergyAwaited ? words.allergyTryFirst(name) : words.allergyFirst(name)) : null}
             />
           )}
