@@ -55,3 +55,20 @@ A production build is used because `next dev` adds cross-origin checks of its ow
 - **Two sites** (the same app, with the API at `api.elsewhere.localhost`): sign-in answered 200, but the browser kept no session cookie, and the page stayed on sign-in with no message. This is the failure §1 describes.
 
 **What this cannot check:** it runs on plain HTTP, so secure cookies and HTTPS enforcement (HSTS) are left for staging.
+
+## 4. On a server of its own
+
+brixa-api's `docs/deployment.md` §6 runs the app beside the API on one VM, from its `deploy/vm/compose.yaml`. The app's part of that:
+
+- **The image** is this repository's `Dockerfile`. It builds Next's standalone server: Next copies in only the files from `node_modules` that the server uses, so the image installs no dependencies of its own:
+
+  ```sh
+  docker build --build-arg NEXT_PUBLIC_API_URL=https://api.<domain> -t brixa-web:<release> .
+  ```
+
+  The build stops if `NEXT_PUBLIC_API_URL` is missing. The address is built into the app's code (§2), so staging and production each need a build of their own.
+- **It runs** `node server.js` as the `node` user, on `PORT` and `HOSTNAME`: 3000 on every interface by default. `compose.yaml` sets 127.0.0.1, so it cannot be reached from outside the VM. Programs on the VM itself can still reach it, and the internet reaches it only through Caddy.
+- **It holds nothing**, and needs no secret. It serves the screens, and the browser calls the API itself (§1).
+- **`NEXT_OUTPUT=standalone`** makes the standalone build, and only the `Dockerfile` sets it. Elsewhere, `pnpm build` and `pnpm start` work as before, as in §3.
+
+**Checked on 2026-11-29:** the image was built for `http://api.brixa.localhost:9998` and run on 3001, beside a second API, as §3 describes. The sign-in and picker flows passed against it.
