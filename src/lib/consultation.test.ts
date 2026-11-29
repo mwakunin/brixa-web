@@ -18,6 +18,7 @@ import {
   medicineFieldProblem,
   myDraft,
   noteBody,
+  orderables,
   prescriptionBody,
   refusedMedicineFields,
   sameNote,
@@ -129,6 +130,38 @@ describe("the lab tests not sent for yet", () => {
   it("are those ordered that the lab has not done, leaving medicines out", () => {
     const shown = labNotSent([order([{ id: "waiting" }, { id: "done", status: "done" }, { id: "cancelled", status: "cancelled" }, { id: "medicine", kind: "medication" }])]);
     expect(shown.map(item => item.id)).toEqual(["waiting"]);
+  });
+});
+
+describe("the tests and procedures the doctor can pick", () => {
+  type Test = Parameters<typeof orderables>[0][number];
+  type Item = Parameters<typeof orderables>[1][number];
+  const test = (id: string, name: string, billableItemId: string, isActive = true) => ({ id, name, billableItemId, isActive }) as Test;
+  const item = (id: string, name: string, category: Item["category"], cashPriceCents: number | null, isActive = true): Item => ({ id, code: id.toUpperCase(), name, category, isActive, printedName: null, cashPriceCents });
+
+  it("are the lab's tests and the procedures, found in one search by name, each with its price", () => {
+    const items = [item("i-mrdt", "Malaria rapid test", "lab", 30_000), item("i-dress", "Wound dressing", "procedure", 30_000), item("i-suture", "Suturing, minor wound", "procedure", null)];
+
+    expect(orderables([test("t-mrdt", "Malaria rapid test", "i-mrdt")], items)).toEqual([
+      { kind: "test", id: "t-mrdt", name: "Malaria rapid test", priceCents: 30_000 },
+      { kind: "procedure", id: "i-suture", name: "Suturing, minor wound", priceCents: null },
+      { kind: "procedure", id: "i-dress", name: "Wound dressing", priceCents: 30_000 },
+    ]);
+  });
+
+  it("leave out what is not in use, and imaging and other services", () => {
+    const items = [item("i-old", "Old dressing", "procedure", 10_000, false), item("i-xray", "Chest X-ray", "imaging", 150_000), item("i-report", "Medical report", "service", 50_000), item("i-fbc", "Full blood count", "lab", 80_000)];
+
+    expect(orderables([test("t-fbc", "Full blood count", "i-fbc", false)], items)).toEqual([]);
+  });
+
+  it("keep one already picked that is no longer in use, so the doctor can still remove it", () => {
+    const items = [item("i-old", "Old dressing", "procedure", 10_000, false), item("i-fbc", "Full blood count", "lab", 80_000)];
+
+    expect(orderables([test("t-fbc", "Full blood count", "i-fbc", false)], items, new Set(["i-old", "t-fbc"])).map(one => [one.kind, one.name])).toEqual([
+      ["test", "Full blood count"],
+      ["procedure", "Old dressing"],
+    ]);
   });
 });
 

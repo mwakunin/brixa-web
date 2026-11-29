@@ -4,6 +4,7 @@ import type { WriteState } from "@/lib/api/repeat-safe";
 
 import { ApiError } from "@/lib/api/refusal";
 import { businessDate, printedDay } from "@/lib/dates";
+import { offeredTests } from "@/lib/walk-in";
 import { en } from "@/strings/en";
 
 /** The patient in front of the doctor (`GET /encounters/{id}/consultation`). */
@@ -22,6 +23,31 @@ export type Drug = paths["/drugs"]["get"]["responses"][200]["content"]["applicat
 export type NoteBody = NonNullable<paths["/notes/{id}"]["put"]["requestBody"]>["content"]["application/json"];
 export type PrescriptionBody = NonNullable<paths["/encounters/{id}/prescriptions"]["post"]["requestBody"]>["content"]["application/json"];
 export type Frequency = PrescriptionBody["items"][number]["frequency"];
+type LabTest = paths["/lab-tests"]["get"]["responses"][200]["content"]["application/json"]["tests"][number];
+type PricedItem = paths["/billable-items"]["get"]["responses"][200]["content"]["application/json"]["items"][number];
+
+/** A lab test or a procedure the doctor can pick: which it is, its name, and today's cash price, or null while it has none. */
+export interface Orderable {
+  kind: "test" | "procedure";
+  /** A test's id, or a procedure's catalogue item, as an order names each. */
+  id: string;
+  name: string;
+  priceCents: number | null;
+}
+
+/**
+ * The lab's tests in use and the procedures a clinician does in the room, by
+ * name, so one search finds both, each with its price. Imaging and the other
+ * services stay out until a desk does them. One already `picked` stays even
+ * once it is out of use, so its row can still be removed.
+ */
+export function orderables(tests: readonly LabTest[], items: readonly PricedItem[], picked: ReadonlySet<string> = new Set()): Orderable[] {
+  const kept = tests.map(test => (picked.has(test.id) ? { ...test, isActive: true } : test));
+  return [
+    ...offeredTests(kept, items).map(test => ({ kind: "test" as const, ...test })),
+    ...items.filter(item => item.category === "procedure" && (item.isActive || picked.has(item.id))).map(item => ({ kind: "procedure" as const, id: item.id, name: item.name, priceCents: item.cashPriceCents })),
+  ].sort((a, b) => a.name.localeCompare(b.name));
+}
 
 const words = en.consultation;
 
