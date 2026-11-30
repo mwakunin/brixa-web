@@ -38,8 +38,8 @@ type ServicePoint = paths["/service-points"]["get"]["responses"][200]["content"]
 type Triaged = paths["/queue-entries/{id}/triage"]["post"]["responses"][200]["content"]["application/json"];
 
 /** As long as the API takes a complaint, an allergen, a reaction and a reading. */
-// A reading's field takes a whole number of thousands ("100,000"): cut short to "100,00", it would read as 100.
-const LIMITS = { complaint: 200, allergen: 100, reaction: 200, reading: 10 };
+// No limit on a reading: a number cut short is another number, and a valid one ("100,000" cut to "100,00" reads as 100).
+const LIMITS = { complaint: 200, allergen: 100, reaction: 200 };
 
 /** The fields a refused triage names, in our words, from the refusal and what was sent: none for any other state. */
 function refusedFields(state: WriteState<TriageBody, Triaged>): TriageProblems {
@@ -174,7 +174,6 @@ export function TriageForm({ entry, clinics, clinicsRead, draft, setDraft, onSen
                   label={words.vitalLabels[code]}
                   inputMode={decimal ? "decimal" : "numeric"}
                   autoComplete="off"
-                  maxLength={LIMITS.reading}
                   value={draft.readings[code] ?? ""}
                   onChange={event => change(known => ({ ...known, readings: { ...known.readings, [code]: event.target.value } }))}
                   problem={problems[code]}

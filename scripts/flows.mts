@@ -1547,8 +1547,8 @@ const triageFlow: Flow = {
     });
 
     await step("a weight typed in thousands is asked for again at its field, never read as a decimal or cut short to one, and sends nothing", async () => {
-      // Typed key by key, so the field's own length limit is met, as a nurse would meet it.
-      for (const typed of ["1,000", "100,000"]) {
+      // Typed key by key, as a nurse would: a length limit on the field would cut it short to another number.
+      for (const typed of ["1,000", "100,000", "    100,000"]) {
         await page.getByLabel("Weight, kg").fill("");
         await page.getByLabel("Weight, kg").pressSequentially(typed);
         expect("the weight, in full", await page.getByLabel("Weight, kg").inputValue(), typed);
@@ -1898,11 +1898,20 @@ const consultationFlow: Flow = {
       for (const problem of ["Give the dose as a number, such as 1 or 2.5.", "Choose how often."])
         await page.getByText(problem, { exact: true }).waitFor();
       // As the cashier's desk writes a thousand: never prescribed as 1.
-      await page.getByLabel("Tablets each time").pressSequentially("100,000");
-      await send.click();
-      await page.getByText("Type it without a comma, and with a point for decimals, such as 10.9.", { exact: true }).waitFor();
-      await page.getByLabel("Tablets each time").fill("2");
+      // Typed key by key, spaces and all: a length limit on a field would cut it short to another number.
+      for (const typed of ["1,000", "    1,000"]) {
+        await page.getByLabel("Tablets each time").fill("");
+        await page.getByLabel("Tablets each time").pressSequentially(typed);
+        expect("the dose, in full", await page.getByLabel("Tablets each time").inputValue(), typed);
+        await send.click();
+        await page.getByText("Type it without a comma, and with a point for decimals, such as 10.9.", { exact: true }).waitFor();
+      }
       await page.getByLabel("How often").selectOption("tds");
+      await page.getByLabel("For days").pressSequentially("3650");
+      expect("the days, in full", await page.getByLabel("For days").inputValue(), "3650");
+      await send.click();
+      await page.getByText("Give the days, from 1 to 365.", { exact: true }).waitFor();
+      await page.getByLabel("Tablets each time").fill("2");
       await page.getByLabel("For days").fill("3");
       let answerLost = false;
       const doneCall = (url: URL) => /^\/order-items\/[\w-]+\/done$/.test(url.pathname);
