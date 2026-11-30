@@ -14,7 +14,7 @@ import { useAwaitedAmong } from "@/hooks/use-repeat-safe";
 import { failureText } from "@/lib/api/refusal";
 import { businessDate, printedDay } from "@/lib/dates";
 import { checkGroups } from "@/lib/lab";
-import { emptyCheckDraft, emptyResultDraft } from "@/lib/lab-press";
+import { actedHere, emptyCheckDraft, emptyResultDraft } from "@/lib/lab-press";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
@@ -75,7 +75,7 @@ export function LabDesk() {
   const [chosen, setChosen] = useState<Chosen | null>(null);
   // What was last done for each piece of work, shown with it whenever it is open: a slip released while the lab was
   // with another patient is still there to print.
-  const [dones, setDones] = useState<Record<string, LabDone>>({});
+  const [dones, setDones] = useState<Record<string, LabDone[]>>({});
   // The work finished here, newest first: once it leaves the worklist, it is opened again from here, its slip with it.
   const [finishedWork, setFinishedWork] = useState<{ key: string; work: Results }[]>([]);
   // The work pressed here: while an answer is missing it stays within reach, though the worklist may no longer list it.
@@ -105,7 +105,7 @@ export function LabDesk() {
   }
 
   function collected(due: ToCollect, specimen: Specimen) {
-    setDones(known => ({ ...known, [specimenKey(specimen.id)]: { kind: "collected", number: specimen.accessionNumber } }));
+    setDones(known => ({ ...known, [specimenKey(specimen.id)]: [{ kind: "collected", number: specimen.accessionNumber }] }));
     // Collected after the lab turned to another: the specimen is in the lab's list, and what is shown stays.
     if (chosenNow.current === collectKey(due))
       choose({ kind: "specimen", specimen });
@@ -115,21 +115,21 @@ export function LabDesk() {
     setPressedWork(known => ({ ...known, [keyOf(work)]: work }));
   }
 
-  function finished(work: Results, what: LabDone) {
+  function did(work: Results, what: LabDone[]) {
     const at = keyOf(work);
     setDones(known => ({ ...known, [at]: what }));
-    if (what.kind === "released" || what.kind === "verified")
+    if (what.some(done => done.kind === "released" || done.kind === "verified"))
       setFinishedWork(known => [{ key: at, work }, ...known.filter(done => done.key !== at)].slice(0, FINISHED_KEPT));
   }
 
-  const shownDone = key ? dones[key] ?? null : null;
+  const shownDid = key ? dones[key] ?? [] : [];
   const checkShown = chosen?.kind === "check" ? groups.toCheck.find(group => checkKey(group) === key) ?? chosen.group : null;
   // Finished work the worklist no longer lists: still listed it is opened from there.
   const listed = new Set([...(list?.toCollect.map(collectKey) ?? []), ...(list?.inLab.map(specimen => specimenKey(specimen.id)) ?? []), ...groups.toCheck.map(checkKey)]);
   const unanswered = Object.entries(pressedWork).filter(([at, work]) => !listed.has(at) && actionsOf(work).some(name => awaited.includes(name)));
   const finishedShown = finishedWork
-    .filter(done => !listed.has(done.key) && dones[done.key] && !unanswered.some(([at]) => at === done.key))
-    .map(done => ({ ...done, done: dones[done.key]! }));
+    .filter(({ key }) => !listed.has(key) && !unanswered.some(([at]) => at === key))
+    .map(({ key, work }) => ({ key, work, acted: actedHere((work.kind === "specimen" ? results[work.specimen.id]?.results : checks[key]?.acted) ?? {}) }));
 
   return (
     <main className="flex min-h-0 w-full flex-1 gap-5 px-6 py-4">
@@ -171,10 +171,10 @@ export function LabDesk() {
                   listed={fresh !== undefined}
                   draft={results[chosen.specimen.id] ?? emptyResultDraft}
                   setDraft={update => setResults(known => ({ ...known, [chosen.specimen.id]: update(known[chosen.specimen.id] ?? emptyResultDraft) }))}
-                  done={shownDone}
+                  did={shownDid}
                   onPress={() => pressed(chosen)}
                   onPressed={readAgain}
-                  onDone={what => finished(chosen, what)}
+                  onDid={what => did(chosen, what)}
                 />
               )
             : (
@@ -183,10 +183,10 @@ export function LabDesk() {
                   group={checkShown ?? chosen.group}
                   draft={checks[checkKey(chosen.group)] ?? emptyCheckDraft}
                   setDraft={update => setChecks(known => ({ ...known, [checkKey(chosen.group)]: update(known[checkKey(chosen.group)] ?? emptyCheckDraft) }))}
-                  done={shownDone}
+                  did={shownDid}
                   onPress={() => pressed({ kind: "check", group: checkShown ?? chosen.group })}
                   onPressed={readAgain}
-                  onDone={what => finished({ kind: "check", group: checkShown ?? chosen.group }, what)}
+                  onDid={what => did({ kind: "check", group: checkShown ?? chosen.group }, what)}
                 />
               )}
     </main>
@@ -203,7 +203,7 @@ function WorkList({ list, toCheck, waiting, chosenKey, failure, onRetry, onChoos
   onRetry: () => void;
   onChoose: (chosen: Chosen) => void;
   unanswered: [string, Chosen][];
-  finished: { key: string; work: Results; done: LabDone }[];
+  finished: { key: string; work: Results; acted: ReturnType<typeof actedHere> }[];
 }) {
   const today = businessDate();
   return (
@@ -277,15 +277,15 @@ function WorkList({ list, toCheck, waiting, chosenKey, failure, onRetry, onChoos
               {waiting > 0 && <p className="text-sm text-secondary-foreground">{words.waitingForSecond(waiting)}</p>}
               {finished.length > 0 && (
                 <Part title={words.finishedHere} count={finished.length}>
-                  {finished.map(({ key, work, done }) => (
+                  {finished.map(({ key, work, acted }) => (
                     <Row
                       key={key}
                       chosen={chosenKey === key}
                       name={described(work).name}
                       line={[
                         described(work).line[0],
-                        done.kind === "collected" ? null : done.tests.join(", "),
-                        done.kind === "released" ? words.finishedReleased(done.at) : done.kind === "verified" ? words.finishedVerified(done.at) : null,
+                        acted?.tests.join(", "),
+                        acted && (acted.kind === "verified" ? words.finishedVerified(acted.at) : words.finishedReleased(acted.at)),
                       ].filter(Boolean).join(" · ")}
                       action={words.open}
                       actionLabel={words.openWho(described(work).name)}

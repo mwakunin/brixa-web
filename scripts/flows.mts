@@ -2169,6 +2169,20 @@ const labFlow: Flow = {
       await record.click();
       for (const problem of ["Say who you told.", "Say how you told them.", "Say when you told them."])
         await page.getByText(problem, { exact: true }).waitFor();
+      // Each is read out with the controls it is about, and the first takes the keyboard.
+      const readOut = async (control: Locator) => control.evaluate(element => (element.getAttribute("aria-describedby") ?? "").split(" ").map(id => document.getElementById(id)?.textContent).join(" "));
+      const controls = [page.getByLabel("Who", { exact: true }), page.getByRole("button", { name: "In person" }), page.getByRole("button", { name: "By phone" }), page.getByRole("button", { name: "Just now" }), page.getByLabel("or at")];
+      expect("read out with each control", await Promise.all(controls.map(readOut)), ["Say who you told.", "Say how you told them.", "Say how you told them.", "Say when you told them.", "Say when you told them."]);
+      expect("the time, marked as to put right", await controls[4]!.getAttribute("aria-invalid"), "true");
+      const taken = (control: Locator) => control.and(page.locator(":focus")).waitFor();
+      await taken(controls[0]!);
+      await controls[0]!.fill("Dr Daniel Kamau");
+      await record.click();
+      await taken(controls[1]!);
+      await controls[1]!.click();
+      await record.click();
+      // The time before Just now, though it comes after it: a key pressed again must not choose for the person.
+      await taken(controls[4]!);
       expect("released before who was told", (await resultsOf(visits[0]!)).results.length, 1);
       await page.getByLabel("Who", { exact: true }).fill("Dr Daniel Kamau");
       await page.getByRole("button", { name: "By phone" }).click();
@@ -2301,13 +2315,29 @@ const labFlow: Flow = {
       await releaseMalaria();
       await page.getByLabel("Haemoglobin").waitFor();
       expect("the slip, with a test still to result here", await print.count(), 0);
+      // Two results released in one press, the second refused: the press says the first went out, and the rest is saved.
       await collect(fourth);
-      await releaseMalaria();
       await page.getByLabel("Haemoglobin").fill("13.1");
       await page.getByLabel("White cells").fill("6.4");
       await page.getByLabel("Platelets").fill("240");
+      await page.getByRole("button", { name: "Negative", exact: true }).click();
+      await page.getByRole("button", { name: "Alone on duty" }).click();
+      const releaseCall = (url: URL) => /^\/lab-results\/[\w-]+\/release$/.test(url.pathname);
+      let releases = 0;
+      await page.route(releaseCall, async (route) => {
+        if (route.request().method() === "POST" && ++releases === 2)
+          return route.fulfill({ status: 500, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" }, json: { message: "Made up by pnpm flows", requestId: "flows-500" } });
+        return route.continue();
+      });
+      await page.getByRole("button", { name: "Release both results to the doctor" }).click();
+      // The reference to give to support ends its line: what follows is a line of its own.
+      const alert = page.getByRole("alert").filter({ hasText: "Malaria rapid test was not released" });
+      await alert.getByText(/flows-500$/).waitFor();
+      await alert.getByText("One result is saved, not released yet.", { exact: true }).waitFor();
+      await page.getByRole("status").filter({ hasText: "Released to the doctor: Full blood count." }).filter({ hasText: "not verified yet: Alone on duty." }).waitFor();
+      await page.unroute(releaseCall);
       await page.getByRole("button", { name: "Save for a second person to check" }).click();
-      await page.getByRole("status").filter({ hasText: "Saved for a second person to check: Full blood count." }).waitFor();
+      await page.getByRole("status").filter({ hasText: "Saved for a second person to check: Malaria rapid test." }).waitFor();
       await page.getByText(`The result slip prints once the rest of the tests asked for ${fourth} are back.`).waitFor();
       const opened: string[] = [];
       const listen = (sent: PageRequest) => void opened.push(new URL(sent.url()).pathname);
@@ -2389,7 +2419,9 @@ const labFlow: Flow = {
 
     await step("work finished here before the order's last result prints the slip when it is opened again, whoever finished the order, though its own form still asks for a test another desk resulted", async () => {
       for (const [name, visit] of [[fourth, visits[3]!], [fifth, visits[4]!]] as const) {
-        await page.getByRole("button", { name: `Open the finished work for ${name}` }).click(nextRead);
+        // The row names what went out from here, though what was done last was to save the rest.
+        await work.getByRole("listitem").filter({ hasText: name }).filter({ hasText: name === fourth ? /Full blood count · released at \d\d:\d\d/ : /Malaria rapid test · released at \d\d:\d\d/ }).waitFor(nextRead);
+        await page.getByRole("button", { name: `Open the finished work for ${name}` }).click();
         await heading(page).filter({ hasText: name }).waitFor();
         expect("the test's form, still asking, and why", [await page.getByLabel("Haemoglobin").count(), await page.getByText("No longer in the lab's list: another desk may have resulted the rest.").count()], name === fifth ? [1, 1] : [0, 0]);
         const current = (await resultsOf(visit)).reports[0]?.documentId;

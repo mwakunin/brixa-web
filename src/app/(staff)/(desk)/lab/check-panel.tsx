@@ -15,7 +15,7 @@ import { askedByWords, releaseLabel } from "@/lib/lab";
 import { checkWork, pressCheck } from "@/lib/lab-press";
 import { en } from "@/strings/en";
 
-import { DoneMessage } from "./done";
+import { DoneMessages, slipAnswered } from "./done";
 import { Foot, HowItWorks, PatientHead, PrintSlip, ReasonForm, ResultValues, Shell, showFirstProblem, StepProblem, ToldForm, ToldLine, Work } from "./parts";
 import { releaseAction } from "./result-panel";
 
@@ -32,14 +32,15 @@ export const checkAction = (group: Pick<CheckGroup, "specimenId" | "mode">) => (
  * unless that was recorded at release. What a press does is in
  * `lib/lab-press.ts`.
  */
-export function CheckPanel({ group, draft, setDraft, done, onPress, onPressed, onDone }: {
+export function CheckPanel({ group, draft, setDraft, did, onPress, onPressed, onDid }: {
   group: CheckGroup;
   draft: CheckDraft;
   setDraft: (update: (known: CheckDraft) => CheckDraft) => void;
-  done: LabDone | null;
+  /** What the lab last did for this group. */
+  did: LabDone[];
   onPress: () => void;
   onPressed: () => void;
-  onDone: (done: LabDone) => void;
+  onDid: (did: LabDone[]) => void;
 }) {
   const first = group.results[0];
   const name = first.patient.name;
@@ -59,7 +60,6 @@ export function CheckPanel({ group, draft, setDraft, done, onPress, onPressed, o
   const sending = draft.pressing || state.kind === "sending";
   const waiting = waitingIn(act.state)?.body ?? null;
   const { left, asked, told, waits, held, finished } = checkWork(group, draft, waiting?.resultId ?? null);
-  const report = done && (done.kind === "verified" || done.kind === "released") ? done.report : null;
 
   useEffect(() => {
     if (state.kind === "no_answer" && !sending)
@@ -77,8 +77,8 @@ export function CheckPanel({ group, draft, setDraft, done, onPress, onPressed, o
     try {
       const ended = await pressCheck({ group, draft, waiting, today: businessDate() }, act.press, setDraft);
       setProblems(ended.kind === "problems" ? ended.problems : {});
-      if (ended.kind === "done")
-        onDone(ended.done);
+      if (ended.did.length > 0)
+        onDid(ended.did);
     }
     finally {
       setDraft(known => ({ ...known, pressing: false }));
@@ -101,7 +101,7 @@ export function CheckPanel({ group, draft, setDraft, done, onPress, onPressed, o
         </div>
       </PatientHead>
       <Work workRef={work}>
-        {done && <DoneMessage done={done} />}
+        <DoneMessages did={did} />
         {group.results.map((known) => {
           const result = draft.acted[known.id] ?? known;
           return (
@@ -129,7 +129,7 @@ export function CheckPanel({ group, draft, setDraft, done, onPress, onPressed, o
       <Foot>
         <StepProblem states={[state]} refused={draft.refused} title={verifying ? words.notVerified(name) : words.notReleased(name)} />
         {finished
-          ? done && <PrintSlip documentId={report?.documentId ?? null} name={name} of={first} />
+          ? Object.keys(draft.acted).length > 0 && <PrintSlip documentId={slipAnswered(did)} name={name} of={first} />
           : (
               <>
                 <Button ref={main} disabled={sending} onClick={() => void press()}>{label}</Button>

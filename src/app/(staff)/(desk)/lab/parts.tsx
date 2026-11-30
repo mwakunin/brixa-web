@@ -94,11 +94,12 @@ export function ResultValues({ result }: { result: LabResult }) {
 }
 
 /** A choice pressed like a button, one of a few. */
-export function Pressed({ pressed, onClick, disabled, children, tall = false }: { pressed: boolean; onClick: () => void; disabled?: boolean; children: React.ReactNode; tall?: boolean }) {
+export function Pressed({ pressed, onClick, disabled, describedBy, children, tall = false }: { pressed: boolean; onClick: () => void; disabled?: boolean; /** What must be put right, read out with the button. */ describedBy?: string; children: React.ReactNode; tall?: boolean }) {
   return (
     <button
       type="button"
       aria-pressed={pressed}
+      aria-describedby={describedBy}
       disabled={disabled}
       onClick={onClick}
       className={cn(
@@ -122,7 +123,7 @@ export function ReasonForm({ reason, problem, held, onChange }: { reason: Reason
       <fieldset disabled={held} className="flex flex-col gap-2">
         <legend className="pb-2 font-semibold">{words.reasonLegend}</legend>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Pressed pressed={reason?.kind === "alone"} onClick={() => onChange({ kind: "alone" })}>{words.aloneOnDuty}</Pressed>
+        <Pressed pressed={reason?.kind === "alone"} describedBy={problem ? problemId : undefined} onClick={() => onChange({ kind: "alone" })}>{words.aloneOnDuty}</Pressed>
         <label htmlFor={id} className="text-muted-foreground">{words.otherReason}</label>
         <input
           id={id}
@@ -154,8 +155,10 @@ export function ToldForm({ told, problems, held, help, results, onChange }: {
   onChange: (told: ToldDraft) => void;
 }) {
   const critical = results.flatMap(result => result.values.filter(value => value.flag === "critical_low" || value.flag === "critical_high"));
-  const timeId = useId();
-  const problem = (field: ToldField) => problems[field] && <p data-problem className="text-sm font-semibold text-problem-foreground">{problems[field]}</p>;
+  const id = useId();
+  const timeId = `${id}-time`;
+  const problemId = (field: ToldField) => (problems[field] ? `${id}-${field}` : undefined);
+  const problem = (field: ToldField) => problems[field] && <p id={problemId(field)} data-problem className="text-sm font-semibold text-problem-foreground">{problems[field]}</p>;
   return (
     <Alert variant="caution" className="flex-col">
       <AlertTitle className="flex items-center gap-2"><TriangleAlert aria-hidden="true" className="size-5" />{words.criticalTitle}</AlertTitle>
@@ -176,22 +179,24 @@ export function ToldForm({ told, problems, held, help, results, onChange }: {
           <div className="flex flex-col gap-1.5" role="group" aria-label={words.toldHow}>
             <span className="font-semibold" aria-hidden="true">{words.toldHow}</span>
             <div className="flex flex-wrap gap-2">
-              <Pressed pressed={told.how === "in_person"} onClick={() => onChange({ ...told, how: "in_person" })}>{words.toldInPerson}</Pressed>
-              <Pressed pressed={told.how === "phone"} onClick={() => onChange({ ...told, how: "phone" })}>{words.toldByPhone}</Pressed>
+              <Pressed pressed={told.how === "in_person"} describedBy={problemId("how")} onClick={() => onChange({ ...told, how: "in_person" })}>{words.toldInPerson}</Pressed>
+              <Pressed pressed={told.how === "phone"} describedBy={problemId("how")} onClick={() => onChange({ ...told, how: "phone" })}>{words.toldByPhone}</Pressed>
             </div>
             {problem("how")}
           </div>
           <div className="flex flex-col gap-1.5" role="group" aria-label={words.toldWhen}>
             <span className="font-semibold" aria-hidden="true">{words.toldWhen}</span>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <Pressed pressed={told.when?.kind === "now"} onClick={() => onChange({ ...told, when: { kind: "now" } })}>{words.toldNow}</Pressed>
+              <Pressed pressed={told.when?.kind === "now"} describedBy={problemId("when")} onClick={() => onChange({ ...told, when: { kind: "now" } })}>{words.toldNow}</Pressed>
               <label htmlFor={timeId} className="text-secondary-foreground">{words.toldAt}</label>
               <input
                 id={timeId}
                 type="time"
+                aria-describedby={problemId("when")}
+                aria-invalid={problems.when ? true : undefined}
                 value={told.when?.kind === "at" ? told.when.time : ""}
                 onChange={event => onChange({ ...told, when: event.target.value ? { kind: "at", time: event.target.value } : null })}
-                className="h-12 rounded-lg border border-input bg-card px-3.5 text-foreground disabled:bg-muted"
+                className={cn("h-12 rounded-lg border border-input bg-card px-3.5 text-foreground disabled:bg-muted", problems.when && "border-2 border-problem-foreground")}
               />
             </div>
             {problem("when")}
@@ -209,16 +214,16 @@ export function ToldLine({ told }: { told: NonNullable<LabResult["told"]> }) {
 
 /**
  * Brings the first thing to put right into view, and takes the keyboard to
- * its control: the field it describes, else the first control of its group.
+ * the control it describes: a field before a button, which a key pressed
+ * again would choose for the person.
  */
 export function showFirstProblem(container: HTMLElement | null): void {
   const problem = container?.querySelector<HTMLElement>("[data-problem]");
   if (!container || !problem)
     return;
   problem.scrollIntoView({ block: "center" });
-  const described = problem.id ? container.querySelector<HTMLElement>(`[aria-describedby~="${CSS.escape(problem.id)}"]`) : null;
-  const control = described ?? problem.closest("[role=group], fieldset")?.querySelector<HTMLElement>("input, textarea, button") ?? null;
-  control?.focus({ preventScroll: true });
+  const described = [...container.querySelectorAll<HTMLElement>(`[aria-describedby~="${CSS.escape(problem.id)}"]`)];
+  (described.find(control => control.matches("input, textarea")) ?? described[0])?.focus({ preventScroll: true });
 }
 
 /**
@@ -243,7 +248,10 @@ export function StepProblem({ states, refused, title, after }: { states: WriteSt
   return (
     <Alert variant="problem">
       <AlertTitle>{shown.step && shown.test ? named[shown.step](shown.test) : title}</AlertTitle>
-      <AlertDescription>{[labRefusalText(shown.error), after].filter(Boolean).join(" ")}</AlertDescription>
+      <AlertDescription>
+        <p>{labRefusalText(shown.error)}</p>
+        {after && <p>{after}</p>}
+      </AlertDescription>
     </Alert>
   );
 }

@@ -18,7 +18,7 @@ import { pressResults, resultWork, typedAsSent } from "@/lib/lab-press";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
-import { DoneMessage } from "./done";
+import { DoneMessages, slipAnswered } from "./done";
 import { Foot, HowItWorks, NotPaidBadge, PatientHead, Pressed, PrintSlip, ReasonForm, ResultValues, Shell, showFirstProblem, StepProblem, ToldForm, UrgentBadge, Work } from "./parts";
 
 const words = en.lab;
@@ -36,18 +36,19 @@ export const releaseAction = (specimenId: string) => `release:${specimenId}`;
  * the release until who was told is recorded. The flags are the API's. What
  * a press does is in `lib/lab-press.ts`.
  */
-export function ResultPanel({ specimen, listed, draft, setDraft, done, onPress, onPressed, onDone }: {
+export function ResultPanel({ specimen, listed, draft, setDraft, did, onPress, onPressed, onDid }: {
   specimen: Specimen;
   /** Whether the lab's list still has the specimen. */
   listed: boolean;
   draft: ResultDraft;
   setDraft: (update: (known: ResultDraft) => ResultDraft) => void;
-  done: LabDone | null;
+  /** What the lab last did for this specimen. */
+  did: LabDone[];
   /** A press has begun: the desk keeps the work within reach until its answers have come. */
   onPress: () => void;
   /** A press has ended, whichever way: what the worklist says may have changed. */
   onPressed: () => void;
-  onDone: (done: LabDone) => void;
+  onDid: (did: LabDone[]) => void;
 }) {
   const { facility } = useWorking();
   const name = specimen.patient.name;
@@ -95,8 +96,8 @@ export function ResultPanel({ specimen, listed, draft, setDraft, done, onPress, 
     try {
       const ended = await pressResults(intent, { specimen, draft, waiting, today: businessDate() }, { enter: enter.press, release: release.press }, setDraft);
       setProblems(ended.kind === "problems" ? ended.problems : {});
-      if (ended.kind === "done")
-        onDone(ended.done);
+      if (ended.did.length > 0)
+        onDid(ended.did);
     }
     finally {
       setDraft(known => ({ ...known, pressing: false }));
@@ -111,7 +112,6 @@ export function ResultPanel({ specimen, listed, draft, setDraft, done, onPress, 
       ? words.tryAgainRelease
       : askTold ? words.releaseTold : releaseLabel(count > 0 ? count : Math.max(open.length, 1));
   const saveLabel = sending && !releasing ? words.saving : tryAgain === "save" ? words.tryAgainSave : words.save;
-  const report = done && (done.kind === "released" || done.kind === "verified") ? done.report : null;
   const collectedBy = specimen.collectedBy.membershipId === facility.membershipId
     ? words.collectedByYou(words.specimenTitle[specimen.specimenType], clockTime(new Date(specimen.collectedAt)))
     : words.collectedBy(words.specimenTitle[specimen.specimenType], specimen.collectedBy.name, clockTime(new Date(specimen.collectedAt)));
@@ -127,7 +127,7 @@ export function ResultPanel({ specimen, listed, draft, setDraft, done, onPress, 
         </div>
       </PatientHead>
       <Work workRef={work}>
-        {done && <DoneMessage done={done} />}
+        <DoneMessages did={did} />
         {specimen.tests.some(test => test.unpaid) && (
           <p className="flex flex-wrap items-center gap-2 text-secondary-foreground">
             <NotPaidBadge />
@@ -178,7 +178,7 @@ export function ResultPanel({ specimen, listed, draft, setDraft, done, onPress, 
             </p>
           </>
         )}
-        {slip && <PrintSlip documentId={report?.documentId ?? null} name={name} of={specimen} workLeft={slip === "left"} />}
+        {slip && <PrintSlip documentId={slipAnswered(did)} name={name} of={specimen} workLeft={slip === "left"} />}
       </Foot>
     </Shell>
   );
@@ -244,7 +244,7 @@ function AnalyteField({ analyte, value, problem, held, onChange }: { analyte: An
         <span id={`${id}-label`} className="font-semibold">{label}</span>
         <div className="flex flex-wrap gap-2">
           {(analyte.choices ?? []).map(choice => (
-            <Pressed key={choice} tall pressed={value === choice} disabled={held} onClick={() => onChange(value === choice ? "" : choice)}>{choice}</Pressed>
+            <Pressed key={choice} tall pressed={value === choice} disabled={held} describedBy={problem ? `${id}-problem` : undefined} onClick={() => onChange(value === choice ? "" : choice)}>{choice}</Pressed>
           ))}
         </div>
         {problemLine}

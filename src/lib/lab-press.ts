@@ -3,7 +3,7 @@
  * shows it, so every order in which answers can come, be lost or be refused
  * is tested (`lab-press.test.ts`).
  *
- * Four rules hold for both panels:
+ * Five rules hold for both panels:
  * - a step with no answer is sent again first, as it was sent, before
  *   anything is checked or asked: its form is held, so nothing on it could
  *   be put right;
@@ -12,7 +12,9 @@
  *   it was filled in;
  * - a result the API says someone else has since released, verified or
  *   corrected is dropped, and the press goes on with the rest. Nothing else
- *   drops one: work leaves the panel only once the API says it is done.
+ *   drops one: work leaves the panel only once the API says it is done;
+ * - a press says what it did, however it ended, each result with its own
+ *   time and reason.
  */
 import type { WriteState } from "@/lib/api/repeat-safe";
 
@@ -42,10 +44,12 @@ export interface Problems {
   told?: Partial<Record<ToldField, string>>;
 }
 
-/** How a press ended: what to put right, what was done, or stopped (an answer is missing, refused, or something is now asked). */
-export type Pressed = { kind: "problems"; problems: Problems } | { kind: "done"; done: LabDone } | { kind: "stopped" };
+/**
+ * How a press ended: something to put right, done, or stopped (an answer is
+ * missing, refused, or something is now asked); and what it did by then.
+ */
+export type Pressed = { did: LabDone[] } & ({ kind: "problems"; problems: Problems } | { kind: "done" | "stopped" });
 
-const STOPPED: Pressed = { kind: "stopped" };
 const any = (problems: Problems) => Object.keys(problems).length > 0;
 const untouched = (told: ToldDraft) => told.name.trim() === "" && told.how === null && told.when === null;
 const critical = (results: LabResult[]) => results.filter(result => result.hasCritical && result.told === null);
@@ -62,6 +66,36 @@ export function toldCovering(told: ToldDraft, toldFor: string[], asked: LabResul
  */
 function dealtWith(error: unknown): boolean {
   return error instanceof ApiError && error.refusal.kind === "refused" && error.refusal.code === "not_pending";
+}
+
+/** What a press released or verified: one message for the results, in turn, that share their time and reason. */
+function said(acted: Acted[]): LabDone[] {
+  const messages: Exclude<LabDone, { kind: "collected" | "saved" }>[] = [];
+  for (const result of acted) {
+    const { report } = result;
+    const now: (typeof messages)[number] = result.status === "verified"
+      ? { kind: "verified", tests: [result.name], at: timeOf(result), report }
+      : { kind: "released", tests: [result.name], at: timeOf(result), reason: result.releaseReason ?? "", report };
+    const last = messages.at(-1);
+    const together = last?.kind === now.kind && last.at === now.at && (last.kind === "verified" || (now.kind === "released" && last.reason === now.reason));
+    if (last && together)
+      messages[messages.length - 1] = { ...last, tests: [...last.tests, result.name], report };
+    else
+      messages.push(now);
+  }
+  return messages;
+}
+
+const actedAt = (result: LabResult) => (result.status === "verified" ? result.verifiedAt : result.releasedAt);
+const timeOf = (result: LabResult) => clockTime(new Date(actedAt(result) ?? Date.now()));
+
+/** What was released or verified from here on one piece of work, and when last; nothing if nothing was. */
+export function actedHere(results: Record<string, LabResult>): { kind: "released" | "verified"; tests: string[]; at: string } | null {
+  const acted = Object.values(results).filter(result => result.status === "released" || result.status === "verified");
+  if (acted.length === 0)
+    return null;
+  const last = acted.reduce((latest, result) => ((actedAt(result) ?? "") > (actedAt(latest) ?? "") ? result : latest));
+  return { kind: last.status === "verified" ? "verified" : "released", tests: acted.map(result => result.name), at: timeOf(last) };
 }
 
 /**
@@ -87,11 +121,6 @@ export interface ResultDraft {
   results: Record<string, LabResult>;
   /** Of those, the ones a release press entered and has not released yet, by order item. */
   toRelease: string[];
-  /** Of those, the ones released, or saved for a second person, since the last Done. */
-  released: string[];
-  saved: string[];
-  /** The slip, as the last release answered. */
-  report: Acted["report"];
   intent: "release" | "save";
   /** Whether a press is running. Kept with the specimen: a press goes on when the lab turns to another. */
   pressing: boolean;
@@ -105,9 +134,6 @@ export const emptyResultDraft: ResultDraft = {
   toldFor: [],
   results: {},
   toRelease: [],
-  released: [],
-  saved: [],
-  report: null,
   intent: "release",
   pressing: false,
   refused: null,
@@ -139,7 +165,6 @@ export function resultWork(specimen: Specimen, draft: ResultDraft, waiting: Resu
   const waits = waiting.enter ? "enter" as const : waiting.release ? "release" as const : null;
   const held = draft.pressing || waits !== null;
   const finished = open.length === 0 && toRelease.length === 0 && !held;
-  const releasedHere = Object.values(draft.results).some(result => result.status === "released");
   return {
     shown,
     open,
@@ -159,7 +184,7 @@ export function resultWork(specimen: Specimen, draft: ResultDraft, waiting: Resu
      * list has dropped the specimen with a test still open here, so another
      * desk may have resulted it. Not while this desk has something to release.
      */
-    slip: !releasedHere ? null : finished ? "finished" as const : !listed && !held && toRelease.length === 0 ? "left" as const : null,
+    slip: actedHere(draft.results) === null ? null : finished ? "finished" as const : !listed && !held && toRelease.length === 0 ? "left" as const : null,
   };
 }
 
@@ -210,6 +235,14 @@ export async function pressResults(
   };
   const work = () => resultWork(specimen, { ...now, pressing: false }, { enter: null, release: null });
 
+  const released: Acted[] = [];
+  let saved: LabResult[] = [];
+  const did = (): LabDone[] => [
+    ...said(released),
+    ...(saved.length > 0 ? [{ kind: "saved" as const, tests: saved.map(result => result.name), at: clockTime(new Date()) }] : []),
+  ];
+  const stopped = (): Pressed => ({ kind: "stopped", did: did() });
+
   const testNamed = (item: string | undefined) => specimen.tests.find(test => test.orderItemId === item)?.name ?? null;
 
   async function enter(sent: EnterSent): Promise<boolean> {
@@ -223,8 +256,10 @@ export async function pressResults(
     apply(known => ({
       ...known,
       results: { ...known.results, [result.orderItemId]: result },
-      ...(intent === "release" ? { toRelease: [...known.toRelease, result.orderItemId] } : { saved: [...known.saved, result.orderItemId] }),
+      ...(intent === "release" ? { toRelease: [...known.toRelease, result.orderItemId] } : {}),
     }));
+    if (intent === "save")
+      saved.push(result);
     return true;
   }
 
@@ -248,9 +283,8 @@ export async function pressResults(
       ...known,
       results: { ...known.results, [acted.orderItemId]: acted },
       toRelease: known.toRelease.filter(item => item !== acted.orderItemId),
-      released: [...known.released, acted.orderItemId],
-      report: acted.report,
     }));
+    released.push(acted);
     return true;
   }
 
@@ -268,50 +302,46 @@ export async function pressResults(
   }
 
   function finish(): Pressed {
-    const named = (items: string[]) => items.map(item => now.results[item]).filter((result): result is LabResult => result !== undefined);
-    // One the worklist shows dealt with since is not waiting for a second person: its part of the panel says where it is.
-    const waitingForSecond = new Set([...now.toRelease, ...now.saved]);
-    const handedOver = intent === "save" ? work().shown.flatMap(({ known }) => (known && waitingForSecond.has(known.orderItemId) ? [known] : [])) : [];
-    const released = intent === "release" ? named(now.released) : [];
-    const { report } = now;
+    if (intent === "save") {
+      // One the worklist shows dealt with since is not waiting for a second person: its part of the panel says where it is.
+      const handedOver = new Set([...now.toRelease, ...saved.map(result => result.orderItemId)]);
+      saved = work().shown.flatMap(({ known }) => (known && handedOver.has(known.orderItemId) ? [known] : []));
+    }
     // The reason and who was told are asked again at the next press: never carried over.
-    apply(known => ({ ...known, reason: null, told: emptyTold, toldFor: [], ...(intent === "save" ? { toRelease: [], saved: [] } : { released: [] }) }));
-    const last = released.at(-1);
-    if (last)
-      return { kind: "done", done: { kind: "released", tests: released.map(result => result.name), at: clockTime(new Date(last.releasedAt ?? Date.now())), reason: last.releaseReason ?? "", report } };
-    return handedOver.length > 0 ? { kind: "done", done: { kind: "saved", tests: handedOver.map(result => result.name), at: clockTime(new Date()) } } : STOPPED;
+    apply(known => ({ ...known, reason: null, told: emptyTold, toldFor: [], ...(intent === "save" ? { toRelease: [] } : {}) }));
+    return { kind: "done", did: did() };
   }
 
   apply(known => ({ ...known, intent, refused: "none" }));
   const replayed = waiting.enter !== null || waiting.release !== null;
   if (waiting.enter && !(await enter(waiting.enter)))
-    return STOPPED;
+    return stopped();
   if (waiting.release && !(await release(waiting.release)))
-    return STOPPED;
+    return stopped();
 
   const left = work();
   if (replayed && left.typed.length === 0 && (intent === "save" || left.toRelease.length === 0))
     return finish();
   // Sent again, and only now asked about: nobody has been told yet, which is not a mistake to point at.
   if (replayed && intent === "release" && left.asked.length > 0 && untouched(left.told))
-    return STOPPED;
+    return stopped();
   const problems = resultProblems(left, now, intent, today);
   if (any(problems))
-    return { kind: "problems", problems };
+    return { kind: "problems", problems, did: did() };
 
   // What is known already goes out first, with the call made about it, before anything new is entered.
   if (intent === "release" && !(await releaseAll()))
-    return STOPPED;
+    return stopped();
   for (const test of left.typed) {
     const body = valuesBody(test, now.typed);
     if (!body.ok || !(await enter({ specimenId: specimen.id, body: body.body })))
-      return STOPPED;
+      return stopped();
   }
   if (intent === "save")
     return finish();
   if (work().asked.length > 0)
-    return STOPPED;
-  return (await releaseAll()) ? finish() : STOPPED;
+    return stopped();
+  return (await releaseAll()) ? finish() : stopped();
 }
 
 // ---------------------------------------------------------------------------
@@ -325,15 +355,13 @@ export interface CheckDraft {
   toldFor: string[];
   /** The results verified or released from here, by result, as the API answered. */
   acted: Record<string, Acted>;
-  /** Of those, the ones since the last Done. */
-  round: string[];
   /** Results someone else has dealt with since. */
   gone: string[];
   pressing: boolean;
   refused: Refused;
 }
 
-export const emptyCheckDraft: CheckDraft = { reason: null, told: emptyTold, toldFor: [], acted: {}, round: [], gone: [], pressing: false, refused: null };
+export const emptyCheckDraft: CheckDraft = { reason: null, told: emptyTold, toldFor: [], acted: {}, gone: [], pressing: false, refused: null };
 
 /** Where a group of results to check stands. `waiting` is the result whose step has no answer yet. */
 export function checkWork(group: CheckGroup, draft: CheckDraft, waiting: string | null) {
@@ -362,6 +390,9 @@ export async function pressCheck(
   };
   const work = () => checkWork(group, { ...now, pressing: false }, null);
 
+  const acted: Acted[] = [];
+  const stopped = (): Pressed => ({ kind: "stopped", did: said(acted) });
+
   /** Whether the press goes on: done, or dealt with by someone else. */
   async function act(sent: ReleaseSent | VerifySent): Promise<boolean> {
     const ended = await send(sent);
@@ -374,33 +405,24 @@ export async function pressCheck(
     if (ended.kind !== "done")
       return false;
     const answer = ended.result;
-    apply(known => ({ ...known, acted: { ...known.acted, [answer.id]: answer }, round: [...known.round, answer.id] }));
+    apply(known => ({ ...known, acted: { ...known.acted, [answer.id]: answer } }));
+    acted.push(answer);
     return true;
   }
 
   function finish(): Pressed {
-    const round = now.round.map(id => now.acted[id]);
-    apply(known => ({ ...known, reason: null, told: emptyTold, toldFor: [], round: [] }));
-    const last = round.at(-1);
-    if (!last)
-      return STOPPED;
-    const tests = round.map(result => result.name);
-    return {
-      kind: "done",
-      done: group.mode === "verify"
-        ? { kind: "verified", tests, at: clockTime(new Date(last.verifiedAt ?? Date.now())), report: last.report }
-        : { kind: "released", tests, at: clockTime(new Date(last.releasedAt ?? Date.now())), reason: last.releaseReason ?? "", report: last.report },
-    };
+    apply(known => ({ ...known, reason: null, told: emptyTold, toldFor: [] }));
+    return { kind: "done", did: said(acted) };
   }
 
   apply(known => ({ ...known, refused: "none" }));
   if (waiting && !(await act(waiting)))
-    return STOPPED;
+    return stopped();
   const left = work();
   if (waiting && left.left.length === 0)
     return finish();
   if (waiting && left.asked.length > 0 && untouched(left.told))
-    return STOPPED;
+    return stopped();
 
   const problems: Problems = {};
   const reason = reasonText(now.reason);
@@ -410,7 +432,7 @@ export async function pressCheck(
   if (told && !told.ok)
     problems.told = told.problems;
   if (any(problems))
-    return { kind: "problems", problems };
+    return { kind: "problems", problems, did: said(acted) };
 
   for (const result of left.left) {
     const toldFor = told?.ok && left.asked.includes(result) ? { told: told.told } : {};
@@ -418,7 +440,7 @@ export async function pressCheck(
       ? { resultId: result.id, body: toldFor }
       : { resultId: result.id, body: { reason: reason!, ...toldFor } };
     if (!(await act(sent)))
-      return STOPPED;
+      return stopped();
   }
   return finish();
 }
