@@ -12,7 +12,7 @@ import { adjustmentsKey } from "@/hooks/use-waivers";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
-import { type DueVisit, emptyWaiver, NOT_BILLED, type WaiverDraft, type WaiverField, waiverFor } from "@/lib/cashier";
+import { type DueVisit, emptyWaiver, NOT_BILLED, type WaiverDraft, waiverAmount, type WaiverField, waiverFor } from "@/lib/cashier";
 import { centsFromShillings, formatKes } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
@@ -110,7 +110,7 @@ export function AskWaiver({ visit, listed, draft, setDraft, onBack, children }: 
   const shown: WaiverDraft = waiting ? { billId: waiting.body.invoiceId ?? NOT_BILLED, amount: String(waiting.body.amountCents / 100), reason: waiting.body.reason } : draft;
   // Until typed, the amount is all the chosen bill owes.
   const chosen = bills.find(bill => bill.id === shown.billId);
-  const amount = shown.amount === "" && chosen && !waiting ? String(chosen.owedCents / 100) : shown.amount;
+  const amount = waiverAmount(shown, chosen?.owedCents ?? null);
   const cents = centsFromShillings(amount);
 
   function change(next: Partial<WaiverDraft>) {
@@ -160,7 +160,7 @@ export function AskWaiver({ visit, listed, draft, setDraft, onBack, children }: 
                         key={bill.id}
                         type="button"
                         aria-pressed={shown.billId === bill.id}
-                        onClick={() => change({ billId: bill.id, amount: "" })}
+                        onClick={() => change({ billId: bill.id, amount: null })}
                         className={cn(
                           "min-h-12 rounded-lg border px-[18px]",
                           shown.billId === bill.id ? "border-selected bg-selected font-bold text-primary-foreground" : "border-input bg-card font-semibold text-foreground hover:bg-muted",

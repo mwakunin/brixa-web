@@ -183,12 +183,17 @@ export const NOT_BILLED = "not-billed";
 export interface WaiverDraft {
   /** A bill's id, or `NOT_BILLED`. */
   billId: string | null;
-  /** In shillings, as typed. */
-  amount: string;
+  /** In shillings, as typed; null until something is, or is emptied. */
+  amount: string | null;
   reason: string;
 }
 
-export const emptyWaiver: WaiverDraft = { billId: null, amount: "", reason: "" };
+export const emptyWaiver: WaiverDraft = { billId: null, amount: null, reason: "" };
+
+/** The amount the waiver's field shows: all the chosen bill owes until one is typed. One emptied stays empty, to be typed again. */
+export function waiverAmount(draft: Pick<WaiverDraft, "amount">, owedCents: number | null): string {
+  return draft.amount ?? (owedCents === null ? "" : String(owedCents / 100));
+}
 
 export type WaiverField = "bill" | "amount" | "reason";
 
@@ -201,7 +206,7 @@ export function waiverFor(draft: WaiverDraft): { ok: true; waiver: { invoiceId: 
   const problems: Partial<Record<WaiverField, string>> = {};
   if (!draft.billId)
     problems.bill = words.bill;
-  const amountCents = centsFromShillings(draft.amount);
+  const amountCents = centsFromShillings(draft.amount ?? "");
   if (!amountCents)
     problems.amount = words.amount;
   const reason = draft.reason.trim();

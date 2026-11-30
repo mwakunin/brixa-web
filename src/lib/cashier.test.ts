@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { billLine, billsToChoose, type Charge, creditFor, owingBillOf, emptyPayment, emptyWaiver, matchingPayments, mayReadAccount, NOT_BILLED, type PaymentDraft, paymentFieldProblem, payingFor, printedQuantity, standingCharges, visitWords, waiverFor } from "./cashier";
+import { billLine, billsToChoose, type Charge, creditFor, owingBillOf, emptyPayment, emptyWaiver, matchingPayments, mayReadAccount, NOT_BILLED, type PaymentDraft, paymentFieldProblem, payingFor, printedQuantity, standingCharges, visitWords, waiverAmount, waiverFor } from "./cashier";
 
 const charge: Charge = {
   id: "00000000-0000-4000-8000-000000000001",
@@ -136,6 +136,21 @@ describe("what a waiver asks for", () => {
 
   it("is on no bill yet when the charges not billed are chosen, which are billed first", () => {
     expect(waiverFor({ billId: NOT_BILLED, amount: "300", reason: "Staff child" })).toMatchObject({ ok: true, waiver: { invoiceId: null } });
+  });
+
+  it("has all the chosen bill owes as its amount until one is typed, and an amount emptied stays empty", () => {
+    expect(waiverAmount(emptyWaiver, 20_000)).toBe("200");
+    expect(waiverAmount({ ...emptyWaiver, amount: "2" }, 20_000)).toBe("2");
+    // Backspace over 200, then type 50: the field never fills itself between the two.
+    expect(waiverAmount({ ...emptyWaiver, amount: "" }, 20_000)).toBe("");
+    expect(waiverAmount({ ...emptyWaiver, amount: "50" }, 20_000)).toBe("50");
+    // No bill chosen, so nothing to fill it with.
+    expect(waiverAmount(emptyWaiver, null)).toBe("");
+  });
+
+  it("is not asked for with its amount emptied, nor with none typed and no bill", () => {
+    expect(waiverFor({ billId: "bill-1", amount: "", reason: "Cannot pay" })).toEqual({ ok: false, problems: { amount: expect.any(String) } });
+    expect(waiverFor({ billId: "bill-1", amount: null, reason: "Cannot pay" })).toEqual({ ok: false, problems: { amount: expect.any(String) } });
   });
 
   it("asks again for what is missing, at its field", () => {

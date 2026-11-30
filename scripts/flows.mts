@@ -142,7 +142,7 @@ async function freshContext(browser: Browser): Promise<{ context: BrowserContext
  * of it: a length limit cuts it short to another number, which is as valid.
  */
 async function typeInFull(what: string, field: Locator, typed: string): Promise<void> {
-  // Over what is there, as a person would: a field emptied may fill itself again, as the waiver's amount does.
+  // Over what is there, as a person would.
   await field.press("ControlOrMeta+a");
   await field.pressSequentially(typed);
   expect(`${what}, in full`, await field.inputValue(), typed);
@@ -1286,6 +1286,12 @@ const cashierFlow: Flow = {
       await bill.click();
       const amount = page.getByLabel("Amount to waive, in shillings");
       expect("the amount, at first all the bill owes", await amount.inputValue(), "200");
+      // Backspaced over, as a cashier would: it stays empty, rather than filling itself with the bill again for "50" to follow.
+      for (let digit = 0; digit < 3; digit++)
+        await amount.press("Backspace");
+      expect("the amount, emptied", await amount.inputValue(), "");
+      await amount.pressSequentially("50");
+      expect("the amount, typed again", await amount.inputValue(), "50");
       await typeInFull("the amount to waive", amount, "           50");
       await page.getByLabel("Why").fill("Flows: the in-charge said so");
       // Back to the payment and here again: what was typed for the waiver is still there.
