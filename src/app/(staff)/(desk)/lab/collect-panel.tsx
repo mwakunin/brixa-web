@@ -25,7 +25,12 @@ export const collectAction = (due: Pick<ToCollect, "orderId" | "specimenType">) 
  * (`POST /orders/{id}/specimens`). Collecting cannot be undone: the tests
  * are then done, and the specimen takes the day's next lab number.
  */
-export function CollectPanel({ due: listed, onCollected }: { due: ToCollect; onCollected: (specimen: Specimen) => void }) {
+export function CollectPanel({ due: listed, onPress, onPressed, onCollected }: {
+  due: ToCollect;
+  onPress: () => void;
+  onPressed: () => void;
+  onCollected: (specimen: Specimen) => void;
+}) {
   const main = useRef<HTMLButtonElement>(null);
   const collect = useRepeatSafe<ToCollect, Specimen>(collectAction(listed), async ({ key, body }, signal) =>
     unwrap(api.POST("/orders/{id}/specimens", {
@@ -49,9 +54,11 @@ export function CollectPanel({ due: listed, onCollected }: { due: ToCollect; onC
 
   async function press() {
     // What was seen is what is collected: a test cancelled since is refused, not collected with the rest.
+    onPress();
     const ended = await collect.press(due);
     if (ended.kind === "done")
       onCollected(ended.result);
+    onPressed();
   }
 
   return (
@@ -73,7 +80,7 @@ export function CollectPanel({ due: listed, onCollected }: { due: ToCollect; onC
         <HowItWorks lines={[words.howCollect]} />
       </Work>
       <Foot>
-        <StepProblem state={state} title={words.notCollected(name)} />
+        <StepProblem states={[state]} refused={null} title={words.notCollected(name)} />
         <Button ref={main} disabled={state.kind === "sending"} onClick={() => void press()}>
           {state.kind === "sending" ? words.collecting : state.kind === "no_answer" ? words.tryAgainCollect : words.collectButton(specimen)}
         </Button>

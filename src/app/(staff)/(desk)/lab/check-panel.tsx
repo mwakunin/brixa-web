@@ -32,12 +32,11 @@ export const checkAction = (group: Pick<CheckGroup, "specimenId" | "mode">) => (
  * unless that was recorded at release. What a press does is in
  * `lib/lab-press.ts`.
  */
-export function CheckPanel({ group, draft, setDraft, done, reopened, onPress, onPressed, onDone }: {
+export function CheckPanel({ group, draft, setDraft, done, onPress, onPressed, onDone }: {
   group: CheckGroup;
   draft: CheckDraft;
   setDraft: (update: (known: CheckDraft) => CheckDraft) => void;
   done: LabDone | null;
-  reopened: boolean;
   onPress: () => void;
   onPressed: () => void;
   onDone: (done: LabDone) => void;
@@ -60,8 +59,6 @@ export function CheckPanel({ group, draft, setDraft, done, reopened, onPress, on
   const sending = draft.pressing || state.kind === "sending";
   const waiting = waitingIn(act.state)?.body ?? null;
   const { left, asked, told, waits, held, finished } = checkWork(group, draft, waiting?.resultId ?? null);
-  // A refusal shows until the next press.
-  const problem = state.kind === "no_answer" || (state.kind === "refused" && draft.refused !== false) ? state : null;
   const report = done && (done.kind === "verified" || done.kind === "released") ? done.report : null;
 
   useEffect(() => {
@@ -130,10 +127,10 @@ export function CheckPanel({ group, draft, setDraft, done, reopened, onPress, on
         <HowItWorks lines={verifying ? [words.howVerify, words.howCritical] : [words.howRelease, words.howVerify, words.howCritical]} />
       </Work>
       <Foot>
-        <StepProblem state={problem} title={verifying ? words.notVerified(name) : words.notReleased(name)} />
+        <StepProblem states={[state]} refused={draft.refused} title={verifying ? words.notVerified(name) : words.notReleased(name)} />
         {finished
           ? report
-            ? <PrintSlip documentId={report.documentId} name={name} again={reopened ? first : null} />
+            ? <PrintSlip documentId={report.documentId} name={name} of={first} />
             : done && <p className="text-sm text-muted-foreground">{words.slipLater(name)}</p>
           : (
               <>

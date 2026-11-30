@@ -725,6 +725,7 @@ export const en = {
       missingNumber: (name: string) => `Type the ${name.toLowerCase()}.`,
       missingChoice: "Choose one.",
       notNumber: "Type a number.",
+      comma: "Type it without a comma, and with a point for decimals, such as 10.9.",
       nothingTyped: "Type a result first. A test left blank stays in the lab.",
       reason: "Say why you release them yourself, or save them for a second person to check.",
       toldName: "Say who you told.",
@@ -793,6 +794,9 @@ export const en = {
     verifying: "Verifying…",
     tryAgainVerify: "Try again: verify",
     notVerified: (name: string) => `The results for ${name} were not verified`,
+    testNotReleased: (test: string) => `${test} was not released`,
+    testNotSaved: (test: string) => `${test} was not saved`,
+    testNotVerified: (test: string) => `${test} was not verified`,
     underVerify: "Another lab member entered these. You cannot verify your own.",
   },
   /** The cashier: who has money due, their bill, and the cashier's own shift. */

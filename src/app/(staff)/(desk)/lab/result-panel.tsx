@@ -36,13 +36,11 @@ export const releaseAction = (specimenId: string) => `release:${specimenId}`;
  * the release until who was told is recorded. The flags are the API's. What
  * a press does is in `lib/lab-press.ts`.
  */
-export function ResultPanel({ specimen, draft, setDraft, done, reopened, onPress, onPressed, onDone }: {
+export function ResultPanel({ specimen, draft, setDraft, done, onPress, onPressed, onDone }: {
   specimen: Specimen;
   draft: ResultDraft;
   setDraft: (update: (known: ResultDraft) => ResultDraft) => void;
   done: LabDone | null;
-  /** Opened again from the finished work: its slip may have been issued again since. */
-  reopened: boolean;
   /** A press has begun: the desk keeps the work within reach until its answers have come. */
   onPress: () => void;
   /** A press has ended, whichever way: what the worklist says may have changed. */
@@ -65,11 +63,7 @@ export function ResultPanel({ specimen, draft, setDraft, done, reopened, onPress
   const waiting = { enter: waitingIn(enter.state)?.body ?? null, release: waitingIn(release.state)?.body ?? null };
   const now = resultWork(specimen, draft, waiting);
   const { open, typed, blank, toRelease, asked, told, tryAgain, held, finished } = now;
-  const noAnswer = steps.find(state => state.kind === "no_answer") ?? null;
-  // A refusal shows until the next press: one a later press has moved on from is not shown again.
-  const refused = [draft.refusedAt === "enter" || draft.refusedAt === null ? enter.state : null, draft.refusedAt === "release" || draft.refusedAt === null ? release.state : null]
-    .find(state => state?.kind === "refused") as WriteState<unknown, unknown> | undefined;
-  const problem = noAnswer ?? refused ?? null;
+  const noAnswer = steps.some(state => state.kind === "no_answer");
   const count = typed.length + toRelease.length;
 
   // The button that pressed may be gone once an answer is lost: the one that goes on takes the keyboard's place.
@@ -165,7 +159,7 @@ export function ResultPanel({ specimen, draft, setDraft, done, reopened, onPress
         <HowItWorks lines={[words.howRelease, words.howVerify, words.howCritical, words.howBlank]} />
       </Work>
       <Foot>
-        <StepProblem state={problem} title={releasing ? words.notReleased(name) : words.notSaved(name)} after={toRelease.length > 0 ? words.enteredSoFar(toRelease.length) : null} />
+        <StepProblem states={steps} refused={draft.refused} title={releasing ? words.notReleased(name) : words.notSaved(name)} after={toRelease.length > 0 ? words.enteredSoFar(toRelease.length) : null} />
         {problems.nothing && (
           <Alert variant="problem">
             <AlertDescription>{problems.nothing}</AlertDescription>
@@ -173,7 +167,7 @@ export function ResultPanel({ specimen, draft, setDraft, done, reopened, onPress
         )}
         {finished
           ? report
-            ? <PrintSlip documentId={report.documentId} name={name} again={reopened ? specimen : null} />
+            ? <PrintSlip documentId={report.documentId} name={name} of={specimen} />
             : done?.kind === "released" && <p className="text-sm text-muted-foreground">{words.slipLater(name)}</p>
           : (
               <>
@@ -226,7 +220,8 @@ function TestPart({ one: { test, sent, known }, toRelease, typed, problems, held
   return (
     <fieldset disabled={held} className="flex min-w-0 flex-col gap-2.5">
       <legend className="pb-2.5 text-lg font-semibold">{test.name}</legend>
-      <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,2.4fr)] items-start gap-x-3.5 gap-y-2.5">
+      {/* On an upright tablet the unit and range go under the number, so its field is wide enough to show every digit. */}
+      <div className="grid grid-cols-[minmax(0,1fr)_9rem] items-start gap-x-3.5 gap-y-2.5 lg:grid-cols-[minmax(0,2fr)_minmax(9rem,1.2fr)_minmax(0,2.4fr)]">
         {test.analytes.map(analyte => (
           <AnalyteField key={analyte.id} analyte={analyte} value={values[analyte.id] ?? ""} problem={problems[analyte.id]} held={held} onChange={value => onType(analyte.id, value)} />
         ))}
@@ -288,7 +283,7 @@ function AnalyteField({ analyte, value, problem, held, onChange }: { analyte: An
         onChange={event => onChange(event.target.value)}
         className={cn("h-12 min-w-0 rounded-lg border border-input bg-card px-3 text-lg font-semibold text-foreground disabled:bg-muted", problem && "border-2 border-problem-foreground")}
       />
-      <span id={`${id}-hint`} className="pt-3 text-sm text-secondary-foreground">{hint}</span>
+      <span id={`${id}-hint`} className="col-span-full text-sm text-secondary-foreground lg:col-span-1 lg:pt-3">{hint}</span>
       {problemLine}
     </>
   );

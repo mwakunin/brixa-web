@@ -33,8 +33,15 @@ export function testsTyped(tests: SpecimenTest[], typed: Typed): SpecimenTest[] 
   return tests.filter(test => test.result === null && test.analytes.some(analyte => typedIn(typed, analyte.id) !== ""));
 }
 
-/** A number as typed: a decimal comma is a point. How many places it may have is the API's to say. */
-function typedNumber(text: string): number | null {
+/**
+ * A number as typed: a decimal comma is a point. A comma before exactly
+ * three digits may be a thousand's ("1,000", as the cashier's desk reads
+ * it), so it is asked for again, never guessed at: a result a thousand times
+ * too small is still a valid number, which nothing after this would catch.
+ */
+function typedNumber(text: string): number | "comma" | null {
+  if (/^-?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(text) || /^-?\d+,\d{3}$/.test(text))
+    return "comma";
   return /^-?\d+(?:[.,]\d+)?$/.test(text) ? Number(text.replace(",", ".")) : null;
 }
 
@@ -55,8 +62,8 @@ export function valuesBody(test: SpecimenTest, typed: Typed): { ok: true; body: 
     }
     if (analyte.resultType === "numeric") {
       const value = typedNumber(text);
-      if (value === null)
-        problems[analyte.id] = words.problems.notNumber;
+      if (value === null || value === "comma")
+        problems[analyte.id] = value === "comma" ? words.problems.comma : words.problems.notNumber;
       else
         values.push({ analyteId: analyte.id, value });
     }

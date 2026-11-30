@@ -88,6 +88,18 @@ describe("what a test's result sends", () => {
   });
 });
 
+describe("a comma in a number", () => {
+  it("is a decimal only when it cannot be a thousand: 1,000 is asked for again, never sent as 1", () => {
+    for (const typed of ["1,000", "250,000", "12,500", "0,125"])
+      expect([typed, valuesBody(fbc, { "a-hgb": typed })]).toEqual([typed, { ok: false, problems: { "a-hgb": "Type it without a comma, and with a point for decimals, such as 10.9." } }]);
+    expect(valuesBody(fbc, { "a-hgb": "10,9" })).toMatchObject({ ok: true, body: { values: [{ value: 10.9 }] } });
+    expect(valuesBody(fbc, { "a-hgb": "10,25" })).toMatchObject({ ok: true, body: { values: [{ value: 10.25 }] } });
+    expect(valuesBody(fbc, { "a-hgb": "1000" })).toMatchObject({ ok: true, body: { values: [{ value: 1000 }] } });
+    expect(valuesBody(fbc, { "a-hgb": "1.125" })).toMatchObject({ ok: true, body: { values: [{ value: 1.125 }] } });
+    expect(valuesBody(fbc, { "a-hgb": "1,250,000" })).toMatchObject({ ok: false, problems: { "a-hgb": "Type it without a comma, and with a point for decimals, such as 10.9." } });
+  });
+});
+
 describe("the reason a result is released unverified", () => {
   it("is Alone on duty, or the reason typed, and never one filled in", () => {
     expect(reasonText({ kind: "alone" })).toBe("Alone on duty");

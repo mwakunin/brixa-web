@@ -2093,6 +2093,10 @@ const labFlow: Flow = {
       await page.getByText("Type a number.", { exact: true }).waitFor();
       await page.getByText("Type the platelets.", { exact: true }).waitFor();
       expect("the field taken to", await focused(page.getByLabel("White cells")), true);
+      // As the cashier's desk writes a thousand: never taken for 1.
+      await page.getByLabel("White cells").fill("1,000");
+      await page.getByRole("button", { name: "Release both results to the doctor" }).click();
+      await page.getByText("Type it without a comma, and with a point for decimals, such as 10.9.", { exact: true }).waitFor();
       await page.getByLabel("Haemoglobin").fill("");
       await page.getByLabel("White cells").fill("");
       expect("results sent", [enterKeys.length, releaseKeys.length], [0, 0]);
@@ -2186,7 +2190,7 @@ const labFlow: Flow = {
       expect("the result slip", (await resultsOf(visits[0]!)).reports.length, 1);
     });
 
-    await step("a collection with no answer keeps the tests it was sent with, though one shown at first was cancelled and the worklist has dropped the rest", async () => {
+    await step("a collection with no answer keeps the tests it was sent with, though one shown at first was cancelled and the worklist has dropped the rest, and is come back to from another patient", async () => {
       await page.getByRole("button", { name: `Collect from ${second}` }).click();
       await page.getByText("Blood for Full blood count, Malaria rapid test").waitFor();
       const cancelled = await context.request.post(`${API_URL}/order-items/${toCancel}/cancel`, { headers: as(), data: { reason: "Ordered by pnpm flows" } });
@@ -2211,6 +2215,11 @@ const labFlow: Flow = {
       expect("the row, collected", await page.getByRole("button", { name: `Collect from ${second}` }).count(), 0);
       await work.getByRole("listitem").filter({ hasText: second }).filter({ hasText: /^.*L-\d{8}-\d{3} · blood · Full blood count/ }).waitFor();
       expect("the tests shown, as sent", await sent.count(), 1);
+      await page.getByRole("button", { name: `Open the finished work for ${first}` }).click();
+      await heading(page).filter({ hasText: first }).waitFor();
+      await page.getByRole("button", { name: `Open the work with no answer yet for ${second}` }).click();
+      await heading(page).filter({ hasText: second }).waitFor();
+      expect("the tests shown, come back to", await sent.count(), 1);
       await page.getByRole("button", { name: "Try again: collect" }).click();
       await page.getByRole("status").filter({ hasText: /^Collected: L-/ }).waitFor();
       await page.unroute(collectCall);
@@ -2255,7 +2264,12 @@ const labFlow: Flow = {
       expect("what reaches the doctor", (await resultsOf(visits[1]!)).results, []);
     });
 
+    let slipBefore: string | undefined;
     await step("the lab supervisor verifies the results another saved, which then reach the doctor, and those released alone earlier, with no second question about the critical value", async () => {
+      // The technician leaves the first patient's panel open meanwhile.
+      await page.getByRole("button", { name: `Open the finished work for ${first}` }).click();
+      await heading(page).filter({ hasText: first }).waitFor();
+      slipBefore = (await resultsOf(visits[0]!)).reports[0]?.documentId;
       const { context: second2 } = await freshContext(browser);
       const supervisor = await second2.newPage();
       await authRoom(1);
@@ -2281,10 +2295,9 @@ const labFlow: Flow = {
       expect("what reaches the doctor", (await resultsOf(visits[0]!)).results.map(result => [result.name, result.status]).sort(), [["Full blood count", "verified"], ["Malaria rapid test", "verified"]]);
     });
 
-    await step("the slip opened again from the finished work is the one issued since, not the one verifying it made void", async () => {
+    await step("the slip printed from the panel left open while the supervisor verified is the one issued since, not the one verifying made void", async () => {
       const current = (await resultsOf(visits[0]!)).reports[0]?.documentId;
-      await page.getByRole("button", { name: `Open the finished work for ${first}` }).click();
-      await heading(page).filter({ hasText: first }).waitFor();
+      expect("the slip, issued again", current !== slipBefore, true);
       const pdf = page.waitForRequest(sent => /^\/documents\/[\w-]+\/pdf$/.test(new URL(sent.url()).pathname));
       const [slip] = await Promise.all([context.waitForEvent("page"), page.getByRole("button", { name: "Print the result slip" }).click()]);
       expect("the slip printed", new URL((await pdf).url()).pathname, `/documents/${current}/pdf`);

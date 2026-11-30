@@ -24,7 +24,8 @@ function numbers(seed: number) {
   };
 }
 
-type Outcome = "ok" | "lost" | "dropped" | "failed";
+/** `missing` is a 404 that says nothing of the result: the API answers one for a membership or a facility it does not know. */
+type Outcome = "ok" | "lost" | "dropped" | "failed" | "missing";
 
 /** The API's rules for results, with its Idempotency-Key: a repeated key answers as it first did. */
 class Lab {
@@ -92,6 +93,8 @@ class Lab {
         throw new TypeError("offline");
       if (outcome === "failed" && !this.answers.has(action.key))
         throw new ApiError({ kind: "failed", requestId: "1" }, 500);
+      if (outcome === "missing" && !this.answers.has(action.key))
+        throw new ApiError({ kind: "not_found" }, 404);
       if (!this.answers.has(action.key))
         this.answers.set(action.key, write(action.body));
       if (outcome === "lost")
@@ -160,6 +163,7 @@ class ResultDesk {
   async press(intent: "release" | "save") {
     if (!this.enabled(intent))
       return null;
+    const seen = new Map(this.specimen.tests.map(test => [test.name, test.result?.status ?? null]));
     const ended = await pressResults(intent, { specimen: this.specimen, draft: this.draft, waiting: this.waiting(), today: TODAY }, {
       enter: sent => this.lab.send("enter", sent, body => this.lab.enter(body)),
       release: sent => this.lab.send("release", sent, body => this.lab.act("released", body)),
@@ -168,8 +172,20 @@ class ResultDesk {
     });
     if (ended.kind === "done" && (this.draft.reason !== null || this.draft.told.name !== ""))
       this.lab.broken.push("a reason or a call was carried over a Done");
+    if (ended.kind === "done" && ended.done.kind === "saved") {
+      for (const name of ended.done.tests) {
+        this.accounted.add(name);
+        if (["released", "verified"].includes(seen.get(name) ?? ""))
+          this.lab.broken.push(`said ${name} was saved for a second person, when the list showed it dealt with`);
+      }
+    }
     return ended;
   }
+
+  /** Results the desk said were saved for a second person, or that were left behind with the desk: the list's to bring back. */
+  readonly accounted = new Set<string>();
+  /** Results the API still holds as entered that nothing here accounts for: work the panel has lost sight of. */
+  forgotten = () => [...this.lab.results.values()].filter(result => result.status === "entered" && !this.accounted.has(result.name) && !this.draft.saved.includes(result.orderItemId)).map(result => result.name);
 
   /** Whether any work begun here is still unfinished. */
   begun = () => this.work().waits !== null || this.work().toRelease.length > 0 || this.work().typed.length > 0;
@@ -230,7 +246,7 @@ describe("whatever answers are lost, dropped or refused, in whatever order", () 
       const desk = new ResultDesk(lab, items);
       const trail: string[] = [];
       const doing = (what: string) => trail.push(what);
-      lab.outcome = () => (chance(0.45) ? "ok" : chance(0.5) ? "lost" : chance(0.6) ? "dropped" : "failed");
+      lab.outcome = () => (chance(0.45) ? "ok" : chance(0.5) ? "lost" : chance(0.5) ? "dropped" : chance(0.5) ? "failed" : "missing");
 
       for (let turn = 0; turn < 14; turn++) {
         const item = items[Math.floor(next() * items.length)]!;
@@ -254,6 +270,7 @@ describe("whatever answers are lost, dropped or refused, in whatever order", () 
           // read again, as the desk has it read after every press.
           ["left and back", () => {
             if (chance(0.3)) {
+              lab.results.forEach(result => desk.accounted.add(result.name));
               desk.draft = emptyResultDraft;
               desk.refresh();
             }
@@ -273,7 +290,7 @@ describe("whatever answers are lost, dropped or refused, in whatever order", () 
           desk.tell();
         await desk.press(desk.work().tryAgain ?? "release");
       }
-      expect({ seed, trail, left: desk.begun(), broken: lab.broken }).toEqual({ seed, trail, left: false, broken: [] });
+      expect({ seed, trail, left: desk.begun(), forgotten: desk.forgotten(), broken: lab.broken }).toEqual({ seed, trail, left: false, forgotten: [], broken: [] });
     }
   });
 
@@ -285,7 +302,7 @@ describe("whatever answers are lost, dropped or refused, in whatever order", () 
       const lab = new Lab(item => criticals.has(item));
       const desk = new CheckDesk(lab, chance(0.5) ? "verify" : "release", chance(0.5) ? ["A"] : ["A", "B"]);
       const trail: string[] = [];
-      lab.outcome = () => (chance(0.45) ? "ok" : chance(0.5) ? "lost" : chance(0.6) ? "dropped" : "failed");
+      lab.outcome = () => (chance(0.45) ? "ok" : chance(0.5) ? "lost" : chance(0.5) ? "dropped" : chance(0.5) ? "failed" : "missing");
 
       for (let turn = 0; turn < 12; turn++) {
         const item = ["A", "B", "C", "D"][Math.floor(next() * 4)]!;
@@ -312,6 +329,7 @@ describe("whatever answers are lost, dropped or refused, in whatever order", () 
       }
 
       lab.outcome = () => "ok";
+      desk.refresh();
       for (let turn = 0; turn < 10 && !desk.work().finished; turn++) {
         trail.push("finish");
         desk.refresh();
@@ -320,7 +338,8 @@ describe("whatever answers are lost, dropped or refused, in whatever order", () 
           desk.tell();
         await desk.press();
       }
-      expect({ seed, trail, finished: desk.work().finished, broken: lab.broken }).toEqual({ seed, trail, finished: true, broken: [] });
+      const forgotten = [...lab.results.values()].filter(result => result.status === "entered").map(result => result.name);
+      expect({ seed, trail, finished: desk.work().finished, forgotten, broken: lab.broken }).toEqual({ seed, trail, finished: true, forgotten: [], broken: [] });
     }
   });
 });
@@ -406,7 +425,7 @@ describe("what the review found", () => {
     expect(await desk.press()).toMatchObject({ kind: "done", done: { kind: "released", reason: "Alone" } });
   });
 
-  it("a result someone else verified meanwhile is dropped, and holds up nothing else", async () => {
+  it("a result someone else verified meanwhile is dropped, holds up nothing else, and its refusal is still shown beside the Done", async () => {
     const { lab, desk } = scripted(["A", "B"], ["A"], []);
     desk.type("A");
     desk.giveReason();
@@ -414,9 +433,56 @@ describe("what the review found", () => {
     lab.results.set("A", { ...lab.results.get("A")!, status: "verified" });
     desk.tell();
     desk.type("B");
+    expect(await desk.press("release")).toMatchObject({ kind: "done", done: { kind: "released", tests: ["B"] } });
+    expect(desk.draft.refused).toMatchObject({ test: "A" });
+  });
+
+  it("results to release of which one was dealt with: the Done names the one released, and the panel is finished", async () => {
+    const { lab, desk } = scripted(["A", "B"], ["A", "B"], []);
+    desk.type("A");
+    desk.type("B");
+    desk.giveReason();
+    await desk.press("release");
+    lab.results.set("B", { ...lab.results.get("B")!, status: "verified" });
+    desk.tell();
+    expect(await desk.press("release")).toMatchObject({ kind: "done", done: { kind: "released", tests: ["A"] } });
+    expect([desk.draft.refused, desk.work().toRelease]).toMatchObject([{ test: "B" }, []]);
+  });
+
+  it("a group of which one was dealt with: the Done names the one verified, its refusal beside it", async () => {
+    const lab = new Lab(() => false);
+    const desk = new CheckDesk(lab, "verify", ["A", "B"]);
+    lab.results.set("B", { ...lab.results.get("B")!, status: "verified" });
+    expect(await desk.press()).toMatchObject({ kind: "done", done: { kind: "verified", tests: ["A"] } });
+    expect([desk.draft.refused, desk.work().finished]).toMatchObject([{ test: "B" }, true]);
+  });
+
+  it("a result not found is never taken for one dealt with: it stays, to be tried again", async () => {
+    const { lab, desk } = scripted(["A"], [], ["ok", "missing"]);
+    desk.type("A");
+    desk.giveReason();
     expect(await desk.press("release")).toEqual({ kind: "stopped" });
-    expect(desk.draft.refusedAt).toBe("release");
-    expect(await desk.press("release")).toMatchObject({ kind: "done", done: { tests: ["B"] } });
+    expect([desk.work().toRelease.map(result => result.name), desk.work().finished]).toEqual([["A"], false]);
+    expect(await desk.press("release")).toMatchObject({ kind: "done", done: { tests: ["A"] } });
+    const other = new Lab(() => false);
+    const check = new CheckDesk(other, "verify", ["A"]);
+    const script: Outcome[] = ["missing"];
+    other.outcome = () => script.shift() ?? "ok";
+    expect(await check.press()).toEqual({ kind: "stopped" });
+    expect([check.work().left.map(result => result.name), check.work().finished]).toEqual([["A"], false]);
+    expect(await check.press()).toMatchObject({ kind: "done", done: { tests: ["A"] } });
+    expect(lab.broken).toEqual([]);
+  });
+
+  it("Save never says a result was saved for a second person that the worklist shows dealt with", async () => {
+    const { lab, desk } = scripted(["A", "B"], ["A"], []);
+    desk.type("A");
+    desk.giveReason();
+    await desk.press("release");
+    lab.results.set("A", { ...lab.results.get("A")!, status: "verified" });
+    desk.refresh();
+    desk.type("B");
+    expect(await desk.press("save")).toMatchObject({ kind: "done", done: { kind: "saved", tests: ["B"] } });
   });
 
   it("a critical value holds back everything entered with it, until who was told is recorded", async () => {
@@ -443,9 +509,9 @@ describe("what the review found", () => {
     desk.type("A");
     desk.giveReason();
     await desk.press("release");
-    expect(desk.draft.refusedAt).toBe("enter");
+    expect(desk.draft.refused).toMatchObject({ test: "A" });
     await desk.press("release");
-    expect(desk.draft.refusedAt).toBe("none");
+    expect(desk.draft.refused).toBe("none");
   });
 
   it("who was told covers only the critical results on the form as it was filled in", () => {

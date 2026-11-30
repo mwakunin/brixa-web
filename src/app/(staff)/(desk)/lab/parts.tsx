@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, CircleAlert, Clock, TriangleAlert } from "lucide-re
 import { useId, useState } from "react";
 
 import type { Flag, LabResult, Reason, ToldDraft, ToldField } from "@/lib/lab";
+import type { Refused } from "@/lib/lab-press";
 
 import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -220,9 +221,12 @@ export function showFirstProblem(container: HTMLElement | null): void {
   control?.focus({ preventScroll: true });
 }
 
-/** What a step met, beside the main button: no answer yet (Try again), or a refusal in the API's words. */
-export function StepProblem({ state, title, after }: { state: WriteState<unknown, unknown> | null; title: string; after?: string | null }) {
-  if (state?.kind === "no_answer") {
+/**
+ * What the last press met, beside the main button: no answer yet (Try
+ * again), or a refusal in the API's words, naming the test it is about.
+ */
+export function StepProblem({ states, refused, title, after }: { states: WriteState<unknown, unknown>[]; refused: Refused; title: string; after?: string | null }) {
+  if (states.some(state => state.kind === "no_answer")) {
     return (
       <Alert variant="problem">
         <AlertTitle>{en.writes.noAnswerTitle}</AlertTitle>
@@ -230,30 +234,33 @@ export function StepProblem({ state, title, after }: { state: WriteState<unknown
       </Alert>
     );
   }
-  if (state?.kind === "refused") {
-    return (
-      <Alert variant="problem">
-        <AlertTitle>{title}</AlertTitle>
-        <AlertDescription>{[labRefusalText(state.error), after].filter(Boolean).join(" ")}</AlertDescription>
-      </Alert>
-    );
-  }
-  return null;
+  // Nothing pressed here yet: what an earlier press was refused, while nobody was looking.
+  const earlier = refused === null ? states.find(state => state.kind === "refused") : undefined;
+  const shown = refused !== null && refused !== "none" ? refused : earlier?.kind === "refused" ? { step: null, test: null, error: earlier.error } : null;
+  if (!shown)
+    return null;
+  const named = { enter: words.testNotSaved, release: words.testNotReleased, verify: words.testNotVerified };
+  return (
+    <Alert variant="problem">
+      <AlertTitle>{shown.step && shown.test ? named[shown.step](shown.test) : title}</AlertTitle>
+      <AlertDescription>{[labRefusalText(shown.error), after].filter(Boolean).join(" ")}</AlertDescription>
+    </Alert>
+  );
 }
 
 /**
  * The result slip, printed for the patient to carry back: the order's lab
  * report (`GET /documents/{id}/pdf`). Verifying a result voids the report
- * and issues a new one, so the slip of work opened `again` is looked up as
- * it stands now (audited), rather than printed with VOID across it.
+ * and issues a new one, whoever does it and whenever, so the slip is looked
+ * up at each print (audited) rather than printed with VOID across it.
  */
-export function PrintSlip({ documentId, name, again }: { documentId: string; name: string; again: { encounterId: string; orderId: string } | null }) {
+export function PrintSlip({ documentId, name, of }: { documentId: string; name: string; of: { encounterId: string; orderId: string } }) {
   const [problem, setProblem] = useState<string | null>(null);
   async function print() {
     setProblem(null);
     const tab = documentTab();
     try {
-      await openDocument(again ? await currentSlip(again, documentId) : documentId, tab);
+      await openDocument(await currentSlip(of, documentId), tab);
     }
     catch (error) {
       tab?.close();
