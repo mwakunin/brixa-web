@@ -1,0 +1,278 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useId, useRef, useState } from "react";
+
+import type { CheckGroup, Specimen, ToCollect, Worklist } from "@/lib/lab";
+
+import { useWorking } from "@/components/facility-gate";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { labWorklistKey, useLabWorklist } from "@/hooks/use-lab";
+import { failureText } from "@/lib/api/refusal";
+import { businessDate, printedDay } from "@/lib/dates";
+import { checkGroups } from "@/lib/lab";
+import { cn } from "@/lib/utils";
+import { en } from "@/strings/en";
+
+import type { LabDone } from "./done";
+
+import { type CheckDraft, CheckPanel, emptyCheckDraft } from "./check-panel";
+import { CollectPanel } from "./collect-panel";
+import { NotPaidBadge, Shell, UrgentBadge } from "./parts";
+import { emptyResultDraft, type ResultDraft, ResultPanel } from "./result-panel";
+
+const words = en.lab;
+
+/** What the lab has chosen to work on: tests to collect, a specimen to result, or results to check. */
+type Chosen
+  = | { kind: "collect"; due: ToCollect }
+    | { kind: "specimen"; specimen: Specimen }
+    | { kind: "check"; group: CheckGroup };
+
+const collectKey = (due: ToCollect) => `collect:${due.orderId}:${due.specimenType}`;
+const specimenKey = (id: string) => `specimen:${id}`;
+const checkKey = (group: CheckGroup) => `check:${group.specimenId}:${group.mode}`;
+
+function keyOf(chosen: Chosen): string {
+  return chosen.kind === "collect" ? collectKey(chosen.due) : chosen.kind === "specimen" ? specimenKey(chosen.specimen.id) : checkKey(chosen.group);
+}
+
+/**
+ * The lab's desk: its work on the left (tests to collect, specimens in the
+ * lab, results to verify), and what is chosen on the right, with one dark
+ * button that does the work (`../api/SPEC.md` §7.9).
+ *
+ * What is typed for each specimen is kept here, so turning to another and
+ * coming back loses nothing. What is chosen is held while the worklist's
+ * next read no longer lists it, so a press that stopped short can go on.
+ */
+export function LabDesk() {
+  const { facility } = useWorking();
+  const queryClient = useQueryClient();
+  const worklist = useLabWorklist();
+  const list = worklist.data;
+  const groups = list ? checkGroups(list.toVerify, facility.membershipId) : { toCheck: [], waiting: 0 };
+  const [chosen, setChosen] = useState<Chosen | null>(null);
+  // What was last done for each piece of work, shown with it whenever it is open: a slip released while the lab was
+  // with another patient is still there to print.
+  const [dones, setDones] = useState<Record<string, LabDone>>({});
+  const [results, setResults] = useState<Record<string, ResultDraft>>({});
+  const [checks, setChecks] = useState<Record<string, CheckDraft>>({});
+  // What is chosen now, for an answer that comes after the lab turned to another.
+  const chosenNow = useRef<string | null>(null);
+  const key = chosen ? keyOf(chosen) : null;
+  useEffect(() => {
+    chosenNow.current = key;
+  }, [key]);
+
+  // A specimen chosen is shown as the worklist last read it, while it still lists it.
+  const fresh = chosen?.kind === "specimen" ? list?.inLab.find(specimen => specimen.id === chosen.specimen.id) : undefined;
+  if (chosen?.kind === "specimen" && fresh && fresh !== chosen.specimen)
+    setChosen({ kind: "specimen", specimen: fresh });
+
+  function choose(next: Chosen) {
+    setChosen(next);
+    chosenNow.current = keyOf(next);
+  }
+
+  function readAgain() {
+    void queryClient.invalidateQueries({ queryKey: labWorklistKey });
+  }
+
+  function collected(due: ToCollect, specimen: Specimen) {
+    readAgain();
+    setDones(known => ({ ...known, [specimenKey(specimen.id)]: { kind: "collected", number: specimen.accessionNumber } }));
+    // Collected after the lab turned to another: the specimen is in the lab's list, and what is shown stays.
+    if (chosenNow.current === collectKey(due))
+      choose({ kind: "specimen", specimen });
+  }
+
+  function finished(at: string, what: LabDone) {
+    readAgain();
+    setDones(known => ({ ...known, [at]: what }));
+  }
+
+  const shownDone = key ? dones[key] ?? null : null;
+
+  return (
+    <main className="flex min-h-0 w-full flex-1 gap-5 px-6 py-4">
+      <WorkList
+        list={list}
+        toCheck={groups.toCheck}
+        waiting={groups.waiting}
+        chosenKey={key}
+        failure={worklist.error}
+        onRetry={() => void worklist.refetch()}
+        onChoose={choose}
+      />
+      {chosen === null
+        ? (
+            <Shell>
+              <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
+                <h1 className="text-title font-bold">{words.nobodyChosen}</h1>
+                <p className="max-w-[460px] text-secondary-foreground">{words.nobodyChosenHelp}</p>
+              </div>
+            </Shell>
+          )
+        : chosen.kind === "collect"
+          ? (
+              <CollectPanel
+                key={key}
+                due={list?.toCollect.find(due => collectKey(due) === key) ?? chosen.due}
+                onCollected={specimen => collected(chosen.due, specimen)}
+              />
+            )
+          : chosen.kind === "specimen"
+            ? (
+                <ResultPanel
+                  key={key}
+                  specimen={chosen.specimen}
+                  draft={results[chosen.specimen.id] ?? emptyResultDraft}
+                  setDraft={update => setResults(known => ({ ...known, [chosen.specimen.id]: update(known[chosen.specimen.id] ?? emptyResultDraft) }))}
+                  done={shownDone}
+                  onDone={what => finished(specimenKey(chosen.specimen.id), what)}
+                />
+              )
+            : (
+                <CheckPanel
+                  key={key}
+                  group={groups.toCheck.find(group => checkKey(group) === key) ?? chosen.group}
+                  draft={checks[checkKey(chosen.group)] ?? emptyCheckDraft}
+                  setDraft={update => setChecks(known => ({ ...known, [checkKey(chosen.group)]: update(known[checkKey(chosen.group)] ?? emptyCheckDraft) }))}
+                  done={shownDone}
+                  onDone={what => finished(checkKey(chosen.group), what)}
+                />
+              )}
+    </main>
+  );
+}
+
+/** The lab's work: to collect, in the lab, and to verify, each row opening its work on the right. */
+function WorkList({ list, toCheck, waiting, chosenKey, failure, onRetry, onChoose }: {
+  list: Worklist | undefined;
+  toCheck: CheckGroup[];
+  waiting: number;
+  chosenKey: string | null;
+  failure: unknown;
+  onRetry: () => void;
+  onChoose: (chosen: Chosen) => void;
+}) {
+  const today = businessDate();
+  return (
+    <section aria-label={words.work} className="flex min-h-0 w-[300px] shrink-0 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-5 lg:w-[320px] xl:w-[360px] 2xl:w-[400px]">
+      {list
+        ? (
+            <>
+              <Part title={words.toCollect} count={list.toCollect.length}>
+                {list.toCollect.map(due => (
+                  <Row
+                    key={collectKey(due)}
+                    chosen={chosenKey === collectKey(due)}
+                    name={due.patient.name}
+                    line={[words.specimen[due.specimenType], due.tests.map(test => test.name).join(", ")].join(" · ")}
+                    urgent={due.urgency === "urgent"}
+                    unpaid={due.tests.some(test => test.unpaid)}
+                    note={due.visitEndedAt ? words.visitEnded(printedDay(businessDate(new Date(due.visitEndedAt)), today)) : null}
+                    action={words.collect}
+                    actionLabel={words.collectWho(due.patient.name)}
+                    onChoose={() => onChoose({ kind: "collect", due })}
+                  />
+                ))}
+              </Part>
+              <Part title={words.inLab} count={list.inLab.length}>
+                {list.inLab.map(specimen => (
+                  <Row
+                    key={specimen.id}
+                    chosen={chosenKey === specimenKey(specimen.id)}
+                    name={specimen.patient.name}
+                    line={[specimen.accessionNumber, words.specimen[specimen.specimenType], specimen.tests.map(test => test.name).join(", ")].join(" · ")}
+                    urgent={specimen.urgency === "urgent"}
+                    unpaid={specimen.tests.some(test => test.unpaid)}
+                    action={words.result}
+                    actionLabel={words.resultWho(specimen.patient.name)}
+                    onChoose={() => onChoose({ kind: "specimen", specimen })}
+                  />
+                ))}
+              </Part>
+              <Part title={words.toVerify} count={toCheck.length}>
+                {toCheck.map((group) => {
+                  const first = group.results[0];
+                  const who = group.mode === "verify" ? words.enteredBy(first.enteredBy.name) : words.savedByYou;
+                  return (
+                    <Row
+                      key={checkKey(group)}
+                      chosen={chosenKey === checkKey(group)}
+                      name={first.patient.name}
+                      line={[first.accessionNumber, group.results.map(result => result.name).join(", "), who].join(" · ")}
+                      action={group.mode === "verify" ? words.check : words.release}
+                      actionLabel={group.mode === "verify" ? words.checkWho(first.patient.name) : words.releaseWho(first.patient.name)}
+                      onChoose={() => onChoose({ kind: "check", group })}
+                    />
+                  );
+                })}
+              </Part>
+              {waiting > 0 && <p className="text-sm text-secondary-foreground">{words.waitingForSecond(waiting)}</p>}
+            </>
+          )
+        : !failure && <p role="status" className="text-muted-foreground">{words.checking}</p>}
+      {failure !== null && (
+        <Alert variant="problem">
+          <AlertDescription>{words.readFailed(failureText(failure))}</AlertDescription>
+          <Button variant="link" className="self-start" onClick={onRetry}>{en.errors.tryAgain}</Button>
+        </Alert>
+      )}
+    </section>
+  );
+}
+
+function Part({ title, count, children }: { title: string; count: number; children: React.ReactNode[] }) {
+  const id = useId();
+  return (
+    <>
+      <h2 id={id} className="pt-2 text-lg font-semibold first:pt-0">
+        {title}
+        <span className="font-normal text-muted-foreground">{` ${count}`}</span>
+      </h2>
+      {count === 0
+        ? <p className="text-muted-foreground">{words.nothing}</p>
+        : <ul aria-labelledby={id} className="flex flex-col gap-2">{children}</ul>}
+    </>
+  );
+}
+
+/** One piece of work: whose it is and what, and a button that opens it on the right. The one open is marked, with no button. */
+function Row({ chosen, name, line, urgent = false, unpaid = false, note = null, action, actionLabel, onChoose }: {
+  chosen: boolean;
+  name: string;
+  line: string;
+  urgent?: boolean;
+  unpaid?: boolean;
+  note?: string | null;
+  action: string;
+  actionLabel: string;
+  onChoose: () => void;
+}) {
+  return (
+    <li
+      aria-current={chosen ? "true" : undefined}
+      className={cn(
+        "flex items-center justify-between gap-3 rounded-lg px-3.5 py-2.5",
+        chosen ? "border-2 border-selected bg-selected-tint" : "border border-border",
+      )}
+    >
+      <span className="flex min-w-0 flex-col items-start gap-0.5">
+        <span className={chosen ? "font-bold" : "font-semibold"}>{name}</span>
+        <span className={cn("text-sm", chosen ? "text-foreground" : "text-muted-foreground")}>{line}</span>
+        {note && <span className="text-sm text-muted-foreground">{note}</span>}
+        {(urgent || unpaid) && (
+          <span className="flex flex-wrap gap-1.5 pt-0.5">
+            {urgent && <UrgentBadge />}
+            {unpaid && <NotPaidBadge />}
+          </span>
+        )}
+      </span>
+      {!chosen && <Button variant="quiet" aria-label={actionLabel} onClick={onChoose}>{action}</Button>}
+    </li>
+  );
+}

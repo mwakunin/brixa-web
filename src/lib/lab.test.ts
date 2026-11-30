@@ -1,0 +1,187 @@
+import { describe, expect, it } from "vitest";
+
+import type { AnalyteToGive, LabResult, SpecimenTest, ToldDraft } from "./lab";
+
+import { ApiError } from "./api/refusal";
+import {
+  askedByWords,
+  checkGroups,
+  emptyTold,
+  flagShown,
+  labRefusalText,
+  rangeWords,
+  reasonText,
+  releaseLabel,
+  testsTyped,
+  toldBody,
+  valuesBody,
+  valueWords,
+} from "./lab";
+
+const me = "m-peter";
+const lucy = { membershipId: "m-lucy", name: "Lucy Wambui" };
+const peter = { membershipId: me, name: "Peter Njoroge" };
+
+const hgb: AnalyteToGive = { id: "a-hgb", code: "HGB", name: "Haemoglobin", resultType: "numeric", unit: "g/dL", choices: null, required: true, range: { low: 12, high: 16 } };
+const comment: AnalyteToGive = { id: "a-comment", code: "COMMENT", name: "Comment", resultType: "text", unit: null, choices: null, required: false, range: null };
+const mps: AnalyteToGive = { id: "a-mps", code: "MPS", name: "Malaria parasites", resultType: "choice", unit: null, choices: ["Negative", "Positive"], required: true, range: null };
+const added: AnalyteToGive = { id: "a-mcv", code: "MCV", name: "Mean cell volume", resultType: "numeric", unit: "fL", choices: null, required: false, range: null };
+
+const test = (orderItemId: string, name: string, analytes: AnalyteToGive[]): SpecimenTest => ({ orderItemId, code: name.toUpperCase(), name, unpaid: false, analytes, result: null });
+const fbc = test("i-fbc", "Full blood count", [hgb, comment, added]);
+const mrdt = test("i-mrdt", "Malaria rapid test", [mps]);
+
+function result(over: Partial<LabResult>): LabResult {
+  return {
+    id: "r-1",
+    orderId: "o-1",
+    encounterId: "e-1",
+    patient: { id: "p-1", name: "Amina Njeri", opNumber: "OP-000412", sex: "female", ageYears: 29 },
+    requestedBy: { name: "Daniel Kamau", facility: null },
+    orderItemId: "i-fbc",
+    specimenId: "s-1",
+    accessionNumber: "L-20261129-017",
+    code: "FBC",
+    name: "Full blood count",
+    version: 1,
+    correctionReason: null,
+    status: "entered",
+    enteredAt: "2026-11-29T07:02:00.000Z",
+    enteredBy: lucy,
+    releasedAt: null,
+    releaseReason: null,
+    verifiedAt: null,
+    verifiedBy: null,
+    hasCritical: false,
+    told: null,
+    values: [],
+    ...over,
+  };
+}
+
+describe("the tests a press sends", () => {
+  it("are those with anything typed, in the specimen's order", () => {
+    expect(testsTyped([fbc, mrdt], { "a-mps": "Positive" })).toEqual([mrdt]);
+    expect(testsTyped([fbc, mrdt], { "a-comment": "  ", "a-mps": "" })).toEqual([]);
+    expect(testsTyped([fbc, mrdt], { "a-hgb": "10.9", "a-mps": "Negative" })).toEqual([fbc, mrdt]);
+  });
+
+  it("leave out a test with its result in already", () => {
+    expect(testsTyped([{ ...mrdt, result: { id: "r-9", status: "entered" } }], { "a-mps": "Positive" })).toEqual([]);
+  });
+});
+
+describe("what a test's result sends", () => {
+  it("is each value typed, a number as a number, with a decimal comma as a point, and nothing for what was left blank", () => {
+    expect(valuesBody(fbc, { "a-hgb": " 10,9 ", "a-comment": "" })).toEqual({ ok: true, body: { orderItemId: "i-fbc", values: [{ analyteId: "a-hgb", value: 10.9 }] } });
+    expect(valuesBody(fbc, { "a-hgb": "11", "a-comment": " Mild hypochromia ", "a-mcv": "82" })).toEqual({
+      ok: true,
+      body: { orderItemId: "i-fbc", values: [{ analyteId: "a-hgb", value: 11 }, { analyteId: "a-comment", value: "Mild hypochromia" }, { analyteId: "a-mcv", value: 82 }] },
+    });
+    expect(valuesBody(mrdt, { "a-mps": "Positive" })).toEqual({ ok: true, body: { orderItemId: "i-mrdt", values: [{ analyteId: "a-mps", value: "Positive" }] } });
+  });
+
+  it("asks for each number and choice the test needs, and a number where one is typed", () => {
+    expect(valuesBody(fbc, { "a-comment": "Film only" })).toEqual({ ok: false, problems: { "a-hgb": "Type the haemoglobin." } });
+    expect(valuesBody(fbc, { "a-hgb": "10.9.1", "a-mcv": "about 80" })).toEqual({ ok: false, problems: { "a-hgb": "Type a number.", "a-mcv": "Type a number." } });
+    expect(valuesBody(mrdt, {})).toEqual({ ok: false, problems: { "a-mps": "Choose one." } });
+  });
+});
+
+describe("the reason a result is released unverified", () => {
+  it("is Alone on duty, or the reason typed, and never one filled in", () => {
+    expect(reasonText({ kind: "alone" })).toBe("Alone on duty");
+    expect(reasonText({ kind: "other", text: "  Supervisor on leave " })).toBe("Supervisor on leave");
+    expect(reasonText({ kind: "other", text: "  " })).toBeNull();
+    expect(reasonText(null)).toBeNull();
+  });
+});
+
+describe("who was told of a critical value", () => {
+  const ready: ToldDraft = { name: " Dr Daniel Kamau ", how: "phone", when: { kind: "now" } };
+
+  it("is who, how, and now, or the time today given", () => {
+    expect(toldBody(ready, "2026-11-29")).toEqual({ ok: true, told: { name: "Dr Daniel Kamau", how: "phone" } });
+    expect(toldBody({ ...ready, how: "in_person", when: { kind: "at", time: "09:05" } }, "2026-11-29")).toEqual({
+      ok: true,
+      told: { name: "Dr Daniel Kamau", how: "in_person", at: "2026-11-29T09:05:00+03:00" },
+    });
+  });
+
+  it("asks for each part, and a time of day", () => {
+    expect(toldBody(emptyTold, "2026-11-29")).toEqual({ ok: false, problems: { name: "Say who you told.", how: "Say how you told them.", when: "Say when you told them." } });
+    expect(toldBody({ ...ready, when: { kind: "at", time: "25:10" } }, "2026-11-29")).toEqual({ ok: false, problems: { when: "Give the time as hours and minutes, such as 09:05." } });
+  });
+});
+
+describe("the results to check", () => {
+  it("are another's to verify and yours saved for a second person, by specimen; yours released are only counted", () => {
+    const others = [
+      result({ id: "r-1", specimenId: "s-1", enteredBy: lucy }),
+      result({ id: "r-2", specimenId: "s-1", enteredBy: lucy, status: "released", code: "MRDT" }),
+    ];
+    const mine = [
+      result({ id: "r-3", specimenId: "s-2", enteredBy: peter }),
+      result({ id: "r-4", specimenId: "s-3", enteredBy: peter, status: "released" }),
+      result({ id: "r-5", specimenId: "s-3", enteredBy: peter, status: "released" }),
+    ];
+
+    const groups = checkGroups([...others, ...mine], me);
+
+    expect(groups.toCheck.map(g => [g.specimenId, g.mode, g.results.map(r => r.id)])).toEqual([
+      ["s-1", "verify", ["r-1", "r-2"]],
+      ["s-2", "release", ["r-3"]],
+    ]);
+    expect(groups.waiting).toBe(2);
+  });
+});
+
+describe("a value as the lab sees it", () => {
+  it("says the usual range in words", () => {
+    expect(rangeWords({ low: 12, high: 16 })).toBe("usual 12 to 16");
+    expect(rangeWords({ low: 150, high: null })).toBe("usual 150 or more");
+    expect(rangeWords({ low: null, high: 5.5 })).toBe("usual 5.5 or less");
+    expect(rangeWords(null)).toBeNull();
+  });
+
+  it("shows the API's flag by word and kind, a critical one as act now", () => {
+    expect(flagShown("low")).toEqual({ kind: "range", word: "Low", icon: "down" });
+    expect(flagShown("high")).toEqual({ kind: "range", word: "High", icon: "up" });
+    expect(flagShown("abnormal")).toEqual({ kind: "range", word: "Not normal", icon: "mark" });
+    expect(flagShown("critical_low")).toEqual({ kind: "now", word: "Critical: low", icon: "warning" });
+    expect(flagShown("critical_high")).toEqual({ kind: "now", word: "Critical: high", icon: "warning" });
+    expect(flagShown(null)).toBeNull();
+  });
+
+  it("gives a number with its unit", () => {
+    expect(valueWords({ resultType: "numeric", value: 10.9, unit: "g/dL" })).toBe("10.9 g/dL");
+    expect(valueWords({ resultType: "numeric", value: 4, unit: null })).toBe("4");
+    expect(valueWords({ resultType: "choice", value: "Positive", unit: null })).toBe("Positive");
+  });
+});
+
+describe("who asked for the tests", () => {
+  it("is the clinician, the outside doctor with their facility, or the patient", () => {
+    expect(askedByWords({ name: "Daniel Kamau", facility: null })).toBe("Asked for by Daniel Kamau");
+    expect(askedByWords({ name: "Dr W. Kamau", facility: "Mji Mpya Clinic" })).toBe("Asked for by Dr W. Kamau, Mji Mpya Clinic");
+    expect(askedByWords(null)).toBe("Asked for by the patient");
+  });
+});
+
+describe("the main button", () => {
+  it("says how many results go to the doctor", () => {
+    expect(releaseLabel(1)).toBe("Release the result to the doctor");
+    expect(releaseLabel(2)).toBe("Release both results to the doctor");
+    expect(releaseLabel(3)).toBe("Release 3 results to the doctor");
+  });
+});
+
+describe("a lab refusal", () => {
+  it("shows the API's words about the values or the time told, and our own for any other field", () => {
+    const invalid = (issues: { path: string; message: string }[]) => new ApiError({ kind: "invalid", issues }, 422);
+    expect(labRefusalText(invalid([{ path: "values", message: "Every number and choice of the test needs a value: HGB has none" }]))).toBe("Every number and choice of the test needs a value: HGB has none");
+    expect(labRefusalText(invalid([{ path: "told.at", message: "Someone is told before this is recorded, not after" }]))).toBe("Someone is told before this is recorded, not after");
+    expect(labRefusalText(invalid([{ path: "values.0.value", message: "Invalid input" }]))).toBe("Some of what was entered is not valid.");
+    expect(labRefusalText(new ApiError({ kind: "refused", code: "told_needed", message: "A critical value: record who was told, how and when first", fields: {} }, 409))).toBe("A critical value: record who was told, how and when first");
+  });
+});
