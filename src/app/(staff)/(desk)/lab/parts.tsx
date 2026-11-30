@@ -251,16 +251,29 @@ export function StepProblem({ states, refused, title, after }: { states: WriteSt
 /**
  * The result slip, printed for the patient to carry back: the order's lab
  * report (`GET /documents/{id}/pdf`). Verifying a result voids the report
- * and issues a new one, whoever does it and whenever, so the slip is looked
- * up at each print (audited) rather than printed with VOID across it.
+ * and issues a new one, and the order's last result may come at another
+ * desk, so the slip is looked up at each print (audited): not printed with
+ * VOID across it, nor refused because it was not there earlier.
+ * It is the dark button once the slip is known and the work here is done.
  */
-export function PrintSlip({ documentId, name, of }: { documentId: string; name: string; of: { encounterId: string; orderId: string } }) {
+export function PrintSlip({ documentId, name, of, workLeft = false }: { documentId: string | null; name: string; of: { encounterId: string; orderId: string }; workLeft?: boolean }) {
   const [problem, setProblem] = useState<string | null>(null);
+  const [found, setFound] = useState<string | null>(null);
+  const [none, setNone] = useState<string | null>(null);
+  const known = documentId ?? found;
   async function print() {
     setProblem(null);
+    setNone(null);
     const tab = documentTab();
     try {
-      await openDocument(await currentSlip(of, documentId), tab);
+      const slip = await currentSlip(of, known);
+      if (slip === null) {
+        tab?.close();
+        setNone(clockTime(new Date()));
+        return;
+      }
+      setFound(slip);
+      await openDocument(slip, tab);
     }
     catch (error) {
       tab?.close();
@@ -274,14 +287,15 @@ export function PrintSlip({ documentId, name, of }: { documentId: string; name: 
           <AlertDescription>{words.printFailed(problem)}</AlertDescription>
         </Alert>
       )}
-      <Button className="w-full" onClick={() => void print()}>{words.printSlip}</Button>
-      <p className="text-sm text-muted-foreground">{words.underPrint(name)}</p>
+      {none && <p role="status" className="font-semibold">{words.noSlip(none)}</p>}
+      <Button variant={known && !workLeft ? "main" : "second"} className="w-full" onClick={() => void print()}>{words.printSlip}</Button>
+      <p className="text-sm text-muted-foreground">{known ? words.underPrint(name) : words.slipLater(name)}</p>
     </>
   );
 }
 
-/** The order's slip as it stands now; the one known when none is listed, as a sensitive test's is not. */
-async function currentSlip({ encounterId, orderId }: { encounterId: string; orderId: string }, known: string): Promise<string> {
+/** The order's slip as it stands now; the one known, if any, when none is listed, as a sensitive test's is not. */
+async function currentSlip({ encounterId, orderId }: { encounterId: string; orderId: string }, known: string | null): Promise<string | null> {
   const { reports } = await unwrap(api.GET("/encounters/{id}/lab-results", { params: { path: { id: encounterId } } }));
   return reports.find(report => report.orderId === orderId)?.documentId ?? known;
 }

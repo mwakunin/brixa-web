@@ -100,6 +100,24 @@ describe("a comma in a number", () => {
   });
 });
 
+describe("a number with many digits", () => {
+  const tooLong = { ok: false, problems: { "a-hgb": "That has too many digits. Check it, and type it again." } };
+
+  it("is asked for again when it could not be sent as it was typed: the screen holds 15 digits, rounds more, and takes a tiny one for 0", () => {
+    for (const typed of [`0.${"0".repeat(323)}1`, `-0,${"0".repeat(400)}1`, "123456789012345.6", "10.9000000000000001", "9".repeat(400), `${"0".repeat(20)}1`])
+      expect([typed, valuesBody(fbc, { "a-hgb": typed })]).toEqual([typed, tooLong]);
+  });
+
+  it("is sent as it was typed up to there, zero included", () => {
+    for (const [typed, value] of [["123456789012345", 123456789012345], ["12345678.1234567", 12345678.1234567], ["0.000001", 0.000001], ["0", 0], ["0.00", 0], ["-1.5", -1.5]] as const)
+      expect([typed, valuesBody(fbc, { "a-hgb": typed })]).toMatchObject([typed, { ok: true, body: { values: [{ value }] } }]);
+  });
+
+  it("with a thousand's comma, is asked for without it first", () => {
+    expect(valuesBody(fbc, { "a-hgb": "1,234,567,890,123,456" })).toMatchObject({ ok: false, problems: { "a-hgb": "Type it without a comma, and with a point for decimals, such as 10.9." } });
+  });
+});
+
 describe("the reason a result is released unverified", () => {
   it("is Alone on duty, or the reason typed, and never one filled in", () => {
     expect(reasonText({ kind: "alone" })).toBe("Alone on duty");

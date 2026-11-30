@@ -514,6 +514,70 @@ describe("what the review found", () => {
     expect(desk.draft.refused).toBe("none");
   });
 
+  describe("the order's slip may be asked for", () => {
+    const released = async (desk: ResultDesk, item: string) => {
+      desk.type(item);
+      desk.giveReason();
+      await desk.press("release");
+      desk.refresh();
+    };
+    /** Where the slip may be asked for, with the specimen still in the lab's list and no longer in it. */
+    const slip = (desk: ResultDesk) => [true, false].map(listed => resultWork(desk.specimen, desk.draft, desk.waiting(), listed).slip);
+
+    it("on finished work something was released from here, though the last of it was saved, or verified by someone else since", async () => {
+      const lab = new Lab(() => false);
+      const desk = new ResultDesk(lab, ["A", "B"]);
+      await released(desk, "A");
+      desk.type("B");
+      await desk.press("save");
+      desk.refresh();
+      expect(slip(desk)).toEqual(["finished", "finished"]);
+      for (const item of ["A", "B"])
+        lab.act("verified", { resultId: `r-${item}`, body: {} });
+      desk.refresh();
+      expect(slip(desk)).toEqual(["finished", "finished"]);
+    });
+
+    it("not where nothing was released from here: what was saved is the second person's to release and print", async () => {
+      const desk = new ResultDesk(new Lab(() => false), ["A"]);
+      expect(slip(desk)).toEqual([null, null]);
+      desk.type("A");
+      await desk.press("save");
+      expect(slip(desk)).toEqual([null, null]);
+    });
+
+    it("with a test still to result here, only once the list no longer has the specimen: another desk may have resulted it", async () => {
+      const desk = new ResultDesk(new Lab(() => false), ["A", "B"]);
+      await released(desk, "A");
+      expect(slip(desk)).toEqual([null, "left"]);
+    });
+
+    it("not while this desk still has something to release, such as a critical value stopped for who was told, though the list no longer has the specimen", async () => {
+      const desk = new ResultDesk(new Lab(item => item !== "A"), ["A", "B"]);
+      await released(desk, "A");
+      await released(desk, "B");
+      expect([desk.work().asked.length, slip(desk)]).toEqual([1, [null, null]]);
+
+      const third = new ResultDesk(new Lab(item => item === "B"), ["A", "B", "C"]);
+      await released(third, "A");
+      await released(third, "B");
+      expect([third.work().asked.length, third.work().open.length, slip(third)]).toEqual([1, 1, [null, null]]);
+    });
+
+    it("not while a press is running or its answer is missing", async () => {
+      const lab = new Lab(() => false);
+      const desk = new ResultDesk(lab, ["A", "B", "C"]);
+      await released(desk, "A");
+      lab.outcome = () => "lost";
+      await released(desk, "B");
+      expect([desk.work().waits, slip(desk)]).toEqual(["enter", [null, null]]);
+      const pressing = new ResultDesk(new Lab(() => false), ["A", "B"]);
+      await released(pressing, "A");
+      pressing.draft = { ...pressing.draft, pressing: true };
+      expect(slip(pressing)).toEqual([null, null]);
+    });
+  });
+
   it("who was told covers only the critical results on the form as it was filled in", () => {
     const lab = new Lab(() => true);
     const [a, b] = [lab.add("A"), lab.add("B")];

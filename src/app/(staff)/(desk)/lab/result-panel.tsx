@@ -36,8 +36,10 @@ export const releaseAction = (specimenId: string) => `release:${specimenId}`;
  * the release until who was told is recorded. The flags are the API's. What
  * a press does is in `lib/lab-press.ts`.
  */
-export function ResultPanel({ specimen, draft, setDraft, done, onPress, onPressed, onDone }: {
+export function ResultPanel({ specimen, listed, draft, setDraft, done, onPress, onPressed, onDone }: {
   specimen: Specimen;
+  /** Whether the lab's list still has the specimen. */
+  listed: boolean;
   draft: ResultDraft;
   setDraft: (update: (known: ResultDraft) => ResultDraft) => void;
   done: LabDone | null;
@@ -61,8 +63,8 @@ export function ResultPanel({ specimen, draft, setDraft, done, onPress, onPresse
   const steps = [enter.state, release.state] as WriteState<unknown, unknown>[];
   const sending = draft.pressing || steps.some(state => state.kind === "sending");
   const waiting = { enter: waitingIn(enter.state)?.body ?? null, release: waitingIn(release.state)?.body ?? null };
-  const now = resultWork(specimen, draft, waiting);
-  const { open, typed, blank, toRelease, asked, told, tryAgain, held, finished } = now;
+  const now = resultWork(specimen, draft, waiting, listed);
+  const { open, typed, blank, toRelease, asked, told, tryAgain, held, finished, slip } = now;
   const noAnswer = steps.some(state => state.kind === "no_answer");
   const count = typed.length + toRelease.length;
 
@@ -165,21 +167,18 @@ export function ResultPanel({ specimen, draft, setDraft, done, onPress, onPresse
             <AlertDescription>{problems.nothing}</AlertDescription>
           </Alert>
         )}
-        {finished
-          ? report
-            ? <PrintSlip documentId={report.documentId} name={name} of={specimen} />
-            : done?.kind === "released" && <p className="text-sm text-muted-foreground">{words.slipLater(name)}</p>
-          : (
-              <>
-                <div className="flex flex-wrap gap-3">
-                  <Button ref={main} className="flex-[1_1_300px]" disabled={sending || tryAgain === "save"} onClick={() => void press("release")}>{mainLabel}</Button>
-                  <Button ref={second} variant="second" className="flex-none" disabled={sending || tryAgain === "release"} onClick={() => void press("save")}>{saveLabel}</Button>
-                </div>
-                <p className="text-sm text-muted-foreground">
-                  {count > 0 && blank.length > 0 ? words.staysInLab(blank.map(test => test.name).join(", ")) : words.underRelease(name)}
-                </p>
-              </>
-            )}
+        {!finished && (
+          <>
+            <div className="flex flex-wrap gap-3">
+              <Button ref={main} className="flex-[1_1_300px]" disabled={sending || tryAgain === "save"} onClick={() => void press("release")}>{mainLabel}</Button>
+              <Button ref={second} variant="second" className="flex-none" disabled={sending || tryAgain === "release"} onClick={() => void press("save")}>{saveLabel}</Button>
+            </div>
+            <p className="text-sm text-muted-foreground">
+              {slip === "left" ? words.leftList : count > 0 && blank.length > 0 ? words.staysInLab(blank.map(test => test.name).join(", ")) : words.underRelease(name)}
+            </p>
+          </>
+        )}
+        {slip && <PrintSlip documentId={report?.documentId ?? null} name={name} of={specimen} workLeft={slip === "left"} />}
       </Foot>
     </Shell>
   );

@@ -36,7 +36,7 @@
  *
  * Exits 1 if any step of any flow fails, naming the flow and the step.
  */
-import type { APIRequestContext, APIResponse, Browser, BrowserContext, Locator, Page, Route } from "playwright-core";
+import type { APIRequestContext, APIResponse, Browser, BrowserContext, Locator, Page, Request as PageRequest, Route } from "playwright-core";
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
@@ -1967,7 +1967,7 @@ const labFlow: Flow = {
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
-    // The front desk, triage and the doctor, at other computers: they send three made-up patients to the lab with tests.
+    // The front desk, triage and the doctor, at other computers: they send made-up patients to the lab with tests.
     const clerk = await request.newContext();
     const nurse = await request.newContext();
     const doctor = await request.newContext();
@@ -1975,12 +1975,16 @@ const labFlow: Flow = {
     const first = `Wanjiru ${familyName}`;
     const second = `Jelani ${familyName}`;
     const third = `Zuberi ${familyName}`;
+    const fourth = `Nuru ${familyName}`;
+    const fifth = `Sefu ${familyName}`;
     const clinic = "General OPD";
     let facilityId = "";
     const visits: string[] = [];
     const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
     // What the clinicians see of a visit's results: read by the lab's own session, once its member is signed in.
     let labIn = false;
+    // The doctor orders the tests, so has any that are left to cancel.
+    let doctorIn = false;
     const resultsOf = async (visitId: string) => (await context.request.get(`${API_URL}/encounters/${visitId}/lab-results`, { headers: as() })).json() as Promise<{
       results: { name: string; status: string; releaseReason: string | null; told: { name: string; how: string } | null; values: { code: string; flag: string | null }[] }[];
       reports: { orderId: string; documentId: string }[];
@@ -1989,13 +1993,8 @@ const labFlow: Flow = {
     let toCancel = "";
     const releaseKeys: string[] = [];
     const enterKeys: string[] = [];
-    // The worklist read again, once it is stale (15 s) and the window is looked at.
-    const worklistRead = async () => {
-      await page.waitForTimeout(16_000);
-      const read = page.waitForResponse(answer => new URL(answer.url()).pathname === "/lab/worklist");
-      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-      await read;
-    };
+    // The worklist is read every half minute: what its next read shows, however long that takes to come.
+    const nextRead = { timeout: 45_000 };
     page.on("request", (sent) => {
       if (sent.method() !== "POST")
         return;
@@ -2008,11 +2007,11 @@ const labFlow: Flow = {
     const work = page.getByRole("region", { name: "The lab's work" });
     const collectButton = page.getByRole("button", { name: "Collect the blood and give it a lab number" });
 
-    await step("the front desk starts three made-up patients' visits, triage sends both to the clinic, and the doctor orders their tests", async () => {
+    await step("the front desk starts the made-up patients' visits, triage sends them to the clinic, and the doctor orders their tests", async () => {
       await apiSignIn(clerk, seeded("frontdesk"), SEED_PASSWORD);
       const { facilities } = await (await clerk.get(`${API_URL}/me/facilities`)).json() as { facilities: { id: string; name: string }[] };
       facilityId = facilities.find(facility => facility.name === "Sample Hospital")?.id ?? "";
-      for (const givenName of ["Wanjiru", "Jelani", "Zuberi"]) {
+      for (const givenName of ["Wanjiru", "Jelani", "Zuberi", "Nuru", "Sefu"]) {
         const registered = await clerk.post(`${API_URL}/patients`, { headers: as(), data: { givenName, familyName, sex: "female", dateOfBirth: "1990-04-12", noPhoneReason: "no_phone", noIdReason: "not_carried" } });
         expect("registering the patient", registered.status(), 201);
         const opened = await clerk.post(`${API_URL}/encounters`, { headers: as(), data: { patientId: (await registered.json() as { id: string }).id, kind: "opd" } });
@@ -2034,12 +2033,13 @@ const labFlow: Flow = {
         expect("the triage", triaged.status(), 200);
       }
       await apiSignIn(doctor, seeded("doctor"), SEED_PASSWORD);
+      doctorIn = true;
       const { tests } = await (await doctor.get(`${API_URL}/lab-tests`, { headers: as() })).json() as { tests: { id: string; name: string }[] };
       const testId = (name: string) => tests.find(test => test.name === name)?.id ?? "";
       for (const [index, visitId] of visits.entries()) {
         const entryId = await queued(doctor, clinicId, visitId);
         expect("calling the patient in at the clinic", (await doctor.post(`${API_URL}/queue-entries/${entryId}/serve`, { headers: as() })).status(), 200);
-        const items = [{ labTestId: testId("Malaria rapid test") }, ...(index < 2 ? [{ labTestId: testId("Full blood count") }] : [])];
+        const items = [{ labTestId: testId("Malaria rapid test") }, ...(index !== 2 ? [{ labTestId: testId("Full blood count") }] : [])];
         const ordered = await doctor.post(`${API_URL}/encounters/${visitId}/orders`, { headers: as(), data: { urgency: index === 0 ? "urgent" : "routine", items } });
         expect("ordering the tests", ordered.status(), 201);
         if (index === 1)
@@ -2126,7 +2126,7 @@ const labFlow: Flow = {
       await page.getByRole("button", { name: "Release the result to the doctor" }).click();
       await page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
       // The worklist, read again meanwhile, has the malaria test entered: Try again still sends the entry it waits for.
-      await worklistRead();
+      await page.getByRole("button", { name: `Release the results for ${first}` }).waitFor(nextRead);
       // What was sent stays as sent, and only Try again goes on.
       const positive = page.getByRole("button", { name: "Positive", exact: true });
       expect("the answer sent, held as sent", [await positive.getAttribute("aria-pressed"), await positive.isDisabled()], ["true", true]);
@@ -2146,6 +2146,9 @@ const labFlow: Flow = {
     });
 
     await step("a critical haemoglobin is saved and stops the release until who was told, how and when is recorded; the reason is asked again", async () => {
+      // The row of the work that is open has no button, so the lists are asked about rows.
+      const inLab = work.getByRole("list", { name: /^In the lab/ }).getByRole("listitem").filter({ hasText: first });
+      await inLab.waitFor();
       await page.getByLabel("Haemoglobin").fill("6,1");
       await page.getByLabel("White cells").fill("5.2");
       await page.getByLabel("Platelets").fill("210");
@@ -2160,6 +2163,9 @@ const labFlow: Flow = {
       await record.waitFor();
       // The screen asked, from the API's flag: no release was sent to be refused.
       expect("releases sent before who was told", releaseKeys.length, 2);
+      // The list has dropped the specimen, and the malaria test was released from here: but this desk has not finished with it.
+      await inLab.waitFor({ state: "detached" });
+      expect("the slip, with a critical value still to release", await page.getByRole("button", { name: "Print the result slip" }).count(), 0);
       await record.click();
       for (const problem of ["Say who you told.", "Say how you told them.", "Say when you told them."])
         await page.getByText(problem, { exact: true }).waitFor();
@@ -2167,15 +2173,24 @@ const labFlow: Flow = {
       await page.getByLabel("Who", { exact: true }).fill("Dr Daniel Kamau");
       await page.getByRole("button", { name: "By phone" }).click();
       await page.getByRole("button", { name: "Just now" }).click();
-      // The release is slow to answer, and the lab turns to the next patient meanwhile.
+      // The release is held back until the lab has turned to the next patient.
       const releaseCall = (url: URL) => /^\/lab-results\/[\w-]+\/release$/.test(url.pathname);
+      let goOn = () => {};
+      const turned = new Promise<void>((resolve) => {
+        goOn = resolve;
+      });
       await page.route(releaseCall, async (route) => {
-        await new Promise(resolve => setTimeout(resolve, 2_000));
+        await turned;
         await route.continue();
       });
-      await record.click();
-      await page.getByRole("button", { name: `Collect from ${second}` }).click();
-      await heading(page).filter({ hasText: second }).waitFor();
+      try {
+        await record.click();
+        await page.getByRole("button", { name: `Collect from ${second}` }).click();
+        await heading(page).filter({ hasText: second }).waitFor();
+      }
+      finally {
+        goOn();
+      }
       // Released meanwhile and gone from the lab's list, it is opened again from the work finished here.
       await work.getByRole("listitem").filter({ hasText: first }).filter({ hasText: /Full blood count · released at \d\d:\d\d/ }).waitFor();
       await page.unroute(releaseCall);
@@ -2199,9 +2214,10 @@ const labFlow: Flow = {
       await page.getByText("Blood for Full blood count, Malaria rapid test").waitFor();
       const cancelled = await context.request.post(`${API_URL}/order-items/${toCancel}/cancel`, { headers: as(), data: { reason: "Ordered by pnpm flows" } });
       expect("cancelling the malaria test", cancelled.status(), 200);
-      await worklistRead();
       const sent = page.getByText("Blood for Full blood count", { exact: true });
-      await sent.waitFor();
+      await sent.waitFor(nextRead);
+      const toCollect = work.getByRole("list", { name: /^To collect/ }).getByRole("listitem").filter({ hasText: second });
+      await toCollect.waitFor();
       const collectCall = (url: URL) => /^\/orders\/[\w-]+\/specimens$/.test(url.pathname);
       let answerLost = false;
       await page.route(collectCall, async (route) => {
@@ -2215,9 +2231,8 @@ const labFlow: Flow = {
       });
       await collectButton.click();
       await page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
-      await worklistRead();
-      expect("the row, collected", await page.getByRole("button", { name: `Collect from ${second}` }).count(), 0);
-      await work.getByRole("listitem").filter({ hasText: second }).filter({ hasText: /^.*L-\d{8}-\d{3} · blood · Full blood count/ }).waitFor();
+      await work.getByRole("listitem").filter({ hasText: second }).filter({ hasText: /^.*L-\d{8}-\d{3} · blood · Full blood count/ }).waitFor(nextRead);
+      expect("still to collect", await toCollect.count(), 0);
       expect("the tests shown, as sent", await sent.count(), 1);
       await page.getByRole("button", { name: `Open the finished work for ${first}` }).click();
       await heading(page).filter({ hasText: first }).waitFor();
@@ -2268,6 +2283,51 @@ const labFlow: Flow = {
       expect("what reaches the doctor", (await resultsOf(visits[1]!)).results, []);
     });
 
+    await step("with one test released and the other saved for a second person, or left for another desk, the slip is still there to ask for, and says when there is none yet", async () => {
+      const collect = async (name: string) => {
+        await page.getByRole("button", { name: `Collect from ${name}` }).click();
+        await heading(page).filter({ hasText: name }).waitFor();
+        await collectButton.click();
+        await page.getByRole("status").filter({ hasText: /^Collected: L-/ }).waitFor();
+      };
+      const releaseMalaria = async () => {
+        await page.getByRole("button", { name: "Negative", exact: true }).click();
+        await page.getByRole("button", { name: "Alone on duty" }).click();
+        await page.getByRole("button", { name: "Release the result to the doctor" }).click();
+        await page.getByRole("status").filter({ hasText: "Released to the doctor: Malaria rapid test." }).waitFor();
+      };
+      const print = page.getByRole("button", { name: "Print the result slip" });
+      await collect(fifth);
+      await releaseMalaria();
+      await page.getByLabel("Haemoglobin").waitFor();
+      expect("the slip, with a test still to result here", await print.count(), 0);
+      await collect(fourth);
+      await releaseMalaria();
+      await page.getByLabel("Haemoglobin").fill("13.1");
+      await page.getByLabel("White cells").fill("6.4");
+      await page.getByLabel("Platelets").fill("240");
+      await page.getByRole("button", { name: "Save for a second person to check" }).click();
+      await page.getByRole("status").filter({ hasText: "Saved for a second person to check: Full blood count." }).waitFor();
+      await page.getByText(`The result slip prints once the rest of the tests asked for ${fourth} are back.`).waitFor();
+      const opened: string[] = [];
+      const listen = (sent: PageRequest) => void opened.push(new URL(sent.url()).pathname);
+      page.on("request", listen);
+      const [tab] = await Promise.all([context.waitForEvent("page"), print.click()]);
+      await page.getByRole("status").filter({ hasText: /^No result slip found at \d\d:\d\d\.$/ }).waitFor();
+      page.off("request", listen);
+      expect("documents opened", opened.filter(path => path.startsWith("/documents/")), []);
+      if (!tab.isClosed())
+        await tab.waitForEvent("close");
+      // Another desk results the fifth patient's last test, and releases it.
+      const { inLab } = await (await context.request.get(`${API_URL}/lab/worklist`, { headers: as() })).json() as { inLab: { id: string; encounterId: string; tests: { orderItemId: string; result: unknown; analytes: { id: string; required: boolean; range: { low: number } | null }[] }[] }[] };
+      const specimen = inLab.find(one => one.encounterId === visits[4]);
+      const left = specimen?.tests.find(test => !test.result);
+      const entered = await context.request.post(`${API_URL}/specimens/${specimen?.id}/results`, { headers: as(), data: { orderItemId: left?.orderItemId, values: left?.analytes.filter(analyte => analyte.required).map(analyte => ({ analyteId: analyte.id, value: analyte.range?.low ?? 1 })) } });
+      expect("another desk's result", entered.status(), 201);
+      const released = await context.request.post(`${API_URL}/lab-results/${(await entered.json() as { id: string }).id}/release`, { headers: as(), data: { reason: "Alone on duty" } });
+      expect("another desk's release", released.status(), 200);
+    });
+
     let slipBefore: string | undefined;
     await step("the lab supervisor verifies the results another saved, which then reach the doctor, and those released alone earlier, with no second question about the critical value", async () => {
       // The technician releases a third patient's only test, and leaves that panel open, as it was, meanwhile.
@@ -2305,6 +2365,13 @@ const labFlow: Flow = {
       await heading(supervisor).filter({ hasText: third }).waitFor();
       await supervisor.getByRole("button", { name: "Verified", exact: true }).click();
       await supervisor.getByRole("status").filter({ hasText: "Verified: Malaria rapid test." }).waitFor();
+      // One released, the other saved for a second person; and both released, the last at another desk.
+      for (const [name, button] of [[fourth, "Verified, send to the doctor"], [fifth, "Verified"]] as const) {
+        await supervisor.getByRole("button", { name: `Check the results for ${name}` }).click();
+        await heading(supervisor).filter({ hasText: name }).waitFor();
+        await supervisor.getByRole("button", { name: button, exact: true }).click();
+        await supervisor.getByRole("status").filter({ hasText: /^Verified: .*Full blood count/ }).waitFor();
+      }
       await second2.close();
       expect("what reaches the doctor", (await resultsOf(visits[0]!)).results.map(result => [result.name, result.status]).sort(), [["Full blood count", "verified"], ["Malaria rapid test", "verified"]]);
     });
@@ -2320,7 +2387,30 @@ const labFlow: Flow = {
       await slip.close();
     });
 
+    await step("work finished here before the order's last result prints the slip when it is opened again, whoever finished the order, though its own form still asks for a test another desk resulted", async () => {
+      for (const [name, visit] of [[fourth, visits[3]!], [fifth, visits[4]!]] as const) {
+        await page.getByRole("button", { name: `Open the finished work for ${name}` }).click(nextRead);
+        await heading(page).filter({ hasText: name }).waitFor();
+        expect("the test's form, still asking, and why", [await page.getByLabel("Haemoglobin").count(), await page.getByText("No longer in the lab's list: another desk may have resulted the rest.").count()], name === fifth ? [1, 1] : [0, 0]);
+        const current = (await resultsOf(visit)).reports[0]?.documentId;
+        const pdf = page.waitForRequest(sent => /^\/documents\/[\w-]+\/pdf$/.test(new URL(sent.url()).pathname));
+        const [slip] = await Promise.all([context.waitForEvent("page"), page.getByRole("button", { name: "Print the result slip" }).click()]);
+        expect("the slip printed", new URL((await pdf).url()).pathname, `/documents/${current}/pdf`);
+        await slip.waitForURL(/^blob:/);
+        await slip.close();
+        await page.getByText(`Give it to ${name} to carry back.`).waitFor();
+      }
+    });
+
     await step("the tests' charges and the fees are cancelled, the patients back at the clinic taken out of its queue, and the visits closed, so no list keeps a made-up patient", async () => {
+      // Tests not collected, if a step failed before: cancelled by the doctor who ordered them, whether or not the lab signed in.
+      for (const visitId of doctorIn ? visits : []) {
+        const { orders } = await (await doctor.get(`${API_URL}/encounters/${visitId}/orders`, { headers: as() })).json() as { orders: { items: { id: string; status: string }[] }[] };
+        for (const item of orders.flatMap(order => order.items).filter(item => item.status === "ordered")) {
+          const cancelled = await doctor.post(`${API_URL}/order-items/${item.id}/cancel`, { headers: as(), data: { reason: "Ordered by pnpm flows" } });
+          expect("cancelling a test", cancelled.status(), 200);
+        }
+      }
       const finance = await request.newContext();
       await apiSignIn(finance, seeded("finance"), SEED_PASSWORD);
       // What a failed step left half done at the lab: each test is given a result, and the supervisor verifies them.
@@ -2347,14 +2437,6 @@ const labFlow: Flow = {
         await supervisor.dispose();
       }
       for (const visitId of visits) {
-        // Tests not collected, if a step failed before: the lab cancels its own.
-        if (labIn) {
-          const { orders } = await (await context.request.get(`${API_URL}/encounters/${visitId}/orders`, { headers: as() })).json() as { orders: { items: { id: string; status: string }[] }[] };
-          for (const item of orders.flatMap(order => order.items).filter(item => item.status === "ordered")) {
-            const cancelled = await context.request.post(`${API_URL}/order-items/${item.id}/cancel`, { headers: as(), data: { reason: "Ordered by pnpm flows" } });
-            expect("cancelling a test", cancelled.status(), 200);
-          }
-        }
         const { charges } = await (await finance.get(`${API_URL}/encounters/${visitId}/charges`, { headers: { "x-facility-id": facilityId } })).json() as { charges: { id: string; cancelledAt: string | null }[] };
         for (const charge of charges.filter(standing => standing.cancelledAt === null)) {
           const cancelled = await finance.post(`${API_URL}/charges/${charge.id}/cancel`, { headers: as(), data: { reason: "Charged by pnpm flows" } });

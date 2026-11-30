@@ -129,9 +129,7 @@ export function CheckPanel({ group, draft, setDraft, done, onPress, onPressed, o
       <Foot>
         <StepProblem states={[state]} refused={draft.refused} title={verifying ? words.notVerified(name) : words.notReleased(name)} />
         {finished
-          ? report
-            ? <PrintSlip documentId={report.documentId} name={name} of={first} />
-            : done && <p className="text-sm text-muted-foreground">{words.slipLater(name)}</p>
+          ? done && <PrintSlip documentId={report?.documentId ?? null} name={name} of={first} />
           : (
               <>
                 <Button ref={main} disabled={sending} onClick={() => void press()}>{label}</Button>

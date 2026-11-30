@@ -33,16 +33,22 @@ export function testsTyped(tests: SpecimenTest[], typed: Typed): SpecimenTest[] 
   return tests.filter(test => test.result === null && test.analytes.some(analyte => typedIn(typed, analyte.id) !== ""));
 }
 
+/** How many digits a number is sure to keep as typed: more may be rounded, or a tiny number become 0. */
+const DIGITS_KEPT = 15;
+
 /**
  * A number as typed: a decimal comma is a point. A comma before exactly
  * three digits may be a thousand's ("1,000", as the cashier's desk reads
  * it), so it is asked for again, never guessed at: a result a thousand times
  * too small is still a valid number, which nothing after this would catch.
+ * So is one with more digits than are kept, which would be sent as another.
  */
-function typedNumber(text: string): number | "comma" | null {
+function typedNumber(text: string): number | "comma" | "digits" | null {
   if (/^-?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(text) || /^-?\d+,\d{3}$/.test(text))
     return "comma";
-  return /^-?\d+(?:[.,]\d+)?$/.test(text) ? Number(text.replace(",", ".")) : null;
+  if (!/^-?\d+(?:[.,]\d+)?$/.test(text))
+    return null;
+  return text.replace(/\D/g, "").length > DIGITS_KEPT ? "digits" : Number(text.replace(",", "."));
 }
 
 /**
@@ -62,8 +68,8 @@ export function valuesBody(test: SpecimenTest, typed: Typed): { ok: true; body: 
     }
     if (analyte.resultType === "numeric") {
       const value = typedNumber(text);
-      if (value === null || value === "comma")
-        problems[analyte.id] = value === "comma" ? words.problems.comma : words.problems.notNumber;
+      if (typeof value !== "number")
+        problems[analyte.id] = value === "comma" ? words.problems.comma : value === "digits" ? words.problems.digits : words.problems.notNumber;
       else
         values.push({ analyteId: analyte.id, value });
     }

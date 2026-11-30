@@ -168,6 +168,7 @@ export function LabDesk() {
                 <ResultPanel
                   key={key}
                   specimen={chosen.specimen}
+                  listed={fresh !== undefined}
                   draft={results[chosen.specimen.id] ?? emptyResultDraft}
                   setDraft={update => setResults(known => ({ ...known, [chosen.specimen.id]: update(known[chosen.specimen.id] ?? emptyResultDraft) }))}
                   done={shownDone}
@@ -283,7 +284,7 @@ function WorkList({ list, toCheck, waiting, chosenKey, failure, onRetry, onChoos
                       name={described(work).name}
                       line={[
                         described(work).line[0],
-                        done.kind === "released" || done.kind === "verified" ? done.tests.join(", ") : null,
+                        done.kind === "collected" ? null : done.tests.join(", "),
                         done.kind === "released" ? words.finishedReleased(done.at) : done.kind === "verified" ? words.finishedVerified(done.at) : null,
                       ].filter(Boolean).join(" · ")}
                       action={words.open}

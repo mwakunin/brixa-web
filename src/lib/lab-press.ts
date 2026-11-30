@@ -118,8 +118,12 @@ export interface ResultWaiting { enter: EnterSent | null; release: ReleaseSent |
 
 const RANK = { entered: 0, released: 1, verified: 2, superseded: 3 } as const;
 
-/** Where a specimen's results stand: what is open, typed, to release, asked about, waiting and finished. */
-export function resultWork(specimen: Specimen, draft: ResultDraft, waiting: ResultWaiting) {
+/**
+ * Where a specimen's results stand: what is open, typed, to release, asked
+ * about, waiting and finished. `listed` is whether the lab's list still has
+ * the specimen, as it does until every test on it has a result.
+ */
+export function resultWork(specimen: Specimen, draft: ResultDraft, waiting: ResultWaiting, listed = true) {
   // The worklist may know better: released or verified by someone else, or corrected, since this desk entered it.
   const movedOn = (test: SpecimenTest, known: LabResult) =>
     test.result !== null && (test.result.id !== known.id || RANK[test.result.status] > RANK[known.status]);
@@ -133,6 +137,9 @@ export function resultWork(specimen: Specimen, draft: ResultDraft, waiting: Resu
   const toRelease = shown.filter(({ test, known }) => known?.status === "entered" && draft.toRelease.includes(test.orderItemId)).map(({ known }) => known!);
   const asked = critical(toRelease);
   const waits = waiting.enter ? "enter" as const : waiting.release ? "release" as const : null;
+  const held = draft.pressing || waits !== null;
+  const finished = open.length === 0 && toRelease.length === 0 && !held;
+  const releasedHere = Object.values(draft.results).some(result => result.status === "released");
   return {
     shown,
     open,
@@ -144,8 +151,15 @@ export function resultWork(specimen: Specimen, draft: ResultDraft, waiting: Resu
     waits,
     /** While a step waits, the one button that goes on: the press that sent it. A release is only ever a release's. */
     tryAgain: waits === "release" ? "release" as const : waits ? draft.intent : null,
-    held: draft.pressing || waits !== null,
-    finished: open.length === 0 && toRelease.length === 0 && waits === null && !draft.pressing,
+    held,
+    finished,
+    /**
+     * Where the order's slip may be asked for, once something on the specimen
+     * was released from here: on finished work; or beside the form, when the
+     * list has dropped the specimen with a test still open here, so another
+     * desk may have resulted it. Not while this desk has something to release.
+     */
+    slip: !releasedHere ? null : finished ? "finished" as const : !listed && !held && toRelease.length === 0 ? "left" as const : null,
   };
 }
 
