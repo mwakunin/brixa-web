@@ -142,7 +142,8 @@ async function freshContext(browser: Browser): Promise<{ context: BrowserContext
  * of it: a length limit cuts it short to another number, which is as valid.
  */
 async function typeInFull(what: string, field: Locator, typed: string): Promise<void> {
-  await field.fill("");
+  // Over what is there, as a person would: a field emptied may fill itself again, as the waiver's amount does.
+  await field.press("ControlOrMeta+a");
   await field.pressSequentially(typed);
   expect(`${what}, in full`, await field.inputValue(), typed);
 }
