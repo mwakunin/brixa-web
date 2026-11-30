@@ -677,6 +677,8 @@ export const en = {
     releaseWho: (name: string) => `Release the results for ${name}`,
     enteredBy: (name: string) => `entered by ${name}`,
     savedByYou: "saved by you, for a second person",
+    noAnswerYet: "No answer yet",
+    openWaiting: (name: string) => `Open the work with no answer yet for ${name}`,
     finishedHere: "Finished here",
     finishedReleased: (time: string) => `released at ${time}`,
     finishedVerified: (time: string) => `verified at ${time}`,

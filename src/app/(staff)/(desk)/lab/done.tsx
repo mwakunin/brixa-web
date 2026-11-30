@@ -1,24 +1,16 @@
 "use client";
 
-import type { Acted, LabResult } from "@/lib/lab";
+import type { LabDone } from "@/lib/lab-press";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { en } from "@/strings/en";
 
 const words = en.lab;
 
-type Report = Acted["report"];
-
 /**
  * What the lab last did for the patient in the panel. It stays in the
  * panel until another is chosen: a message gone after a few seconds is missed.
  */
-export type LabDone
-  = | { kind: "collected"; number: string }
-    | { kind: "released"; tests: string[]; at: string; reason: string; report: Report; results: Acted[] }
-    | { kind: "saved"; tests: string[]; at: string; results: LabResult[] }
-    | { kind: "verified"; tests: string[]; at: string; report: Report; results: Acted[] };
-
 export function DoneMessage({ done }: { done: LabDone }) {
   const tests = done.kind === "collected" ? "" : done.tests.join(", ");
   return (

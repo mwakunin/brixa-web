@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import type { Acted, CheckGroup, LabResult, Reason, Told, ToldDraft, ToldField } from "@/lib/lab";
+import type { Acted, CheckGroup, LabResult } from "@/lib/lab";
+import type { CheckDraft, LabDone, Problems, ReleaseSent, VerifySent } from "@/lib/lab-press";
 
 import { Button } from "@/components/ui/button";
 import { useRepeatSafe } from "@/hooks/use-repeat-safe";
@@ -10,39 +11,35 @@ import { api } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
 import { businessDate, clockTime } from "@/lib/dates";
-import { askedByWords, emptyTold, reasonText, releaseLabel, toldBody } from "@/lib/lab";
+import { askedByWords, releaseLabel } from "@/lib/lab";
+import { checkWork, pressCheck } from "@/lib/lab-press";
 import { en } from "@/strings/en";
 
-import type { LabDone } from "./done";
-
 import { DoneMessage } from "./done";
-import { Foot, HowItWorks, PatientHead, PrintSlip, ReasonForm, ResultValues, Shell, showFirstProblem, StepProblem, stepProblem, ToldForm, ToldLine, Work } from "./parts";
+import { Foot, HowItWorks, PatientHead, PrintSlip, ReasonForm, ResultValues, Shell, showFirstProblem, StepProblem, ToldForm, ToldLine, Work } from "./parts";
+import { releaseAction } from "./result-panel";
 
 const words = en.lab;
 
-/** What is chosen and done for one specimen's results to check, kept by the desk while the lab works on others. */
-export interface CheckDraft {
-  reason: Reason;
-  told: ToldDraft;
-  /** The results verified or released from here, by result, as the API answered. */
-  acted: Record<string, Acted>;
-  pressing: boolean;
-}
-
-export const emptyCheckDraft: CheckDraft = { reason: null, told: emptyTold, acted: {}, pressing: false };
+/** The repeat-safe action of checking a group: its own release is the one the result panel sends. */
+export const checkAction = (group: Pick<CheckGroup, "specimenId" | "mode">) => (group.mode === "verify" ? `verify:${group.specimenId}` : releaseAction(group.specimenId));
 
 /**
  * One specimen's results waiting for a second person: another lab member's,
  * verified here (`POST /lab-results/{id}/verify`); or this lab member's own,
  * saved for a second person when none came, released here with the reason
  * (`POST /lab-results/{id}/release`). A critical value asks who was told,
- * unless that was recorded at release.
+ * unless that was recorded at release. What a press does is in
+ * `lib/lab-press.ts`.
  */
-export function CheckPanel({ group, draft, setDraft, done, onDone }: {
+export function CheckPanel({ group, draft, setDraft, done, reopened, onPress, onPressed, onDone }: {
   group: CheckGroup;
   draft: CheckDraft;
   setDraft: (update: (known: CheckDraft) => CheckDraft) => void;
   done: LabDone | null;
+  reopened: boolean;
+  onPress: () => void;
+  onPressed: () => void;
   onDone: (done: LabDone) => void;
 }) {
   const first = group.results[0];
@@ -50,27 +47,27 @@ export function CheckPanel({ group, draft, setDraft, done, onDone }: {
   const verifying = group.mode === "verify";
   const main = useRef<HTMLButtonElement>(null);
   const work = useRef<HTMLDivElement>(null);
-  const [problems, setProblems] = useState<{ reason?: string; told?: Partial<Record<ToldField, string>> }>({});
+  const [problems, setProblems] = useState<Problems>({});
 
-  const verify = useRepeatSafe<{ resultId: string; body: { told?: Told } }, Acted>(`verify:${group.specimenId}`, async ({ key, body }, signal) =>
-    unwrap(api.POST("/lab-results/{id}/verify", { params: { path: { id: body.resultId } }, body: body.body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
-  const release = useRepeatSafe<{ resultId: string; body: { reason: string; told?: Told } }, Acted>(`release:${group.specimenId}`, async ({ key, body }, signal) =>
-    unwrap(api.POST("/lab-results/{id}/release", { params: { path: { id: body.resultId } }, body: body.body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
-  const step = verifying ? verify : release;
-  const state = step.state as WriteState<unknown, unknown>;
+  const act = useRepeatSafe<ReleaseSent | VerifySent, Acted>(checkAction(group), async ({ key, body }, signal) => {
+    const params = { path: { id: body.resultId } };
+    const headers = { [IDEMPOTENCY_HEADER]: key };
+    return verifying
+      ? unwrap(api.POST("/lab-results/{id}/verify", { params, body: body.body as VerifySent["body"], headers, signal }))
+      : unwrap(api.POST("/lab-results/{id}/release", { params, body: body.body as ReleaseSent["body"], headers, signal }));
+  });
+  const state = act.state as WriteState<unknown, unknown>;
   const sending = draft.pressing || state.kind === "sending";
-  const held = draft.pressing || waitingIn(state) !== null;
-  const problem = stepProblem([state]);
-
-  const left = group.results.filter(result => !draft.acted[result.id]);
-  const needsTold = left.some(result => result.hasCritical && result.told === null);
-  const finished = left.length === 0;
+  const waiting = waitingIn(act.state)?.body ?? null;
+  const { left, asked, told, waits, held, finished } = checkWork(group, draft, waiting?.resultId ?? null);
+  // A refusal shows until the next press.
+  const problem = state.kind === "no_answer" || (state.kind === "refused" && draft.refused !== false) ? state : null;
   const report = done && (done.kind === "verified" || done.kind === "released") ? done.report : null;
 
   useEffect(() => {
-    if (problem?.kind === "no_answer")
+    if (state.kind === "no_answer" && !sending)
       main.current?.focus();
-  }, [problem?.kind]);
+  }, [state.kind, sending]);
 
   useEffect(() => {
     if (Object.keys(problems).length > 0)
@@ -78,60 +75,24 @@ export function CheckPanel({ group, draft, setDraft, done, onDone }: {
   }, [problems]);
 
   async function press() {
-    const found: typeof problems = {};
-    const reason = verifying ? null : reasonText(draft.reason);
-    if (!verifying && reason === null)
-      found.reason = words.problems.reason;
-    let told: Told | null = null;
-    if (needsTold) {
-      const result = toldBody(draft.told, businessDate());
-      if (result.ok)
-        told = result.told;
-      else
-        found.told = result.problems;
-    }
-    setProblems(found);
-    if (Object.keys(found).length > 0)
-      return;
-
+    onPress();
     setDraft(known => ({ ...known, pressing: true }));
     try {
-      await steps();
+      const ended = await pressCheck({ group, draft, waiting, today: businessDate() }, act.press, setDraft);
+      setProblems(ended.kind === "problems" ? ended.problems : {});
+      if (ended.kind === "done")
+        onDone(ended.done);
     }
     finally {
       setDraft(known => ({ ...known, pressing: false }));
-    }
-
-    async function steps() {
-      const acted: Acted[] = [];
-      // One sent with no answer yet goes first, as it was sent: the worklist may no longer list its result.
-      const verifyWaits = waitingIn(verify.state)?.body ?? null;
-      const releaseWaits = waitingIn(release.state)?.body ?? null;
-      const waitingId = (verifying ? verifyWaits : releaseWaits)?.resultId ?? null;
-      const toGo = [...(waitingId ? [waitingId] : []), ...left.map(result => result.id).filter(id => id !== waitingId)];
-      for (const resultId of toGo) {
-        const result = left.find(known => known.id === resultId);
-        const toldFor = result?.hasCritical && result.told === null && told ? { told } : {};
-        const ended = verifying
-          ? await verify.press(verifyWaits?.resultId === resultId ? verifyWaits : { resultId, body: toldFor })
-          : await release.press(releaseWaits?.resultId === resultId ? releaseWaits : { resultId, body: { reason: reason!, ...toldFor } });
-        if (ended.kind !== "done")
-          return;
-        const answer = ended.result;
-        acted.push(answer);
-        setDraft(known => ({ ...known, acted: { ...known.acted, [answer.id]: answer } }));
-      }
-      const last = acted.at(-1)!;
-      setDraft(known => ({ ...known, reason: null, told: emptyTold }));
-      onDone(verifying
-        ? { kind: "verified", tests: acted.map(result => result.name), at: clockTime(new Date(last.verifiedAt ?? Date.now())), report: last.report, results: acted }
-        : { kind: "released", tests: acted.map(result => result.name), at: clockTime(new Date(last.releasedAt ?? Date.now())), reason: reason!, report: last.report, results: acted });
+      onPressed();
     }
   }
 
+  const needsTold = asked.length > 0;
   const label = verifying
-    ? sending ? words.verifying : problem?.kind === "no_answer" ? words.tryAgainVerify : needsTold ? words.verifyTold : left.some(result => result.status === "entered") ? words.verify : words.verifyReleased
-    : sending ? words.releasing : problem?.kind === "no_answer" ? words.tryAgainRelease : needsTold ? words.releaseTold : releaseLabel(Math.max(left.length, 1));
+    ? sending ? words.verifying : waits ? words.tryAgainVerify : needsTold ? words.verifyTold : left.some(result => result.status === "entered") ? words.verify : words.verifyReleased
+    : sending ? words.releasing : waits ? words.tryAgainRelease : needsTold ? words.releaseTold : releaseLabel(Math.max(left.length, 1));
 
   return (
     <Shell>
@@ -156,7 +117,14 @@ export function CheckPanel({ group, draft, setDraft, done, onDone }: {
           );
         })}
         {needsTold && !finished && (
-          <ToldForm told={draft.told} problems={problems.told ?? {}} held={held} help={verifying ? words.criticalVerifyHelp : words.criticalHelp(name)} results={left.filter(result => result.hasCritical && result.told === null)} onChange={told => setDraft(known => ({ ...known, told }))} />
+          <ToldForm
+            told={told}
+            problems={problems.told ?? {}}
+            held={held}
+            help={verifying ? words.criticalVerifyHelp : words.criticalHelp(name)}
+            results={asked}
+            onChange={told => setDraft(known => ({ ...known, told, toldFor: asked.map(result => result.id) }))}
+          />
         )}
         {!verifying && !finished && <ReasonForm reason={draft.reason} problem={problems.reason} held={held} onChange={reason => setDraft(known => ({ ...known, reason }))} />}
         <HowItWorks lines={verifying ? [words.howVerify, words.howCritical] : [words.howRelease, words.howVerify, words.howCritical]} />
@@ -165,8 +133,8 @@ export function CheckPanel({ group, draft, setDraft, done, onDone }: {
         <StepProblem state={problem} title={verifying ? words.notVerified(name) : words.notReleased(name)} />
         {finished
           ? report
-            ? <PrintSlip documentId={report.documentId} name={name} />
-            : <p className="text-sm text-muted-foreground">{words.slipLater(name)}</p>
+            ? <PrintSlip documentId={report.documentId} name={name} again={reopened ? first : null} />
+            : done && <p className="text-sm text-muted-foreground">{words.slipLater(name)}</p>
           : (
               <>
                 <Button ref={main} disabled={sending} onClick={() => void press()}>{label}</Button>

@@ -71,6 +71,18 @@ export function useAwaited(name: string): boolean {
   return useSyncExternalStore(watch, read, () => false);
 }
 
+/** Which of the actions `names` are being sent or wait for their answer, kept up to date: for a list to keep their work within reach. */
+export function useAwaitedAmong(names: string[]): string[] {
+  const scoped = names.map(atFacility).join("\n");
+  const watch = useCallback((changed: () => void) => {
+    const stop = (scoped ? scoped.split("\n") : []).map(name => actions.watch(name, changed));
+    return () => stop.forEach(end => end());
+  }, [scoped]);
+  const read = useCallback(() => (scoped ? scoped.split("\n") : []).filter(name => waitingIn(actions.get(name)) !== null).join("\n"), [scoped]);
+  const awaited = useSyncExternalStore(watch, read, () => "").split("\n");
+  return names.filter(name => awaited.includes(atFacility(name)));
+}
+
 /** Whether the action `name` has anything to show: an answer still awaited, or one that came while no screen showed it. */
 export function hasAction(name: string): boolean {
   return actions.get(atFacility(name)).kind !== "ready";

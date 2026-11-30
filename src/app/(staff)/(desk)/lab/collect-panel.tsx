@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER } from "@/lib/api/repeat-safe";
+import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
 import { askedByWords } from "@/lib/lab";
 import { en } from "@/strings/en";
 
@@ -25,16 +25,18 @@ export const collectAction = (due: Pick<ToCollect, "orderId" | "specimenType">) 
  * (`POST /orders/{id}/specimens`). Collecting cannot be undone: the tests
  * are then done, and the specimen takes the day's next lab number.
  */
-export function CollectPanel({ due, onCollected }: { due: ToCollect; onCollected: (specimen: Specimen) => void }) {
+export function CollectPanel({ due: listed, onCollected }: { due: ToCollect; onCollected: (specimen: Specimen) => void }) {
   const main = useRef<HTMLButtonElement>(null);
-  const collect = useRepeatSafe<{ orderId: string; specimenType: ToCollect["specimenType"]; orderItemIds: string[] }, Specimen>(collectAction(due), async ({ key, body }, signal) =>
+  const collect = useRepeatSafe<ToCollect, Specimen>(collectAction(listed), async ({ key, body }, signal) =>
     unwrap(api.POST("/orders/{id}/specimens", {
       params: { path: { id: body.orderId } },
-      body: { specimenType: body.specimenType, orderItemIds: body.orderItemIds },
+      body: { specimenType: body.specimenType, orderItemIds: body.tests.map(test => test.orderItemId) },
       headers: { [IDEMPOTENCY_HEADER]: key },
       signal,
     })));
   const { state } = collect;
+  // While a collection has no answer, the tests it was sent with are shown, whatever the worklist lists meanwhile.
+  const due = waitingIn(state)?.body ?? listed;
   const name = due.patient.name;
   const specimen = words.specimen[due.specimenType];
   const unpaid = due.tests.some(test => test.unpaid);
@@ -47,7 +49,7 @@ export function CollectPanel({ due, onCollected }: { due: ToCollect; onCollected
 
   async function press() {
     // What was seen is what is collected: a test cancelled since is refused, not collected with the rest.
-    const ended = await collect.press({ orderId: due.orderId, specimenType: due.specimenType, orderItemIds: due.tests.map(test => test.orderItemId) });
+    const ended = await collect.press(due);
     if (ended.kind === "done")
       onCollected(ended.result);
   }

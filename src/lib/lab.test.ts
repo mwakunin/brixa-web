@@ -14,7 +14,6 @@ import {
   releaseLabel,
   testsTyped,
   toldBody,
-  uncoveredCritical,
   valuesBody,
   valueWords,
 } from "./lab";
@@ -112,17 +111,6 @@ describe("who was told of a critical value", () => {
   it("asks for each part, and a time of day", () => {
     expect(toldBody(emptyTold, "2026-11-29")).toEqual({ ok: false, problems: { name: "Say who you told.", how: "Say how you told them.", when: "Say when you told them." } });
     expect(toldBody({ ...ready, when: { kind: "at", time: "25:10" } }, "2026-11-29")).toEqual({ ok: false, problems: { when: "Give the time as hours and minutes, such as 09:05." } });
-  });
-});
-
-describe("the critical results who was told does not cover", () => {
-  const critical = (id: string) => result({ id, hasCritical: true });
-
-  it("are each critical result not among those shown when it was recorded, nor told at release", () => {
-    const waiting = [critical("r-1"), result({ id: "r-2" }), critical("r-3"), result({ id: "r-4", hasCritical: true, told: { name: "Dr Daniel Kamau", how: "phone", at: "2026-11-29T07:00:00.000Z" } })];
-    expect(uncoveredCritical(waiting, new Set(["r-1"])).map(r => r.id)).toEqual(["r-3"]);
-    expect(uncoveredCritical(waiting, new Set(["r-1", "r-3"]))).toEqual([]);
-    expect(uncoveredCritical(waiting, new Set()).map(r => r.id)).toEqual(["r-1", "r-3"]);
   });
 });
 

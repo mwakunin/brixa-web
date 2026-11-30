@@ -1,0 +1,459 @@
+import { describe, expect, it } from "vitest";
+
+import type { Acted, AnalyteToGive, CheckGroup, LabResult, Specimen } from "./lab";
+import type { CheckDraft, EnterSent, ReleaseSent, ResultDraft, VerifySent } from "./lab-press";
+
+import { ApiError } from "./api/refusal";
+import { type Action, READY, settle, toSend, waitingIn, type WriteState } from "./api/repeat-safe";
+import { reasonText } from "./lab";
+import { checkWork, emptyCheckDraft, emptyResultDraft, pressCheck, pressResults, resultWork, toldCovering, typedAsSent } from "./lab-press";
+
+const TODAY = "2026-11-30";
+const me = { membershipId: "m-peter", name: "Peter Njoroge" };
+const patient = { id: "p-1", name: "Amina Njeri", opNumber: "OP1", sex: "female" as const, ageYears: 29 };
+const analyte = (item: string): AnalyteToGive => ({ id: `a-${item}`, code: "X", name: "Value", resultType: "numeric", unit: null, choices: null, required: true, range: null });
+
+/** Numbers that look random and are the same on every run, so a failure is the same failure again. */
+function numbers(seed: number) {
+  let state = seed;
+  return () => {
+    state = (state + 0x6D2B79F5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
+  };
+}
+
+type Outcome = "ok" | "lost" | "dropped" | "failed";
+
+/** The API's rules for results, with its Idempotency-Key: a repeated key answers as it first did. */
+class Lab {
+  readonly results = new Map<string, LabResult>();
+  readonly broken: string[] = [];
+  /** Which results each call to a doctor was about, by the name it was recorded under. */
+  readonly calls = new Map<string, string[]>();
+  outcome: () => Outcome = () => "ok";
+  private readonly answers = new Map<string, unknown>();
+  private readonly states = new Map<string, WriteState<unknown, unknown>>();
+
+  constructor(readonly critical: (item: string) => boolean) {}
+
+  add(item: string, over: Partial<LabResult> = {}): LabResult {
+    const result: LabResult = {
+      id: `r-${item}`, orderId: "o-1", encounterId: "e-1", patient, requestedBy: null, orderItemId: item, specimenId: "s-1",
+      accessionNumber: "L-1", code: item, name: item, version: 1, correctionReason: null, status: "entered",
+      enteredAt: "2026-11-30T07:00:00.000Z", enteredBy: me, releasedAt: null, releaseReason: null, verifiedAt: null,
+      verifiedBy: null, hasCritical: this.critical(item), told: null, values: [], ...over,
+    };
+    this.results.set(item, result);
+    return result;
+  }
+
+  byId(id: string): LabResult {
+    return [...this.results.values()].find(result => result.id === id)!;
+  }
+
+  enter({ body }: EnterSent): LabResult {
+    if (this.results.has(body.orderItemId)) {
+      this.broken.push(`entered ${body.orderItemId} twice`);
+      throw refusal("reason_needed");
+    }
+    return this.add(body.orderItemId);
+  }
+
+  act(to: "released" | "verified", { resultId, body }: ReleaseSent | VerifySent): Acted {
+    const result = this.byId(resultId);
+    if (result.status === "verified" || (to === "released" && result.status !== "entered"))
+      throw refusal("not_pending");
+    if (to === "released" && !("reason" in body && body.reason))
+      this.broken.push(`released ${resultId} with no reason`);
+    if (result.hasCritical && !result.told) {
+      if (!body.told)
+        throw refusal("told_needed");
+      if (!this.calls.get(body.told.name)?.includes(resultId))
+        this.broken.push(`${resultId} went out with a call that was not about it`);
+    }
+    const acted = { ...result, status: to, releaseReason: "reason" in body ? body.reason : null, told: body.told ? { ...body.told, at: "" } : result.told, report: null };
+    this.results.set(result.orderItemId, acted);
+    return acted;
+  }
+
+  waiting<Body>(name: string): Body | null {
+    return (waitingIn(this.states.get(name) ?? READY)?.body as Body | undefined) ?? null;
+  }
+
+  /** One repeat-safe write, as `useRepeatSafe` sends it, whose answer may be lost on the way there or back. */
+  async send<Body, Result>(name: string, body: Body, write: (body: Body) => Result): Promise<WriteState<Body, Result>> {
+    const action = toSend((waitingIn(this.states.get(name) ?? READY) as Action<Body> | null), body);
+    const outcome = this.outcome();
+    let state: WriteState<Body, Result>;
+    try {
+      if (outcome === "dropped")
+        throw new TypeError("offline");
+      if (outcome === "failed" && !this.answers.has(action.key))
+        throw new ApiError({ kind: "failed", requestId: "1" }, 500);
+      if (!this.answers.has(action.key))
+        this.answers.set(action.key, write(action.body));
+      if (outcome === "lost")
+        throw new TypeError("offline");
+      state = settle(action, { ok: true, result: this.answers.get(action.key) as Result });
+    }
+    catch (error) {
+      state = settle<Body, Result>(action, { ok: false, error });
+    }
+    if (state.kind === "refused" && state.error instanceof ApiError && state.error.refusal.kind === "refused" && state.error.refusal.code === "told_needed")
+      this.broken.push("sent a critical result with nobody told");
+    this.states.set(name, state);
+    return state;
+  }
+}
+
+const refusal = (code: string) => new ApiError({ kind: "refused", code, message: code, fields: {} }, 409);
+const called = (lab: Lab, about: LabResult[]) => {
+  const name = `call ${lab.calls.size + 1}`;
+  lab.calls.set(name, about.map(result => result.id));
+  return { name, how: "phone" as const, when: { kind: "now" as const } };
+};
+
+/** The result panel, driven as its controls allow: nothing held is changed, and only an enabled button is pressed. */
+class ResultDesk {
+  draft: ResultDraft = emptyResultDraft;
+  specimen: Specimen;
+  constructor(readonly lab: Lab, readonly items: string[]) {
+    this.specimen = {
+      id: "s-1", accessionNumber: "L-1", orderId: "o-1", encounterId: "e-1", urgency: "routine", specimenType: "blood", status: "received", collectedAt: "",
+      collectedBy: me, receivedAt: null, rejectedAt: null, rejectionReason: null, rejectionNote: null, recollectionOf: null, patient, requestedBy: null,
+      tests: items.map(item => ({ orderItemId: item, code: item, name: item, unpaid: false, analytes: [analyte(item)], result: null })),
+    };
+  }
+
+  waiting = () => ({ enter: this.lab.waiting<EnterSent>("enter"), release: this.lab.waiting<ReleaseSent>("release") });
+  work = () => resultWork(this.specimen, this.draft, this.waiting());
+  refresh() {
+    this.specimen = { ...this.specimen, tests: this.specimen.tests.map((test) => {
+      const result = this.lab.results.get(test.orderItemId);
+      return { ...test, result: result ? { id: result.id, status: result.status } : null };
+    }) };
+  }
+
+  enabled(intent: "release" | "save") {
+    const { finished, tryAgain } = this.work();
+    return !finished && (tryAgain === null || tryAgain === intent);
+  }
+
+  type(item: string) {
+    if (!this.work().held && this.work().open.some(test => test.orderItemId === item))
+      this.draft = { ...this.draft, typed: { ...this.draft.typed, [`a-${item}`]: "5" } };
+  }
+
+  giveReason() {
+    if (!this.work().held && !this.work().finished)
+      this.draft = { ...this.draft, reason: { kind: "other", text: "Alone" } };
+  }
+
+  tell() {
+    const { asked, held } = this.work();
+    if (!held && asked.length > 0)
+      this.draft = { ...this.draft, told: called(this.lab, asked), toldFor: asked.map(result => result.id) };
+  }
+
+  async press(intent: "release" | "save") {
+    if (!this.enabled(intent))
+      return null;
+    const ended = await pressResults(intent, { specimen: this.specimen, draft: this.draft, waiting: this.waiting(), today: TODAY }, {
+      enter: sent => this.lab.send("enter", sent, body => this.lab.enter(body)),
+      release: sent => this.lab.send("release", sent, body => this.lab.act("released", body)),
+    }, (update) => {
+      this.draft = update(this.draft);
+    });
+    if (ended.kind === "done" && (this.draft.reason !== null || this.draft.told.name !== ""))
+      this.lab.broken.push("a reason or a call was carried over a Done");
+    return ended;
+  }
+
+  /** Whether any work begun here is still unfinished. */
+  begun = () => this.work().waits !== null || this.work().toRelease.length > 0 || this.work().typed.length > 0;
+}
+
+/** The check panel, driven the same way. */
+class CheckDesk {
+  draft: CheckDraft = emptyCheckDraft;
+  group: CheckGroup;
+  constructor(readonly lab: Lab, readonly mode: "verify" | "release", items: string[]) {
+    items.forEach(item => lab.add(item));
+    this.group = { specimenId: "s-1", mode, results: [...lab.results.values()] };
+  }
+
+  waiting = () => this.lab.waiting<ReleaseSent | VerifySent>("act");
+  work = () => checkWork(this.group, this.draft, this.waiting()?.resultId ?? null);
+  /** The worklist read again; once it lists none of them, the panel keeps what it showed. */
+  refresh() {
+    const results = [...this.lab.results.values()].filter(result => result.status === "entered");
+    if (results.length > 0)
+      this.group = { ...this.group, results };
+  }
+
+  giveReason() {
+    if (!this.work().held && !this.work().finished)
+      this.draft = { ...this.draft, reason: { kind: "other", text: "Alone" } };
+  }
+
+  tell() {
+    const { asked, held } = this.work();
+    if (!held && asked.length > 0)
+      this.draft = { ...this.draft, told: called(this.lab, asked), toldFor: asked.map(result => result.id) };
+  }
+
+  async press() {
+    if (this.work().finished)
+      return null;
+    const ended = await pressCheck({ group: this.group, draft: this.draft, waiting: this.waiting(), today: TODAY }, sent =>
+      this.lab.send("act", sent, body => this.lab.act(this.mode === "verify" ? "verified" : "released", body)), (update) => {
+      this.draft = update(this.draft);
+    });
+    if (ended.kind === "done" && (this.draft.reason !== null || this.draft.told.name !== ""))
+      this.lab.broken.push("a reason or a call was carried over a Done");
+    return ended;
+  }
+}
+
+const RUNS = 4_000;
+
+describe("whatever answers are lost, dropped or refused, in whatever order", () => {
+  it("a specimen's results can always be finished, each entered once, and each critical one with a call about it", async () => {
+    for (let seed = 1; seed <= RUNS; seed++) {
+      const next = numbers(seed);
+      const chance = (of: number) => next() < of;
+      const items = ["A", "B", "C"].slice(0, 1 + Math.floor(next() * 3));
+      const criticals = new Set(items.filter(() => chance(0.5)));
+      const lab = new Lab(item => criticals.has(item));
+      const desk = new ResultDesk(lab, items);
+      const trail: string[] = [];
+      const doing = (what: string) => trail.push(what);
+      lab.outcome = () => (chance(0.45) ? "ok" : chance(0.5) ? "lost" : chance(0.6) ? "dropped" : "failed");
+
+      for (let turn = 0; turn < 14; turn++) {
+        const item = items[Math.floor(next() * items.length)]!;
+        const [what, act] = ([
+          [`type ${item}`, () => desk.type(item)],
+          [`type ${item}`, () => desk.type(item)],
+          ["reason", () => desk.giveReason()],
+          ["reason", () => desk.giveReason()],
+          ["tell", () => desk.tell()],
+          ["refresh", () => desk.refresh()],
+          ["release", () => desk.press("release")],
+          ["release", () => desk.press("release")],
+          ["release", () => desk.press("release")],
+          ["save", () => desk.press("save")],
+          ["another verifies", () => {
+            const result = lab.results.get(item);
+            if (result && chance(0.4))
+              lab.results.set(item, { ...result, status: "verified" });
+          }],
+          // Another desk and back: what was typed here is gone, and what waits for its answer is not. The worklist is
+          // read again, as the desk has it read after every press.
+          ["left and back", () => {
+            if (chance(0.3)) {
+              desk.draft = emptyResultDraft;
+              desk.refresh();
+            }
+          }],
+        ] as [string, () => unknown][])[Math.floor(next() * 12)]!;
+        doing(what);
+        await act();
+      }
+
+      // The connection is back: filling in what is asked, and pressing what is enabled, must finish it.
+      lab.outcome = () => "ok";
+      for (let turn = 0; turn < 10 && desk.begun(); turn++) {
+        doing("finish");
+        desk.refresh();
+        desk.giveReason();
+        if (toldCovering(desk.draft.told, desk.draft.toldFor, desk.work().asked).name === "")
+          desk.tell();
+        await desk.press(desk.work().tryAgain ?? "release");
+      }
+      expect({ seed, trail, left: desk.begun(), broken: lab.broken }).toEqual({ seed, trail, left: false, broken: [] });
+    }
+  });
+
+  it("a group to check can always be finished, whatever joins or leaves it meanwhile, and each critical one with a call about it", async () => {
+    for (let seed = 1; seed <= RUNS; seed++) {
+      const next = numbers(seed);
+      const chance = (of: number) => next() < of;
+      const criticals = new Set(["A", "B", "C", "D"].filter(() => chance(0.5)));
+      const lab = new Lab(item => criticals.has(item));
+      const desk = new CheckDesk(lab, chance(0.5) ? "verify" : "release", chance(0.5) ? ["A"] : ["A", "B"]);
+      const trail: string[] = [];
+      lab.outcome = () => (chance(0.45) ? "ok" : chance(0.5) ? "lost" : chance(0.6) ? "dropped" : "failed");
+
+      for (let turn = 0; turn < 12; turn++) {
+        const item = ["A", "B", "C", "D"][Math.floor(next() * 4)]!;
+        const [what, act] = ([
+          ["reason", () => desk.giveReason()],
+          ["tell", () => desk.tell()],
+          ["refresh", () => desk.refresh()],
+          ["press", () => desk.press()],
+          ["press", () => desk.press()],
+          ["press", () => desk.press()],
+          [`${item} joins`, () => lab.results.has(item) || lab.add(item)],
+          [`another verifies ${item}`, () => {
+            const result = lab.results.get(item);
+            if (result && chance(0.4))
+              lab.results.set(item, { ...result, status: "verified" });
+          }],
+          ["left and back", () => {
+            if (chance(0.3))
+              desk.draft = emptyCheckDraft;
+          }],
+        ] as [string, () => unknown][])[Math.floor(next() * 9)]!;
+        trail.push(what);
+        await act();
+      }
+
+      lab.outcome = () => "ok";
+      for (let turn = 0; turn < 10 && !desk.work().finished; turn++) {
+        trail.push("finish");
+        desk.refresh();
+        desk.giveReason();
+        if (toldCovering(desk.draft.told, desk.draft.toldFor, desk.work().asked).name === "")
+          desk.tell();
+        await desk.press();
+      }
+      expect({ seed, trail, finished: desk.work().finished, broken: lab.broken }).toEqual({ seed, trail, finished: true, broken: [] });
+    }
+  });
+});
+
+describe("what the review found", () => {
+  /** A desk whose next answers come out as listed, then well. */
+  function scripted(items: string[], criticals: string[], outcomes: Outcome[]) {
+    const lab = new Lab(item => criticals.includes(item));
+    lab.outcome = () => outcomes.shift() ?? "ok";
+    return { lab, desk: new ResultDesk(lab, items) };
+  }
+
+  it("the last test's lost entry keeps Try again, though the worklist now shows its result", async () => {
+    const { lab, desk } = scripted(["A"], [], ["lost"]);
+    desk.type("A");
+    desk.giveReason();
+    await desk.press("release");
+    desk.refresh();
+    expect([desk.work().open, desk.work().finished, desk.enabled("release"), desk.enabled("save")]).toEqual([[], false, true, false]);
+    expect(desk.work().shown[0]!.sent && typedAsSent(desk.work().shown[0]!.sent!)).toEqual({ "a-A": "5" });
+    expect(await desk.press("release")).toMatchObject({ kind: "done", done: { kind: "released", tests: ["A"] } });
+    expect(lab.results.get("A")!.status).toBe("released");
+  });
+
+  it("a lost entry is sent again before who was told of the one entered before it is asked, its form being held till then", async () => {
+    const { desk } = scripted(["A", "B"], ["A"], ["ok", "lost"]);
+    desk.type("A");
+    desk.type("B");
+    desk.giveReason();
+    await desk.press("release");
+    expect([desk.work().asked.map(result => result.name), desk.work().held]).toEqual([["A"], true]);
+    expect(await desk.press("release")).toEqual({ kind: "stopped" });
+    expect([desk.work().toRelease.map(result => result.name), desk.work().held]).toEqual([["A", "B"], false]);
+    desk.tell();
+    expect(await desk.press("release")).toMatchObject({ kind: "done", done: { tests: ["A", "B"] } });
+  });
+
+  it("a critical value entered before an interrupted press is never covered by an earlier call", async () => {
+    const { lab, desk } = scripted(["A", "B", "C"], ["A", "B"], []);
+    desk.type("A");
+    desk.giveReason();
+    await desk.press("release");
+    desk.tell();
+    desk.type("B");
+    desk.type("C");
+    const script: Outcome[] = ["ok", "ok", "lost"];
+    lab.outcome = () => script.shift() ?? "ok";
+    await desk.press("release");
+    // A went out with its call; B is entered, C waits; nothing yet says anyone was told of B.
+    expect([lab.results.get("A")!.status, lab.results.get("B")!.status]).toEqual(["released", "entered"]);
+    expect(await desk.press("release")).toEqual({ kind: "stopped" });
+    expect(desk.work().told.name).toBe("");
+    expect(lab.results.get("B")!.status).toBe("entered");
+    desk.tell();
+    expect(await desk.press("release")).toMatchObject({ kind: "done", done: { tests: ["A", "B", "C"] } });
+    expect([lab.results.get("A")!.told?.name, lab.results.get("B")!.told?.name]).toEqual(["call 1", "call 2"]);
+    expect(lab.broken).toEqual([]);
+  });
+
+  it("a verification with no answer is sent again, though a critical result has joined the group", async () => {
+    const lab = new Lab(item => item === "C");
+    const script: Outcome[] = ["dropped"];
+    lab.outcome = () => script.shift() ?? "ok";
+    const desk = new CheckDesk(lab, "verify", ["A"]);
+    await desk.press();
+    lab.add("C");
+    desk.refresh();
+    expect([desk.work().asked.map(result => result.name), desk.work().held]).toEqual([["C"], true]);
+    expect(await desk.press()).toEqual({ kind: "stopped" });
+    expect([lab.results.get("A")!.status, desk.work().held]).toEqual(["verified", false]);
+    desk.tell();
+    expect(await desk.press()).toMatchObject({ kind: "done", done: { kind: "verified", tests: ["A", "C"] } });
+  });
+
+  it("a release another panel began is sent again with no reason asked, its form being held", async () => {
+    const lab = new Lab(() => false);
+    const desk = new CheckDesk(lab, "release", ["A"]);
+    lab.outcome = () => "dropped";
+    desk.giveReason();
+    await desk.press();
+    desk.draft = emptyCheckDraft;
+    lab.outcome = () => "ok";
+    expect(await desk.press()).toMatchObject({ kind: "done", done: { kind: "released", reason: "Alone" } });
+  });
+
+  it("a result someone else verified meanwhile is dropped, and holds up nothing else", async () => {
+    const { lab, desk } = scripted(["A", "B"], ["A"], []);
+    desk.type("A");
+    desk.giveReason();
+    await desk.press("release");
+    lab.results.set("A", { ...lab.results.get("A")!, status: "verified" });
+    desk.tell();
+    desk.type("B");
+    expect(await desk.press("release")).toEqual({ kind: "stopped" });
+    expect(desk.draft.refusedAt).toBe("release");
+    expect(await desk.press("release")).toMatchObject({ kind: "done", done: { tests: ["B"] } });
+  });
+
+  it("a critical value holds back everything entered with it, until who was told is recorded", async () => {
+    const { lab, desk } = scripted(["A", "B"], ["B"], []);
+    desk.type("A");
+    desk.type("B");
+    desk.giveReason();
+    expect(await desk.press("release")).toEqual({ kind: "stopped" });
+    expect([...lab.results.values()].map(result => result.status)).toEqual(["entered", "entered"]);
+    expect(await desk.press("release")).toMatchObject({ kind: "problems", problems: { told: { name: "Say who you told." } } });
+    desk.tell();
+    expect(await desk.press("release")).toMatchObject({ kind: "done", done: { tests: ["A", "B"] } });
+  });
+
+  it("a group is not finished while a step on it waits for its answer, whatever else is done", () => {
+    const desk = new CheckDesk(new Lab(() => false), "verify", ["A"]);
+    const acted = { ...desk.group.results[0]!, report: null };
+    expect(checkWork(desk.group, { ...emptyCheckDraft, acted: { [acted.id]: acted } }, "r-B").finished).toBe(false);
+    expect(checkWork(desk.group, { ...emptyCheckDraft, acted: { [acted.id]: acted } }, null).finished).toBe(true);
+  });
+
+  it("a refusal shows until the next press, and not after it", async () => {
+    const { desk } = scripted(["A"], [], ["failed"]);
+    desk.type("A");
+    desk.giveReason();
+    await desk.press("release");
+    expect(desk.draft.refusedAt).toBe("enter");
+    await desk.press("release");
+    expect(desk.draft.refusedAt).toBe("none");
+  });
+
+  it("who was told covers only the critical results on the form as it was filled in", () => {
+    const lab = new Lab(() => true);
+    const [a, b] = [lab.add("A"), lab.add("B")];
+    const told = { name: "Dr Daniel Kamau", how: "phone" as const, when: { kind: "now" as const } };
+    expect(toldCovering(told, [a.id, b.id], [a])).toBe(told);
+    expect(toldCovering(told, [a.id], [a, b]).name).toBe("");
+    expect(reasonText(emptyResultDraft.reason)).toBeNull();
+  });
+});

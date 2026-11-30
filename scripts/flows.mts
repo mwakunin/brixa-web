@@ -1982,10 +1982,19 @@ const labFlow: Flow = {
     let labIn = false;
     const resultsOf = async (visitId: string) => (await context.request.get(`${API_URL}/encounters/${visitId}/lab-results`, { headers: as() })).json() as Promise<{
       results: { name: string; status: string; releaseReason: string | null; told: { name: string; how: string } | null; values: { code: string; flag: string | null }[] }[];
-      reports: { orderId: string }[];
+      reports: { orderId: string; documentId: string }[];
     }>;
+    // The second patient's malaria test, cancelled while the lab has it open to collect.
+    let toCancel = "";
     const releaseKeys: string[] = [];
     const enterKeys: string[] = [];
+    // The worklist read again, once it is stale (15 s) and the window is looked at.
+    const worklistRead = async () => {
+      await page.waitForTimeout(16_000);
+      const read = page.waitForResponse(answer => new URL(answer.url()).pathname === "/lab/worklist");
+      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+      await read;
+    };
     page.on("request", (sent) => {
       if (sent.method() !== "POST")
         return;
@@ -2029,9 +2038,11 @@ const labFlow: Flow = {
       for (const [index, visitId] of visits.entries()) {
         const entryId = await queued(doctor, clinicId, visitId);
         expect("calling the patient in at the clinic", (await doctor.post(`${API_URL}/queue-entries/${entryId}/serve`, { headers: as() })).status(), 200);
-        const items = index === 0 ? [{ labTestId: testId("Malaria rapid test") }, { labTestId: testId("Full blood count") }] : [{ labTestId: testId("Full blood count") }];
+        const items = [{ labTestId: testId("Malaria rapid test") }, { labTestId: testId("Full blood count") }];
         const ordered = await doctor.post(`${API_URL}/encounters/${visitId}/orders`, { headers: as(), data: { urgency: index === 0 ? "urgent" : "routine", items } });
         expect("ordering the tests", ordered.status(), 201);
+        if (index === 1)
+          toCancel = (await ordered.json() as { items: { id: string; name: string }[] }).items.find(item => item.name === "Malaria rapid test")?.id ?? "";
         expect("sending the patient to the lab", (await doctor.post(`${API_URL}/queue-entries/${entryId}/finish`, { headers: as(), data: {} })).status(), 200);
       }
     });
@@ -2106,13 +2117,12 @@ const labFlow: Flow = {
       await page.route(releaseCall, loseFirst("release"));
       await page.getByRole("button", { name: "Release the result to the doctor" }).click();
       await page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
-      // The worklist, read again meanwhile (once stale, 15 s, and the window looked at), has the malaria test entered:
-      // Try again still sends the entry it waits for.
-      await page.waitForTimeout(16_000);
-      const read = page.waitForResponse(answer => new URL(answer.url()).pathname === "/lab/worklist");
-      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-      await read;
-      await page.getByText("Saved, waiting for a second lab member to check").waitFor();
+      // The worklist, read again meanwhile, has the malaria test entered: Try again still sends the entry it waits for.
+      await worklistRead();
+      // What was sent stays as sent, and only Try again goes on.
+      const positive = page.getByRole("button", { name: "Positive", exact: true });
+      expect("the answer sent, held as sent", [await positive.getAttribute("aria-pressed"), await positive.isDisabled()], ["true", true]);
+      expect("Save, while only Try again goes on", await page.getByRole("button", { name: "Save for a second person to check" }).isDisabled(), true);
       await page.getByRole("button", { name: "Try again: release the results" }).click();
       for (let tries = 0; releaseKeys.length < 1 && tries < 100; tries++)
         await page.waitForTimeout(100);
@@ -2176,16 +2186,70 @@ const labFlow: Flow = {
       expect("the result slip", (await resultsOf(visits[0]!)).reports.length, 1);
     });
 
-    await step("a second patient's results are saved for a second person to check, and listed to verify as saved by you", async () => {
+    await step("a collection with no answer keeps the tests it was sent with, though one shown at first was cancelled and the worklist has dropped the rest", async () => {
       await page.getByRole("button", { name: `Collect from ${second}` }).click();
-      await heading(page).filter({ hasText: second }).waitFor();
+      await page.getByText("Blood for Full blood count, Malaria rapid test").waitFor();
+      const cancelled = await context.request.post(`${API_URL}/order-items/${toCancel}/cancel`, { headers: as(), data: { reason: "Ordered by pnpm flows" } });
+      expect("cancelling the malaria test", cancelled.status(), 200);
+      await worklistRead();
+      const sent = page.getByText("Blood for Full blood count", { exact: true });
+      await sent.waitFor();
+      const collectCall = (url: URL) => /^\/orders\/[\w-]+\/specimens$/.test(url.pathname);
+      let answerLost = false;
+      await page.route(collectCall, async (route) => {
+        if (route.request().method() !== "POST" || answerLost)
+          return route.continue();
+        answerLost = true;
+        const answered = await route.fetch();
+        if (!answered.ok())
+          return route.fulfill({ response: answered });
+        await route.abort("connectionreset");
+      });
       await collectButton.click();
+      await page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
+      await worklistRead();
+      expect("the row, collected", await page.getByRole("button", { name: `Collect from ${second}` }).count(), 0);
+      await work.getByRole("listitem").filter({ hasText: second }).filter({ hasText: /^.*L-\d{8}-\d{3} · blood · Full blood count/ }).waitFor();
+      expect("the tests shown, as sent", await sent.count(), 1);
+      await page.getByRole("button", { name: "Try again: collect" }).click();
       await page.getByRole("status").filter({ hasText: /^Collected: L-/ }).waitFor();
+      await page.unroute(collectCall);
+    });
+
+    await step("a second patient's only test is saved for a second person through a lost answer: gone from the lab's list, it is come back to from another patient, tried again under one key, and listed to verify as saved by you", async () => {
       await page.getByLabel("Haemoglobin").fill("13.4");
       await page.getByLabel("White cells").fill("6.1");
       await page.getByLabel("Platelets").fill("250");
+      const enteredBefore = enterKeys.length;
+      const enterCall = (url: URL) => /^\/specimens\/[\w-]+\/results$/.test(url.pathname);
+      let answerLost = false;
+      await page.route(enterCall, async (route) => {
+        if (route.request().method() !== "POST" || answerLost)
+          return route.continue();
+        answerLost = true;
+        // Entered, but the answer never reaches the page.
+        const answered = await route.fetch();
+        if (!answered.ok())
+          return route.fulfill({ response: answered });
+        await route.abort("connectionreset");
+      });
       await page.getByRole("button", { name: "Save for a second person to check" }).click();
+      await page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
+      // Every test on the specimen has its result now, so the lab's list drops it: Try again stays, here and after another patient.
+      const reach = page.getByRole("button", { name: `Open the work with no answer yet for ${second}` });
+      const tryAgain = page.getByRole("button", { name: "Try again: save the results" });
+      await work.getByRole("heading", { name: "No answer yet 1" }).waitFor();
+      await tryAgain.waitFor();
+      await page.getByRole("button", { name: `Open the finished work for ${first}` }).click();
+      await heading(page).filter({ hasText: first }).waitFor();
+      await reach.click();
+      await heading(page).filter({ hasText: second }).waitFor();
+      expect("the number sent, held as sent", [await page.getByLabel("Haemoglobin").inputValue(), await page.getByLabel("Haemoglobin").isDisabled()], ["13.4", true]);
+      await tryAgain.click();
       await page.getByRole("status").filter({ hasText: "Saved for a second person to check: Full blood count." }).waitFor();
+      await page.unroute(enterCall);
+      expect("one key, sent twice", [enterKeys.length - enteredBefore, enterKeys.at(-1) !== "" && enterKeys.at(-1) === enterKeys.at(-2)], [2, true]);
+      expect("work with no answer yet", await work.getByRole("heading", { name: /^No answer yet/ }).count(), 0);
       await work.getByRole("listitem").filter({ hasText: second }).filter({ hasText: "saved by you, for a second person" }).waitFor();
       await page.getByRole("button", { name: `Release the results for ${second}` }).waitFor();
       expect("what reaches the doctor", (await resultsOf(visits[1]!)).results, []);
@@ -2217,9 +2281,43 @@ const labFlow: Flow = {
       expect("what reaches the doctor", (await resultsOf(visits[0]!)).results.map(result => [result.name, result.status]).sort(), [["Full blood count", "verified"], ["Malaria rapid test", "verified"]]);
     });
 
+    await step("the slip opened again from the finished work is the one issued since, not the one verifying it made void", async () => {
+      const current = (await resultsOf(visits[0]!)).reports[0]?.documentId;
+      await page.getByRole("button", { name: `Open the finished work for ${first}` }).click();
+      await heading(page).filter({ hasText: first }).waitFor();
+      const pdf = page.waitForRequest(sent => /^\/documents\/[\w-]+\/pdf$/.test(new URL(sent.url()).pathname));
+      const [slip] = await Promise.all([context.waitForEvent("page"), page.getByRole("button", { name: "Print the result slip" }).click()]);
+      expect("the slip printed", new URL((await pdf).url()).pathname, `/documents/${current}/pdf`);
+      await slip.waitForURL(/^blob:/);
+      await slip.close();
+    });
+
     await step("the tests' charges and the fees are cancelled, the patients back at the clinic taken out of its queue, and the visits closed, so no list keeps a made-up patient", async () => {
       const finance = await request.newContext();
       await apiSignIn(finance, seeded("finance"), SEED_PASSWORD);
+      // What a failed step left half done at the lab: each test is given a result, and the supervisor verifies them.
+      interface LabRow { encounterId: string }
+      const atLab = async (who: APIRequestContext) => (await who.get(`${API_URL}/lab/worklist`, { headers: as() })).json() as Promise<{
+        inLab: (LabRow & { id: string; tests: { orderItemId: string; result: unknown; analytes: { id: string; required: boolean; choices: string[] | null; range: { low: number | null } | null }[] }[] })[];
+        toVerify: (LabRow & { id: string; hasCritical: boolean; told: unknown })[];
+      }>;
+      const ours = (row: LabRow) => visits.includes(row.encounterId);
+      const left = labIn ? await atLab(context.request) : { inLab: [], toVerify: [] };
+      for (const specimen of left.inLab.filter(ours)) {
+        for (const test of specimen.tests.filter(test => !test.result)) {
+          const values = test.analytes.filter(analyte => analyte.required).map(analyte => ({ analyteId: analyte.id, value: analyte.choices?.[0] ?? analyte.range?.low ?? 1 }));
+          expect("entering a result left out", (await context.request.post(`${API_URL}/specimens/${specimen.id}/results`, { headers: as(), data: { orderItemId: test.orderItemId, values } })).status(), 201);
+        }
+      }
+      if (left.inLab.some(ours) || left.toVerify.some(ours)) {
+        const supervisor = await request.newContext();
+        await apiSignIn(supervisor, seeded("labsupervisor"), SEED_PASSWORD);
+        for (const result of (await atLab(supervisor)).toVerify.filter(ours)) {
+          const told = result.hasCritical && !result.told ? { told: { name: "Made up, by pnpm flows", how: "phone" } } : {};
+          expect("verifying a result left out", (await supervisor.post(`${API_URL}/lab-results/${result.id}/verify`, { headers: as(), data: told })).status(), 200);
+        }
+        await supervisor.dispose();
+      }
       for (const visitId of visits) {
         // Tests not collected, if a step failed before: the lab cancels its own.
         if (labIn) {
@@ -2236,15 +2334,15 @@ const labFlow: Flow = {
         }
         const visit = await (await clerk.get(`${API_URL}/encounters/${visitId}`, { headers: { "x-facility-id": facilityId } })).json() as { status: string; queue: { entryId: string; status: string; servicePointName: string } | null };
         // With the doctor, or still with the nurse if a step failed at triage: triage then ends with no clinic named.
-        let left: APIResponse | null = null;
+        let gone: APIResponse | null = null;
         if (visit.queue?.status === "serving" && visit.queue.servicePointName === clinic)
-          left = await doctor.post(`${API_URL}/queue-entries/${visit.queue.entryId}/finish`, { headers: as(), data: { comeBackWithResults: false } });
+          gone = await doctor.post(`${API_URL}/queue-entries/${visit.queue.entryId}/finish`, { headers: as(), data: { comeBackWithResults: false } });
         else if (visit.queue?.status === "serving")
-          left = await nurse.post(`${API_URL}/queue-entries/${visit.queue.entryId}/triage`, { headers: as(), data: { priority: "routine" } });
+          gone = await nurse.post(`${API_URL}/queue-entries/${visit.queue.entryId}/triage`, { headers: as(), data: { priority: "routine" } });
         else if (visit.queue)
-          left = await clerk.post(`${API_URL}/queue-entries/${visit.queue.entryId}/remove`, { headers: as(), data: { outcome: "cancelled" } });
-        if (left)
-          expect("taking the patient out of the queue", left.status(), 200);
+          gone = await clerk.post(`${API_URL}/queue-entries/${visit.queue.entryId}/remove`, { headers: as(), data: { outcome: "cancelled" } });
+        if (gone)
+          expect("taking the patient out of the queue", gone.status(), 200);
         if (visit.status === "open") {
           const closed = await clerk.post(`${API_URL}/encounters/${visitId}/close`, { headers: as() });
           expect("closing the visit", closed.status(), 200);

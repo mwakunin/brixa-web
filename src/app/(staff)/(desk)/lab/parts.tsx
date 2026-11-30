@@ -9,6 +9,8 @@ import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { api } from "@/lib/api/client";
+import { unwrap } from "@/lib/api/refusal";
 import { type WriteState } from "@/lib/api/repeat-safe";
 import { clockTime } from "@/lib/dates";
 import { documentFailureText, documentTab, openDocument } from "@/lib/documents";
@@ -76,7 +78,8 @@ export function FlagBadge({ flag }: { flag: Flag | null }) {
 /** A result's values as the API judged them: each with its unit, the usual range applied and its flag. */
 export function ResultValues({ result }: { result: LabResult }) {
   return (
-    <dl className="grid grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.4fr)_minmax(0,1fr)] items-center gap-x-3.5 gap-y-2">
+    // The flag's column is never narrower than its badge: on a tablet, a critical flag would otherwise be cut off.
+    <dl className="grid grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.4fr)_minmax(max-content,1fr)] items-center gap-x-3.5 gap-y-2">
       {result.values.map(value => (
         <div key={value.analyteId} className="contents">
           <dt className="font-semibold">{value.name}</dt>
@@ -238,17 +241,24 @@ export function StepProblem({ state, title, after }: { state: WriteState<unknown
   return null;
 }
 
-/** The problem among a press's steps to show: no answer first, since only Try again goes on from it. */
-export function stepProblem(states: WriteState<unknown, unknown>[]): WriteState<unknown, unknown> | null {
-  return states.find(state => state.kind === "no_answer") ?? states.find(state => state.kind === "refused") ?? null;
-}
-
-/** The result slip, printed for the patient to carry back: the order's lab report (`GET /documents/{id}/pdf`). */
-export function PrintSlip({ documentId, name }: { documentId: string; name: string }) {
+/**
+ * The result slip, printed for the patient to carry back: the order's lab
+ * report (`GET /documents/{id}/pdf`). Verifying a result voids the report
+ * and issues a new one, so the slip of work opened `again` is looked up as
+ * it stands now (audited), rather than printed with VOID across it.
+ */
+export function PrintSlip({ documentId, name, again }: { documentId: string; name: string; again: { encounterId: string; orderId: string } | null }) {
   const [problem, setProblem] = useState<string | null>(null);
-  function print() {
+  async function print() {
     setProblem(null);
-    openDocument(documentId, documentTab()).catch(error => setProblem(documentFailureText(error)));
+    const tab = documentTab();
+    try {
+      await openDocument(again ? await currentSlip(again, documentId) : documentId, tab);
+    }
+    catch (error) {
+      tab?.close();
+      setProblem(documentFailureText(error));
+    }
   }
   return (
     <>
@@ -257,10 +267,16 @@ export function PrintSlip({ documentId, name }: { documentId: string; name: stri
           <AlertDescription>{words.printFailed(problem)}</AlertDescription>
         </Alert>
       )}
-      <Button className="w-full" onClick={print}>{words.printSlip}</Button>
+      <Button className="w-full" onClick={() => void print()}>{words.printSlip}</Button>
       <p className="text-sm text-muted-foreground">{words.underPrint(name)}</p>
     </>
   );
+}
+
+/** The order's slip as it stands now; the one known when none is listed, as a sensitive test's is not. */
+async function currentSlip({ encounterId, orderId }: { encounterId: string; orderId: string }, known: string): Promise<string> {
+  const { reports } = await unwrap(api.GET("/encounters/{id}/lab-results", { params: { path: { id: encounterId } } }));
+  return reports.find(report => report.orderId === orderId)?.documentId ?? known;
 }
 
 /** The explanation staff read once, closed by default. */
