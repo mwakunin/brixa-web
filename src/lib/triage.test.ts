@@ -22,6 +22,12 @@ describe("what triage sends", () => {
     expect(triageBody({ ...ready, readings: { weight: "62,5" } })).toMatchObject({ ok: true, body: { readings: [{ code: "weight", value: 62.5 }] } });
   });
 
+  it("asks again for a reading whose comma may be a thousand's, and never sends it as a decimal", () => {
+    for (const typed of ["1,000", "62,500"])
+      expect(triageBody({ ...ready, readings: { weight: typed } })).toEqual({ ok: false, problems: { weight: "Type it without a comma, and with a point for decimals, such as 10.9." } });
+    expect(triageBody({ ...ready, readings: { weight: "62.5" } })).toMatchObject({ ok: true, body: { readings: [{ code: "weight", value: 62.5 }] } });
+  });
+
   it("says when the patient has no known allergies, or the one found", () => {
     expect(triageBody({ ...ready, allergies: "none_known" })).toMatchObject({ ok: true, body: { allergies: [{ noKnownAllergies: true }] } });
     const found = triageBody({ ...ready, allergies: "recorded", allergy: { category: "drug", allergen: " Penicillin ", reaction: " Rash ", severity: "severe" } });

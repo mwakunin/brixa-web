@@ -38,7 +38,8 @@ type ServicePoint = paths["/service-points"]["get"]["responses"][200]["content"]
 type Triaged = paths["/queue-entries/{id}/triage"]["post"]["responses"][200]["content"]["application/json"];
 
 /** As long as the API takes a complaint, an allergen, a reaction and a reading. */
-const LIMITS = { complaint: 200, allergen: 100, reaction: 200, reading: 6 };
+// A reading's field takes a whole number of thousands ("100,000"): cut short to "100,00", it would read as 100.
+const LIMITS = { complaint: 200, allergen: 100, reaction: 200, reading: 10 };
 
 /** The fields a refused triage names, in our words, from the refusal and what was sent: none for any other state. */
 function refusedFields(state: WriteState<TriageBody, Triaged>): TriageProblems {

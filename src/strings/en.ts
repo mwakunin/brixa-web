@@ -887,6 +887,10 @@ export const en = {
     preparing: "Preparing the document…",
     blocked: "the browser blocked the tab it opens in. Allow pop-ups for this site, then try again.",
   },
+  /** A number as typed, whichever desk it is for. */
+  numbers: {
+    comma: "Type it without a comma, and with a point for decimals, such as 10.9.",
+  },
   /** What a write said, beside the button that sent it. */
   writes: {
     notDone: "Not done",

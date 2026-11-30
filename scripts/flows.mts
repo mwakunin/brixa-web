@@ -1546,6 +1546,19 @@ const triageFlow: Flow = {
       expect("the keyboard, at the first problem's field", await focused(page.getByLabel(`What brings ${name} in today`)), true);
     });
 
+    await step("a weight typed in thousands is asked for again at its field, never read as a decimal or cut short to one, and sends nothing", async () => {
+      // Typed key by key, so the field's own length limit is met, as a nurse would meet it.
+      for (const typed of ["1,000", "100,000"]) {
+        await page.getByLabel("Weight, kg").fill("");
+        await page.getByLabel("Weight, kg").pressSequentially(typed);
+        expect("the weight, in full", await page.getByLabel("Weight, kg").inputValue(), typed);
+        await page.getByRole("button", { name: "Save and send", exact: true }).click();
+        await page.getByText("Type it without a comma, and with a point for decimals, such as 10.9.", { exact: true }).waitFor();
+      }
+      expect("triages sent", triagePosts.length, 0);
+      await page.getByLabel("Weight, kg").fill("");
+    });
+
     await step("a temperature no patient could have is refused at its field, and what was typed is kept", async () => {
       await page.getByLabel(`What brings ${name} in today`).fill("Flows: fever for two days");
       await page.getByLabel("Temperature, °C").fill("384");
@@ -1884,6 +1897,10 @@ const consultationFlow: Flow = {
       await send.click();
       for (const problem of ["Give the dose as a number, such as 1 or 2.5.", "Choose how often."])
         await page.getByText(problem, { exact: true }).waitFor();
+      // As the cashier's desk writes a thousand: never prescribed as 1.
+      await page.getByLabel("Tablets each time").pressSequentially("100,000");
+      await send.click();
+      await page.getByText("Type it without a comma, and with a point for decimals, such as 10.9.", { exact: true }).waitFor();
       await page.getByLabel("Tablets each time").fill("2");
       await page.getByLabel("How often").selectOption("tds");
       await page.getByLabel("For days").fill("3");
