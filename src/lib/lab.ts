@@ -1,6 +1,8 @@
 import type { paths } from "@/lib/api/schema";
 
 import { ApiError, failureText } from "@/lib/api/refusal";
+import { businessDate } from "@/lib/dates";
+import { mayBeThousands, tooManyDigits } from "@/lib/typed-number";
 import { en } from "@/strings/en";
 
 /** The lab's work (`GET /lab/worklist`). */
@@ -33,22 +35,16 @@ export function testsTyped(tests: SpecimenTest[], typed: Typed): SpecimenTest[] 
   return tests.filter(test => test.result === null && test.analytes.some(analyte => typedIn(typed, analyte.id) !== ""));
 }
 
-/** How many digits a number is sure to keep as typed: more may be rounded, or a tiny number become 0. */
-const DIGITS_KEPT = 15;
-
 /**
- * A number as typed: a decimal comma is a point. A comma before exactly
- * three digits may be a thousand's ("1,000", as the cashier's desk reads
- * it), so it is asked for again, never guessed at: a result a thousand times
- * too small is still a valid number, which nothing after this would catch.
- * So is one with more digits than are kept, which would be sent as another.
+ * A number as typed: a decimal comma is a point. One whose comma may be a
+ * thousand's, or with more digits than are kept, is asked for again: it
+ * would be sent as another number, and a valid one, which nothing after
+ * this would catch.
  */
-function typedNumber(text: string): number | "comma" | "digits" | null {
-  if (/^-?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(text) || /^-?\d+,\d{3}$/.test(text))
-    return "comma";
-  if (!/^-?\d+(?:[.,]\d+)?$/.test(text))
+function typedNumber(text: string): number | null {
+  if (mayBeThousands(text) || tooManyDigits(text))
     return null;
-  return text.replace(/\D/g, "").length > DIGITS_KEPT ? "digits" : Number(text.replace(",", "."));
+  return /^-?\d+(?:[.,]\d+)?$/.test(text) ? Number(text.replace(",", ".")) : null;
 }
 
 /**
@@ -68,8 +64,8 @@ export function valuesBody(test: SpecimenTest, typed: Typed): { ok: true; body: 
     }
     if (analyte.resultType === "numeric") {
       const value = typedNumber(text);
-      if (typeof value !== "number")
-        problems[analyte.id] = value === "comma" ? words.problems.comma : value === "digits" ? words.problems.digits : words.problems.notNumber;
+      if (value === null)
+        problems[analyte.id] = mayBeThousands(text) ? en.numbers.comma : tooManyDigits(text) ? en.numbers.digits : words.problems.notNumber;
       else
         values.push({ analyteId: analyte.id, value });
     }
@@ -95,17 +91,32 @@ export function reasonText(reason: Reason): string | null {
 export interface ToldDraft {
   name: string;
   how: Told["how"] | null;
-  when: { kind: "now" } | { kind: "at"; time: string; /** The day it was given on: the press that sends it may come after midnight. */ date: string } | null;
+  when: { kind: "now"; /** The moment it was pressed, by the API's clock; none while that is not known. */ at: string | null } | { kind: "at"; time: string; /** The day it was given on: the press that sends it may come after midnight. */ date: string } | null;
 }
 
 export const emptyTold: ToldDraft = { name: "", how: null, when: null };
 
 export type ToldField = "name" | "how" | "when";
 
+/** How long after midnight a time to come may be yesterday's: the calls of a night, not a slip typed by day. */
+const YESTERDAYS_MS = 6 * 3_600_000;
+
+/**
+ * The day a typed time of a call is on. It is yesterday's when that was no
+ * more than six hours ago, so it is still to come today: a call made before
+ * midnight and recorded after it. Any other time to come is today's, for
+ * the API to refuse, so a slip is never taken for yesterday's.
+ */
+export function callDay(time: string, now: Date): string {
+  const today = businessDate(now);
+  const yesterday = businessDate(new Date(now.getTime() - 86_400_000));
+  return now.getTime() - Date.parse(`${yesterday}T${time}:00+03:00`) <= YESTERDAYS_MS ? yesterday : today;
+}
+
 /**
  * Who was told, as a release or a verification sends it: who and how, and
- * the time, on the day it was given, when it was not just now (in
- * Nairobi's time, +03:00).
+ * when. Just now is the moment it was pressed, however late the request
+ * arrives; a time given is on its day, in Nairobi's time (+03:00).
  * Whether the time is past is the API's to say.
  */
 export function toldBody(draft: ToldDraft): { ok: true; told: Told } | { ok: false; problems: Partial<Record<ToldField, string>> } {
@@ -123,7 +134,8 @@ export function toldBody(draft: ToldDraft): { ok: true; told: Told } | { ok: fal
     problems.when = words.problems.toldTime;
   if (Object.keys(problems).length > 0 || draft.how === null)
     return { ok: false, problems };
-  return { ok: true, told: { name, how: draft.how, ...(given ? { at: `${given.date}T${time}:00+03:00` } : {}) } };
+  const at = given ? `${given.date}T${time}:00+03:00` : draft.when?.kind === "now" ? draft.when.at : null;
+  return { ok: true, told: { name, how: draft.how, ...(at ? { at } : {}) } };
 }
 
 /** Results to check, from one specimen: another's to verify, or yours saved for a second person, to release. */

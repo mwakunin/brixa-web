@@ -150,7 +150,7 @@ export function AskWaiver({ visit, listed, draft, setDraft, onBack, children }: 
         <fieldset disabled={waiting !== null} className="flex min-w-0 max-w-[900px] flex-col gap-4">
           <legend className="pb-1 text-lg font-semibold">{words.title}</legend>
           <p className="text-secondary-foreground">{words.intro(visit.patient.name)}</p>
-          <div role="group" aria-labelledby={id} aria-describedby={problems.bill ? `${id}-problem` : undefined} className="flex flex-col gap-2">
+          <div role="group" aria-labelledby={id} className="flex flex-col gap-2">
             <p id={id} className="font-semibold">{words.which}</p>
             {account.data || unbilledCents > 0
               ? (
@@ -160,6 +160,7 @@ export function AskWaiver({ visit, listed, draft, setDraft, onBack, children }: 
                         key={bill.id}
                         type="button"
                         aria-pressed={shown.billId === bill.id}
+                        aria-describedby={problems.bill ? `${id}-problem` : undefined}
                         onClick={() => change({ billId: bill.id, amount: null })}
                         className={cn(
                           "min-h-12 rounded-lg border px-[18px]",

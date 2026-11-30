@@ -159,7 +159,7 @@ const refusal = (code: string) => new ApiError({ kind: "refused", code, message:
 const called = (lab: Lab, about: LabResult[]) => {
   const name = `call ${lab.calls.size + 1}`;
   lab.calls.set(name, about.map(result => result.id));
-  return { name, how: "phone" as const, when: { kind: "now" as const } };
+  return { name, how: "phone" as const, when: { kind: "now" as const, at: null } };
 };
 
 /** The result panel, driven as its controls allow: nothing held is changed, and only an enabled button is pressed. */
@@ -803,7 +803,7 @@ describe("what the review found", () => {
   it("who was told covers only the critical results on the form as it was filled in", () => {
     const lab = new Lab(() => true);
     const [a, b] = [lab.add("A"), lab.add("B")];
-    const told = { name: "Dr Daniel Kamau", how: "phone" as const, when: { kind: "now" as const } };
+    const told = { name: "Dr Daniel Kamau", how: "phone" as const, when: { kind: "now" as const, at: null } };
     expect(toldCovering(told, [a.id, b.id], [a])).toBe(told);
     expect(toldCovering(told, [a.id], [a, b]).name).toBe("");
     expect(reasonText(emptyResultDraft.reason)).toBeNull();

@@ -104,7 +104,7 @@ export function TriageForm({ entry, clinics, clinicsRead, draft, setDraft, onSen
   }, [state.kind]);
 
   // What must be put right is brought into view, and the keyboard taken there, so a screen reader reads the first problem with
-  // its field: an input, or the first choice of a group, whose problem the group describes.
+  // its field: an input, or the first choice of a group, each of which says it.
   useEffect(() => {
     if (Object.keys(problems).length === 0)
       return;
@@ -192,7 +192,7 @@ export function TriageForm({ entry, clinics, clinicsRead, draft, setDraft, onSen
             problem={problems.priority}
             tone={priority => priority}
           />
-          <fieldset aria-describedby={problems.clinic ? "clinic-problem" : undefined} className="flex min-w-0 flex-col gap-2.5">
+          <fieldset className="flex min-w-0 flex-col gap-2.5">
             <legend className="pb-2.5 text-lg font-semibold">{words.sendTo(name)}</legend>
             {clinicsRead
               ? clinics.length === 0
@@ -206,6 +206,7 @@ export function TriageForm({ entry, clinics, clinicsRead, draft, setDraft, onSen
                             key={clinic.id}
                             type="button"
                             aria-pressed={pressed}
+                            aria-describedby={problems.clinic ? "clinic-problem" : undefined}
                             onClick={() => change(known => ({ ...known, clinicId: clinic.id }))}
                             className={cn(
                               "flex min-h-[60px] flex-col items-start justify-center rounded-lg border px-[18px] py-2 text-left",
@@ -372,7 +373,7 @@ function Choices<Value extends string>({ legend, options, value, onChange, probl
 }) {
   const id = useId();
   return (
-    <fieldset aria-describedby={problem ? `${id}-problem` : undefined} className="flex min-w-0 flex-col gap-2.5">
+    <fieldset className="flex min-w-0 flex-col gap-2.5">
       <legend className={cn("pb-2.5", small ? "font-semibold" : "text-lg font-semibold")}>{legend}</legend>
       <div className="flex flex-wrap gap-2">
         {options.map((option) => {
@@ -383,6 +384,7 @@ function Choices<Value extends string>({ legend, options, value, onChange, probl
               key={option.value}
               type="button"
               aria-pressed={pressed}
+              aria-describedby={problem ? `${id}-problem` : undefined}
               onClick={() => onChange(option.value)}
               className={cn(
                 "flex items-center gap-2 rounded-lg px-[22px]",

@@ -11,3 +11,11 @@
 export function mayBeThousands(typed: string): boolean {
   return /^-?(?:\d+,\d{3}|\d{1,3}(?:,\d{3})+(?:\.\d+)?)$/.test(typed.trim());
 }
+
+/** How many digits a number is sure to keep as typed: more may be rounded, or a tiny number become 0. */
+const DIGITS_KEPT = 15;
+
+/** Whether a number has more digits than are kept as typed: it would be sent as another, and a valid one. */
+export function tooManyDigits(typed: string): boolean {
+  return typed.replace(/\D/g, "").length > DIGITS_KEPT;
+}

@@ -183,7 +183,7 @@ export function OutsideTests({ patientId, name, openVisitId, draft, setDraft, on
             {words.selfRequested}
           </label>
         </fieldset>
-        <fieldset aria-describedby={problems.tests ? `${id}-tests` : undefined} className="flex flex-col gap-3">
+        <fieldset className="flex flex-col gap-3">
           <legend className="pb-3 text-lg font-semibold">{words.tests}</legend>
           <TextField label={words.findTest} type="search" autoComplete="off" value={find} onChange={event => setFind(event.target.value)} className="w-[320px]" />
           {problems.tests && <p id={`${id}-tests`} data-problem className="text-sm font-semibold text-problem-foreground">{problems.tests}</p>}
@@ -200,6 +200,8 @@ export function OutsideTests({ patientId, name, openVisitId, draft, setDraft, on
                             <input
                               type="checkbox"
                               checked={chosen}
+                              aria-describedby={problems.tests ? `${id}-tests` : undefined}
+                              aria-invalid={problems.tests ? true : undefined}
                               onChange={event => change({ testIds: event.target.checked ? [...draft.testIds, test.id] : draft.testIds.filter(chosenId => chosenId !== test.id) })}
                               className="size-[22px] accent-selected"
                             />

@@ -178,7 +178,7 @@ export function ResultPanel({ specimen, latest, draft, setDraft, did, onPress, o
             </p>
           </>
         )}
-        {slip && <PrintSlip documentId={slipAnswered(did)} name={name} of={specimen} />}
+        {slip && <PrintSlip documentId={slipAnswered(did)} name={name} orderId={specimen.orderId} />}
       </Foot>
     </Shell>
   );

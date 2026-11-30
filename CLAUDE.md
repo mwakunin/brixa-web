@@ -65,6 +65,7 @@ Devices: **desktop and tablet**, not phones. The pilot's desk screens are 1920 Ã
 | Our failure | 500 | `{ message, requestId }` |
 
 - Money is integer cents in a field ending `Cents`. Dates are `YYYY-MM-DD`; instants are ISO strings.
+- **A moment a record keeps** (when a doctor was told of a critical value) goes by the API's time, which every answer's `Date` says: `apiTime` in `src/lib/api/clock.ts`. A desk computer's clock may be wrong, and nothing would notice.
 
 ---
 
