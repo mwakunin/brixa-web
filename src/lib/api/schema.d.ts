@@ -9699,6 +9699,10 @@ export interface paths {
                                     sex: "male" | "female" | "intersex" | null;
                                     ageYears: number;
                                 };
+                                requestedBy: {
+                                    name: string;
+                                    facility: string | null;
+                                } | null;
                                 /** Format: uuid */
                                 orderItemId: string;
                                 /** Format: uuid */
@@ -15114,6 +15118,10 @@ export interface paths {
                                     sex: "male" | "female" | "intersex" | null;
                                     ageYears: number;
                                 };
+                                requestedBy: {
+                                    name: string;
+                                    facility: string | null;
+                                } | null;
                                 /** @enum {string} */
                                 specimenType: "blood" | "urine" | "stool" | "sputum" | "swab" | "csf" | "body_fluid" | "other";
                                 tests: {
@@ -15160,12 +15168,37 @@ export interface paths {
                                     sex: "male" | "female" | "intersex" | null;
                                     ageYears: number;
                                 };
+                                requestedBy: {
+                                    name: string;
+                                    facility: string | null;
+                                } | null;
                                 tests: {
                                     /** Format: uuid */
                                     orderItemId: string;
                                     code: string;
                                     name: string;
                                     unpaid: boolean;
+                                    analytes: {
+                                        /** Format: uuid */
+                                        id: string;
+                                        code: string;
+                                        name: string;
+                                        /** @enum {string} */
+                                        resultType: "numeric" | "choice" | "text";
+                                        unit: string | null;
+                                        choices: string[] | null;
+                                        required: boolean;
+                                        range: {
+                                            low: number | null;
+                                            high: number | null;
+                                        } | null;
+                                    }[];
+                                    result: {
+                                        /** Format: uuid */
+                                        id: string;
+                                        /** @enum {string} */
+                                        status: "entered" | "released" | "verified" | "superseded";
+                                    } | null;
                                 }[];
                             }[];
                             toReceive: {
@@ -15204,12 +15237,37 @@ export interface paths {
                                     sex: "male" | "female" | "intersex" | null;
                                     ageYears: number;
                                 };
+                                requestedBy: {
+                                    name: string;
+                                    facility: string | null;
+                                } | null;
                                 tests: {
                                     /** Format: uuid */
                                     orderItemId: string;
                                     code: string;
                                     name: string;
                                     unpaid: boolean;
+                                    analytes: {
+                                        /** Format: uuid */
+                                        id: string;
+                                        code: string;
+                                        name: string;
+                                        /** @enum {string} */
+                                        resultType: "numeric" | "choice" | "text";
+                                        unit: string | null;
+                                        choices: string[] | null;
+                                        required: boolean;
+                                        range: {
+                                            low: number | null;
+                                            high: number | null;
+                                        } | null;
+                                    }[];
+                                    result: {
+                                        /** Format: uuid */
+                                        id: string;
+                                        /** @enum {string} */
+                                        status: "entered" | "released" | "verified" | "superseded";
+                                    } | null;
                                 }[];
                             }[];
                             inLab: {
@@ -15248,12 +15306,37 @@ export interface paths {
                                     sex: "male" | "female" | "intersex" | null;
                                     ageYears: number;
                                 };
+                                requestedBy: {
+                                    name: string;
+                                    facility: string | null;
+                                } | null;
                                 tests: {
                                     /** Format: uuid */
                                     orderItemId: string;
                                     code: string;
                                     name: string;
                                     unpaid: boolean;
+                                    analytes: {
+                                        /** Format: uuid */
+                                        id: string;
+                                        code: string;
+                                        name: string;
+                                        /** @enum {string} */
+                                        resultType: "numeric" | "choice" | "text";
+                                        unit: string | null;
+                                        choices: string[] | null;
+                                        required: boolean;
+                                        range: {
+                                            low: number | null;
+                                            high: number | null;
+                                        } | null;
+                                    }[];
+                                    result: {
+                                        /** Format: uuid */
+                                        id: string;
+                                        /** @enum {string} */
+                                        status: "entered" | "released" | "verified" | "superseded";
+                                    } | null;
                                 }[];
                             }[];
                             toVerify: {
@@ -15272,6 +15355,10 @@ export interface paths {
                                     sex: "male" | "female" | "intersex" | null;
                                     ageYears: number;
                                 };
+                                requestedBy: {
+                                    name: string;
+                                    facility: string | null;
+                                } | null;
                                 /** Format: uuid */
                                 orderItemId: string;
                                 /** Format: uuid */
@@ -15462,12 +15549,37 @@ export interface paths {
                                 sex: "male" | "female" | "intersex" | null;
                                 ageYears: number;
                             };
+                            requestedBy: {
+                                name: string;
+                                facility: string | null;
+                            } | null;
                             tests: {
                                 /** Format: uuid */
                                 orderItemId: string;
                                 code: string;
                                 name: string;
                                 unpaid: boolean;
+                                analytes: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    code: string;
+                                    name: string;
+                                    /** @enum {string} */
+                                    resultType: "numeric" | "choice" | "text";
+                                    unit: string | null;
+                                    choices: string[] | null;
+                                    required: boolean;
+                                    range: {
+                                        low: number | null;
+                                        high: number | null;
+                                    } | null;
+                                }[];
+                                result: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    /** @enum {string} */
+                                    status: "entered" | "released" | "verified" | "superseded";
+                                } | null;
                             }[];
                         };
                     };
@@ -15642,12 +15754,37 @@ export interface paths {
                                 sex: "male" | "female" | "intersex" | null;
                                 ageYears: number;
                             };
+                            requestedBy: {
+                                name: string;
+                                facility: string | null;
+                            } | null;
                             tests: {
                                 /** Format: uuid */
                                 orderItemId: string;
                                 code: string;
                                 name: string;
                                 unpaid: boolean;
+                                analytes: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    code: string;
+                                    name: string;
+                                    /** @enum {string} */
+                                    resultType: "numeric" | "choice" | "text";
+                                    unit: string | null;
+                                    choices: string[] | null;
+                                    required: boolean;
+                                    range: {
+                                        low: number | null;
+                                        high: number | null;
+                                    } | null;
+                                }[];
+                                result: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    /** @enum {string} */
+                                    status: "entered" | "released" | "verified" | "superseded";
+                                } | null;
                             }[];
                         };
                     };
@@ -15834,12 +15971,37 @@ export interface paths {
                                 sex: "male" | "female" | "intersex" | null;
                                 ageYears: number;
                             };
+                            requestedBy: {
+                                name: string;
+                                facility: string | null;
+                            } | null;
                             tests: {
                                 /** Format: uuid */
                                 orderItemId: string;
                                 code: string;
                                 name: string;
                                 unpaid: boolean;
+                                analytes: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    code: string;
+                                    name: string;
+                                    /** @enum {string} */
+                                    resultType: "numeric" | "choice" | "text";
+                                    unit: string | null;
+                                    choices: string[] | null;
+                                    required: boolean;
+                                    range: {
+                                        low: number | null;
+                                        high: number | null;
+                                    } | null;
+                                }[];
+                                result: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    /** @enum {string} */
+                                    status: "entered" | "released" | "verified" | "superseded";
+                                } | null;
                             }[];
                         };
                     };
@@ -16017,12 +16179,37 @@ export interface paths {
                                 sex: "male" | "female" | "intersex" | null;
                                 ageYears: number;
                             };
+                            requestedBy: {
+                                name: string;
+                                facility: string | null;
+                            } | null;
                             tests: {
                                 /** Format: uuid */
                                 orderItemId: string;
                                 code: string;
                                 name: string;
                                 unpaid: boolean;
+                                analytes: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    code: string;
+                                    name: string;
+                                    /** @enum {string} */
+                                    resultType: "numeric" | "choice" | "text";
+                                    unit: string | null;
+                                    choices: string[] | null;
+                                    required: boolean;
+                                    range: {
+                                        low: number | null;
+                                        high: number | null;
+                                    } | null;
+                                }[];
+                                result: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    /** @enum {string} */
+                                    status: "entered" | "released" | "verified" | "superseded";
+                                } | null;
                             }[];
                         };
                     };
@@ -16194,6 +16381,10 @@ export interface paths {
                                 sex: "male" | "female" | "intersex" | null;
                                 ageYears: number;
                             };
+                            requestedBy: {
+                                name: string;
+                                facility: string | null;
+                            } | null;
                             /** Format: uuid */
                             orderItemId: string;
                             /** Format: uuid */
@@ -16397,7 +16588,7 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Released */
+                /** @description Released, with the order's report once issued */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -16419,6 +16610,10 @@ export interface paths {
                                 sex: "male" | "female" | "intersex" | null;
                                 ageYears: number;
                             };
+                            requestedBy: {
+                                name: string;
+                                facility: string | null;
+                            } | null;
                             /** Format: uuid */
                             orderItemId: string;
                             /** Format: uuid */
@@ -16467,6 +16662,11 @@ export interface paths {
                                 /** @enum {string|null} */
                                 flag: "low" | "high" | "critical_low" | "critical_high" | "abnormal" | null;
                             }[];
+                            report: {
+                                /** Format: uuid */
+                                documentId: string;
+                                number: string;
+                            } | null;
                         };
                     };
                 };
@@ -16614,7 +16814,7 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Verified */
+                /** @description Verified, with the order's report once issued */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -16636,6 +16836,10 @@ export interface paths {
                                 sex: "male" | "female" | "intersex" | null;
                                 ageYears: number;
                             };
+                            requestedBy: {
+                                name: string;
+                                facility: string | null;
+                            } | null;
                             /** Format: uuid */
                             orderItemId: string;
                             /** Format: uuid */
@@ -16684,6 +16888,11 @@ export interface paths {
                                 /** @enum {string|null} */
                                 flag: "low" | "high" | "critical_low" | "critical_high" | "abnormal" | null;
                             }[];
+                            report: {
+                                /** Format: uuid */
+                                documentId: string;
+                                number: string;
+                            } | null;
                         };
                     };
                 };
@@ -16841,6 +17050,10 @@ export interface paths {
                                     sex: "male" | "female" | "intersex" | null;
                                     ageYears: number;
                                 };
+                                requestedBy: {
+                                    name: string;
+                                    facility: string | null;
+                                } | null;
                                 /** Format: uuid */
                                 orderItemId: string;
                                 /** Format: uuid */
