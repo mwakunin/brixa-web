@@ -86,9 +86,13 @@ function typedGuardians(draft: RegistrationDraft): { guardian: GuardianDraft; at
     .filter(({ guardian }) => Object.values(guardian).some(filled));
 }
 
-/** The date of birth typed, as `YYYY-MM-DD` if it is a real day from 1900 to today; else null. */
+/**
+ * The date of birth typed, as `YYYY-MM-DD` if it is a real day from 1900 to
+ * today; else null. The year is four digits, no more: dates are compared as
+ * text, and "19900-06-14" comes before today.
+ */
 function birthDate(draft: RegistrationDraft, today: string): string | null {
-  if (![draft.day, draft.month, draft.year].every(part => /^\d+$/.test(part.trim())))
+  if (![draft.day, draft.month].every(part => /^\d+$/.test(part.trim())) || !/^\d{4}$/.test(draft.year.trim()))
     return null;
   const [day, month, year] = [draft.day, draft.month, draft.year].map(part => Number(part.trim()));
   const at = new Date(Date.UTC(year, month - 1, day));

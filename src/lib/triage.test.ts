@@ -25,6 +25,8 @@ describe("what triage sends", () => {
   it("asks again for a reading whose comma may be a thousand's, and never sends it as a decimal", () => {
     for (const typed of ["1,000", "62,500"])
       expect(triageBody({ ...ready, readings: { weight: typed } })).toEqual({ ok: false, problems: { weight: "Type it without a comma, and with a point for decimals, such as 10.9." } });
+    expect(triageBody({ ...ready, readings: { weight: "9".repeat(400) } })).toMatchObject({ ok: false, problems: { weight: expect.any(String) } });
+    expect(triageBody({ ...ready, readings: { weight: "    100,000" } })).toMatchObject({ ok: false });
     expect(triageBody({ ...ready, readings: { weight: "62.5" } })).toMatchObject({ ok: true, body: { readings: [{ code: "weight", value: 62.5 }] } });
   });
 

@@ -20,7 +20,7 @@ import { en } from "@/strings/en";
 const words = en.cashier.waiver;
 
 /** As long as an amount and a reason the API takes. */
-const LIMITS = { amount: 12, reason: 200 };
+const LIMITS = { reason: 200 };
 
 /** A waiver, as sent: on a bill already out, or on the charges not billed yet, billed first. */
 interface Asking {
@@ -186,7 +186,6 @@ export function AskWaiver({ visit, listed, draft, setDraft, onBack, children }: 
             label={words.amount}
             inputMode="numeric"
             autoComplete="off"
-            maxLength={LIMITS.amount}
             value={amount}
             onChange={event => change({ amount: event.target.value })}
             problem={problems.amount}

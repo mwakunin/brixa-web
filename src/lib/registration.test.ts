@@ -94,6 +94,10 @@ describe("what must be put right before registering", () => {
     ["a day not yet come", { day: "23", month: "11", year: "2026" }],
     ["a year before 1900", { day: "1", month: "1", year: "1899" }],
     ["part of a date", { day: "3", month: "", year: "1992" }],
+    ["a year of five digits, a slip", { day: "3", month: "7", year: "19920" }],
+    ["a year of five digits before today as text", { day: "3", month: "7", year: "10000" }],
+    ["a year of five digits beginning with nought", { day: "3", month: "7", year: "01992" }],
+    ["a day no calendar has", { day: "99999999999999999999", month: "1", year: "1992" }],
   ])("is a date of birth that is not possible: %s", (_label, date) => {
     expect(registrationBody({ ...adult, age: "", ...date }, today)).toMatchObject({ ok: false, problems: { dateOfBirth: "Not a possible date of birth: check the day, month and year." } });
   });
