@@ -1287,11 +1287,15 @@ const cashierFlow: Flow = {
       const amount = page.getByLabel("Amount to waive, in shillings");
       expect("the amount, at first all the bill owes", await amount.inputValue(), "200");
       // Backspaced over, as a cashier would: it stays empty, rather than filling itself with the bill again for "50" to follow.
-      for (let digit = 0; digit < 3; digit++)
+      // From its end: the keyboard starts at its beginning, where there is nothing to backspace over.
+      await amount.press("End");
+      const left: string[] = [];
+      for (let digit = 0; digit < 3; digit++) {
         await amount.press("Backspace");
-      expect("the amount, emptied", await amount.inputValue(), "");
+        left.push(await amount.inputValue());
+      }
       await amount.pressSequentially("50");
-      expect("the amount, typed again", await amount.inputValue(), "50");
+      expect("the amount, backspaced over and typed again", [...left, await amount.inputValue()], ["20", "2", "", "50"]);
       await typeInFull("the amount to waive", amount, "           50");
       await page.getByLabel("Why").fill("Flows: the in-charge said so");
       // Back to the payment and here again: what was typed for the waiver is still there.
