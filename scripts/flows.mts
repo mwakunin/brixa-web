@@ -809,6 +809,13 @@ const frontDeskFlow: Flow = {
       const offered = page.getByRole("group", { name: "Tests", exact: true }).getByRole("checkbox");
       expect("tests offered", await offered.count() > 0, true);
       expect("read out with each test", [...new Set(await Promise.all((await offered.all()).map(readOut)))], ["Choose at least one test."]);
+      // While the search shows no test, the group still says it.
+      const tests = page.getByRole("group", { name: "Tests", exact: true });
+      await page.getByLabel("Find a test").fill("no such test");
+      await offered.first().waitFor({ state: "detached" });
+      expect("read out with the group", await readOut(tests), "Choose at least one test.");
+      await page.getByLabel("Find a test").fill("");
+      await offered.first().waitFor();
       expect("writes sent meanwhile", writes.slice(sent), []);
     });
 
@@ -1229,6 +1236,21 @@ const cashierFlow: Flow = {
       }
       await shift.getByText("Should be in the drawer").waitFor();
       await shift.getByText(/^KES [\d,]+$/).first().waitFor();
+    });
+
+    await step("an M-Pesa payment not chosen yet is asked for, and read out with the payments, though none is shown", async () => {
+      const posts: string[] = [];
+      const listen = (sent: PageRequest) => void (sent.method() === "POST" && posts.push(new URL(sent.url()).pathname));
+      page.on("request", listen);
+      await page.getByRole("button", { name: "M-Pesa, paid to the paybill" }).click();
+      const payments = page.getByRole("group", { name: "M-Pesa, paid to the paybill" });
+      await payments.getByLabel("Find the payment").fill("no such payment");
+      await page.getByRole("button", { name: "Record the payment chosen and print the receipt" }).click();
+      await page.getByText("Choose the payment from the list.", { exact: true }).waitFor();
+      expect("payments shown", await payments.getByRole("button").count(), 0);
+      expect("read out with the group", await readOut(payments), "Choose the payment from the list.");
+      page.off("request", listen);
+      expect("writes sent", posts, []);
     });
 
     await step("part paid in cash through a lost answer is billed and recorded once, under one key, and its receipt opens", async () => {
@@ -2074,6 +2096,8 @@ const labFlow: Flow = {
     const enterKeys: string[] = [];
     // The worklist is read every half minute: what its next read shows, however long that takes to come.
     const nextRead = { timeout: 45_000 };
+    /** Whether words end in a time within a minute of now: the API's, which the lab's slow computer is 40 minutes from. */
+    const aboutNow = (words: string) => [-60_000, 0, 60_000].map(off => new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Nairobi", hour: "2-digit", minute: "2-digit" }).format(Date.now() + off)).some(time => new RegExp(`at ${time}(?:\\.|$)`, "im").test(words));
     // What the page reads to print a slip: the order's report, never the visit's results.
     const slipReads: string[] = [];
     page.on("request", (sent) => {
@@ -2270,9 +2294,7 @@ const labFlow: Flow = {
       await page.getByRole("button", { name: "By phone" }).click();
       await page.getByRole("button", { name: "Just now" }).click();
       const calledAt = Date.now();
-      const nairobi = (at: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Nairobi", hour: "2-digit", minute: "2-digit" }).format(at);
-      const shown = await page.getByRole("button", { name: /^Just now, at / }).innerText();
-      expect("the moment shown, by the API's time", [nairobi(calledAt - 60_000), nairobi(calledAt), nairobi(calledAt + 60_000)].some(time => shown === `Just now, at ${time}`), true);
+      expect("the moment shown, by the API's time", aboutNow(await page.getByRole("button", { name: /^Just now, at / }).innerText()), true);
       // The release is held back until the lab has turned to the next patient.
       const releaseCall = (url: URL) => /^\/lab-results\/[\w-]+\/release$/.test(url.pathname);
       let goOn = () => {};
@@ -2428,13 +2450,17 @@ const labFlow: Flow = {
       await page.getByRole("status").filter({ hasText: "Released to the doctor: Full blood count." }).filter({ hasText: "not verified yet: Alone on duty." }).waitFor();
       await page.unroute(releaseCall);
       await page.getByRole("button", { name: "Save for a second person to check" }).click();
-      await page.getByRole("status").filter({ hasText: "Saved for a second person to check: Malaria rapid test." }).waitFor();
+      const saved = page.getByRole("status").filter({ hasText: "Saved for a second person to check: Malaria rapid test." });
+      await saved.waitFor();
+      expect("when it was saved, by the API's time", aboutNow(await saved.innerText()), true);
       await page.getByText(`The result slip prints once the rest of the tests asked for ${fourth} are back.`).waitFor();
       const opened: string[] = [];
       const listen = (sent: PageRequest) => void opened.push(new URL(sent.url()).pathname);
       page.on("request", listen);
       const [tab] = await Promise.all([context.waitForEvent("page"), print.click()]);
-      await page.getByRole("status").filter({ hasText: /^No result slip found at \d\d:\d\d\.$/ }).waitFor();
+      const none = page.getByRole("status").filter({ hasText: /^No result slip found at \d\d:\d\d\.$/ });
+      await none.waitFor();
+      expect("when nothing was found, by the API's time", aboutNow(await none.innerText()), true);
       page.off("request", listen);
       expect("documents opened", opened.filter(path => path.startsWith("/documents/")), []);
       if (!tab.isClosed())

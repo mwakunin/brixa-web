@@ -192,7 +192,8 @@ export function TriageForm({ entry, clinics, clinicsRead, draft, setDraft, onSen
             problem={problems.priority}
             tone={priority => priority}
           />
-          <fieldset className="flex min-w-0 flex-col gap-2.5">
+          {/* Described here too: while there is no clinic to choose, no button says it. */}
+          <fieldset aria-describedby={problems.clinic ? "clinic-problem" : undefined} className="flex min-w-0 flex-col gap-2.5">
             <legend className="pb-2.5 text-lg font-semibold">{words.sendTo(name)}</legend>
             {clinicsRead
               ? clinics.length === 0

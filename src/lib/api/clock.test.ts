@@ -2,83 +2,130 @@ import { describe, expect, it } from "vitest";
 
 import { apiClock } from "./clock";
 
-/** A desk whose clock is `wrong` ms out, calling an API whose answers each take `takes` ms to come and say its time at half way. */
-function desk(wrong: number) {
+/**
+ * A desk whose clock is `wrong` ms out, calling an API whose answers say
+ * their time at half way. Time passes for the desk's clock, its steady timer
+ * and the API alike; the clock can be put right, and a computer asleep stops
+ * its steady timer.
+ */
+function desk(wrong = 0) {
   let real = Date.parse("2026-11-30T09:00:00.400Z");
-  const clock = apiClock(() => real + wrong);
-  return {
-    clock,
-    call(takes: number, date: (at: Date) => string | null = at => at.toUTCString()) {
-      const sentAt = real + wrong;
-      const said = date(new Date(real + takes / 2));
-      real += takes;
-      clock.answered(said, sentAt);
+  let steady = 1_000;
+  let out = wrong;
+  const clock = apiClock(() => real + out, () => steady);
+  const at = {
+    pass(ms: number) {
+      real += ms;
+      steady += ms;
     },
-    pass: (ms: number) => {
+    asleep(ms: number) {
       real += ms;
     },
+    /** The desk's clock is put forward, or back. */
+    putOn(ms: number) {
+      out += ms;
+    },
+    call(takes: number, meanwhile: () => void = () => {}, date: (at: Date) => string | null = at => at.toUTCString()) {
+      const sent = clock.sent();
+      at.pass(takes / 2);
+      const said = date(new Date(real));
+      meanwhile();
+      at.pass(takes / 2);
+      clock.answered(said, sent);
+    },
     /** How far the clock is from the API's real time, in ms; nothing while it does not know it. */
-    out: () => {
+    error: () => {
       const now = clock.now();
-      return now === null ? null : now.getTime() - real;
+      return now === null ? null : Math.abs(now.getTime() - real);
     },
   };
+  return at;
 }
+
+/** Whether the desk knows the API's time, to within `ms`: not knowing it is not being right about it. */
+const knows = (at: ReturnType<typeof desk>, ms: number) => {
+  const error = at.error();
+  return error !== null && error < ms;
+};
 
 describe("the API's time, on a desk whose own clock may be wrong", () => {
   it("is not known before an answer says it, nor when one does not", () => {
-    const at = desk(0);
-    expect(at.out()).toBeNull();
-    at.call(200, () => null);
-    at.call(200, () => "nonsense");
-    expect(at.out()).toBeNull();
+    const at = desk();
+    expect(at.error()).toBeNull();
+    at.call(200, () => {}, () => null);
+    at.call(200, () => {}, () => "nonsense");
+    expect(at.error()).toBeNull();
   });
 
-  it("is the API's within a second, however far out the desk's clock is", () => {
+  it("is the API's within a second, however far out the desk's clock is, and however long ago the last answer was", () => {
     for (const wrong of [0, 40 * 60_000, -40 * 60_000, 86_400_000, -365 * 86_400_000]) {
       const at = desk(wrong);
       at.call(300);
-      at.pass(25_000);
-      expect([wrong, Math.abs(at.out()!) < 1_000]).toEqual([wrong, true]);
+      at.pass(2 * 3_600_000);
+      expect([wrong, knows(at, 1_000)]).toEqual([wrong, true]);
     }
   });
 
-  it("follows a desk clock put right while it is open, with the next answer", () => {
-    let real = Date.parse("2026-11-30T09:00:00Z");
-    let wrong = -40 * 60_000;
-    const clock = apiClock(() => real + wrong);
-    const call = () => {
-      const sentAt = real + wrong;
-      real += 100;
-      clock.answered(new Date(real).toUTCString(), sentAt);
-    };
-    call();
-    wrong = 0;
-    call();
-    expect(Math.abs(clock.now()!.getTime() - real)).toBeLessThan(1_000);
+  it("is the API's within a second from an answer that took a while, which says the time at its half way", () => {
+    const at = desk(-40 * 60_000);
+    at.call(4_800);
+    expect(knows(at, 1_000)).toBe(true);
   });
 
-  it("is not moved by an answer too slow to say it well, once one has", () => {
+  it("is not known once the desk's clock is put right, forward or back, until an answer says it again", () => {
+    for (const by of [40 * 60_000, -40 * 60_000, 86_400_000, -6_000]) {
+      const at = desk(-40 * 60_000);
+      at.call(200);
+      at.pass(5_000);
+      at.putOn(by);
+      expect([by, at.error()]).toEqual([by, null]);
+      at.call(200);
+      expect([by, knows(at, 1_000)]).toEqual([by, true]);
+    }
+  });
+
+  it("is not known once the computer has slept, until an answer says it again", () => {
+    const at = desk();
+    at.call(200);
+    at.asleep(3_600_000);
+    expect(at.error()).toBeNull();
+    at.call(200);
+    expect(knows(at, 1_000)).toBe(true);
+  });
+
+  it("stays known while the clock is eased by less than matters, as a computer keeping time does", () => {
+    const at = desk();
+    at.call(200);
+    at.pass(3_600_000);
+    at.putOn(1_800);
+    expect(knows(at, 3_000)).toBe(true);
+  });
+
+  it("is not learned from an answer the clock was put right under, or the computer slept through", () => {
+    for (const meanwhile of ["put on", "asleep"]) {
+      const at = desk();
+      at.call(200, () => (meanwhile === "asleep" ? at.asleep(3_600_000) : at.putOn(-600_000)));
+      expect([meanwhile, at.error()]).toEqual([meanwhile, null]);
+    }
+  });
+
+  it("is not moved by an answer too slow to say it well, while it is known", () => {
     const at = desk(-40 * 60_000);
     at.call(200);
-    const before = at.out()!;
-    // A minute on the way back: half way would be half a minute out.
-    at.call(60_000, () => new Date(Date.parse("2026-11-30T09:00:00Z")).toUTCString());
-    expect(Math.abs(at.out()! - before)).toBeLessThan(1);
-    // With nothing better known, a slow answer is better than the desk's clock.
-    const first = desk(-40 * 60_000);
-    first.call(60_000);
-    expect(first.out()).not.toBeNull();
-    expect(Math.abs(first.out()!)).toBeLessThan(60_000);
+    const before = at.error()!;
+    // A minute on the way back only: half way would be half a minute out.
+    at.call(60_000, () => {}, date => new Date(date.getTime() - 30_000).toUTCString());
+    expect(Math.abs(at.error()! - before)).toBeLessThan(1);
   });
 
-  it("is not moved by an answer the desk's clock was changed under", () => {
-    let now = Date.parse("2026-11-30T09:00:00Z");
-    const clock = apiClock(() => now);
-    clock.answered(new Date(now).toUTCString(), now);
-    const sentAt = now;
-    now -= 10 * 60_000;
-    clock.answered(new Date(sentAt).toUTCString(), sentAt);
-    expect(clock.now()!.getTime()).toBe(now + 500);
+  it("is learned from a slow answer when nothing better is known: never, or no longer", () => {
+    const first = desk(-40 * 60_000);
+    first.call(60_000);
+    expect(knows(first, 60_000)).toBe(true);
+    const later = desk();
+    later.call(200);
+    later.putOn(3_600_000);
+    later.call(60_000);
+    expect(knows(later, 60_000)).toBe(true);
   });
 });

@@ -150,7 +150,8 @@ export function AskWaiver({ visit, listed, draft, setDraft, onBack, children }: 
         <fieldset disabled={waiting !== null} className="flex min-w-0 max-w-[900px] flex-col gap-4">
           <legend className="pb-1 text-lg font-semibold">{words.title}</legend>
           <p className="text-secondary-foreground">{words.intro(visit.patient.name)}</p>
-          <div role="group" aria-labelledby={id} className="flex flex-col gap-2">
+          {/* Described here too: while no bill is shown, no button says it. */}
+          <div role="group" aria-labelledby={id} aria-describedby={problems.bill ? `${id}-problem` : undefined} className="flex flex-col gap-2">
             <p id={id} className="font-semibold">{words.which}</p>
             {account.data || unbilledCents > 0
               ? (

@@ -11,7 +11,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api/client";
-import { apiTime } from "@/lib/api/clock";
+import { apiNow, apiTime } from "@/lib/api/clock";
 import { unwrap } from "@/lib/api/refusal";
 import { type WriteState } from "@/lib/api/repeat-safe";
 import { businessDate, clockTime, printedDay } from "@/lib/dates";
@@ -159,10 +159,8 @@ export function ToldForm({ told, problems, held, help, results, onChange }: {
   const id = useId();
   const timeId = `${id}-time`;
   const problemId = (field: ToldField) => (problems[field] ? `${id}-${field}` : undefined);
-  // The API's time, as a desk's own clock may be wrong; this computer's until an answer has said it.
-  const now = () => apiTime.now() ?? new Date();
   const pressedAt = told.when?.kind === "now" ? told.when.at : null;
-  const yesterday = told.when?.kind === "at" && told.when.date !== businessDate(now());
+  const yesterday = told.when?.kind === "at" && told.when.date !== businessDate(apiNow());
   const problem = (field: ToldField) => problems[field] && <p id={problemId(field)} data-problem className="text-sm font-semibold text-problem-foreground">{problems[field]}</p>;
   return (
     <Alert variant="caution" className="flex-col">
@@ -201,7 +199,7 @@ export function ToldForm({ told, problems, held, help, results, onChange }: {
                   aria-describedby={[yesterday && `${id}-yesterday`, problemId("when")].filter(Boolean).join(" ") || undefined}
                   aria-invalid={problems.when ? true : undefined}
                   value={told.when?.kind === "at" ? told.when.time : ""}
-                  onChange={event => onChange({ ...told, when: event.target.value ? { kind: "at", time: event.target.value, date: callDay(event.target.value, now()) } : null })}
+                  onChange={event => onChange({ ...told, when: event.target.value ? { kind: "at", time: event.target.value, date: callDay(event.target.value, apiNow()) } : null })}
                   className={cn("h-12 rounded-lg border border-input bg-card px-3.5 text-foreground disabled:bg-muted", problems.when && "border-2 border-problem-foreground")}
                 />
                 {yesterday && <span id={`${id}-yesterday`} className="font-semibold">{words.toldYesterday}</span>}
@@ -218,7 +216,7 @@ export function ToldForm({ told, problems, held, help, results, onChange }: {
 /** Who was told of a critical value, once recorded: with the day, for a call before today. */
 export function ToldLine({ told }: { told: NonNullable<LabResult["told"]> }) {
   const [at, how] = [new Date(told.at), words.toldHowWords[told.how]];
-  const [date, today] = [businessDate(at), businessDate()];
+  const [date, today] = [businessDate(at), businessDate(apiNow())];
   return <p className="text-sm text-secondary-foreground">{date === today ? words.toldRecorded(told.name, how, clockTime(at)) : words.toldRecordedOn(told.name, how, printedDay(date, today), clockTime(at))}</p>;
 }
 
@@ -287,7 +285,7 @@ export function PrintSlip({ documentId, name, orderId }: { documentId: string | 
       setFound(slip);
       if (slip === null) {
         tab?.close();
-        setNone(clockTime(new Date()));
+        setNone(clockTime(apiNow()));
         return;
       }
       await openDocument(slip, tab);

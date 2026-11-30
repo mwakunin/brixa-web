@@ -540,7 +540,8 @@ function PaybillPayments({ payments, chosenId, onChoose, problem }: {
   const [term, setTerm] = useState("");
   const shown = payments.data ? matchingPayments(payments.data, term) : [];
   return (
-    <div className="flex flex-col gap-2.5">
+    // The group says its problem too: while no payment is shown, no button does.
+    <div role="group" aria-label={words.methods.paybill} aria-describedby={problem ? `${id}-problem` : undefined} className="flex flex-col gap-2.5">
       <TextField
         className="max-w-[520px]"
         label={words.find}

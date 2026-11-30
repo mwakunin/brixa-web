@@ -32,12 +32,12 @@ export const facilityHeader: Middleware = {
 };
 
 /** When each request was sent, for what its answer says of the API's time. */
-const sentAt = new WeakMap<Request, number>();
+const sentAt = new WeakMap<Request, ReturnType<typeof apiTime.sent>>();
 
 /** Learns the API's time from every answer (`clock.ts`). */
 export const timeKept: Middleware = {
   onRequest({ request }) {
-    sentAt.set(request, Date.now());
+    sentAt.set(request, apiTime.sent());
   },
   onResponse({ request, response }) {
     const sent = sentAt.get(request);

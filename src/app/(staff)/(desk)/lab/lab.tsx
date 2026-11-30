@@ -11,6 +11,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { labWorklistKey, useLabWorklist } from "@/hooks/use-lab";
 import { useAwaitedAmong } from "@/hooks/use-repeat-safe";
+import { apiNow } from "@/lib/api/clock";
 import { failureText } from "@/lib/api/refusal";
 import { businessDate, printedDay } from "@/lib/dates";
 import { asListed, checkGroups, enteredByWords } from "@/lib/lab";
@@ -215,7 +216,7 @@ function WorkList({ list, toCheck, waiting, chosenKey, failure, onRetry, onChoos
   unanswered: [string, Chosen][];
   finished: { key: string; work: Results; acted: ReturnType<typeof actedHere> }[];
 }) {
-  const today = businessDate();
+  const today = businessDate(apiNow());
   return (
     <section aria-label={words.work} className="flex min-h-0 w-[300px] shrink-0 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-5 lg:w-[320px] xl:w-[360px] 2xl:w-[400px]">
       {list

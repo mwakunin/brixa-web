@@ -18,6 +18,7 @@
  */
 import type { WriteState } from "@/lib/api/repeat-safe";
 
+import { apiNow } from "@/lib/api/clock";
 import { ApiError } from "@/lib/api/refusal";
 import { clockTime } from "@/lib/dates";
 import { type Acted, type CheckGroup, emptyTold, type EnterBody, type LabResult, type Reason, reasonText, type Specimen, type SpecimenTest, testsTyped, type Told, toldBody, type ToldDraft, type ToldField, type Typed, valuesBody } from "@/lib/lab";
@@ -236,7 +237,7 @@ export async function pressResults(
   const did = (): LabDone[] => {
     // One the list shows dealt with since is not waiting for a second person: its part of the panel says where it is.
     const waits = work().shown.flatMap(({ known }) => (known && saved.has(known.orderItemId) ? [known.name] : []));
-    return [...said(released), ...(waits.length > 0 ? [{ kind: "saved" as const, tests: waits, at: clockTime(new Date()) }] : [])];
+    return [...said(released), ...(waits.length > 0 ? [{ kind: "saved" as const, tests: waits, at: clockTime(apiNow()) }] : [])];
   };
   const stopped = (): Pressed => ({ kind: "stopped", did: did() });
 
