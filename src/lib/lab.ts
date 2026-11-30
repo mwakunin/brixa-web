@@ -1,5 +1,6 @@
 import type { paths } from "@/lib/api/schema";
 
+import { apiTime } from "@/lib/api/clock";
 import { ApiError, failureText } from "@/lib/api/refusal";
 import { businessDate, clockTime, dayWithin } from "@/lib/dates";
 import { mayBeThousands, tooManyDigits } from "@/lib/typed-number";
@@ -91,7 +92,7 @@ export function reasonText(reason: Reason): string | null {
 export interface ToldDraft {
   name: string;
   how: Told["how"] | null;
-  when: { kind: "now"; /** The moment it was pressed, by the API's clock; none while that is not known. */ at: string | null } | { kind: "at"; time: string; /** The day it was given on: the press that sends it may come after midnight. */ date: string } | null;
+  when: { kind: "now"; /** The moment it was pressed, by the API's clock; none while that is not known. */ at: string | null } | { kind: "at"; time: string; /** Its day, by the API's time as it was given: the press that sends it may come after midnight. None while that was not known. */ date: string | null } | null;
 }
 
 export const emptyTold: ToldDraft = { name: "", how: null, when: null };
@@ -104,8 +105,9 @@ const YESTERDAYS_MS = 6 * 3_600_000;
 /**
  * The day a typed time of a call is on. It is yesterday's when that was no
  * more than six hours ago, so it is still to come today: a call made before
- * midnight and recorded after it. Any other time to come is today's, for
- * the API to refuse, so a slip is never taken for yesterday's.
+ * midnight and recorded after it. Any other time to come is today's: up to
+ * five minutes ahead the API records it as now, and refuses it further
+ * ahead, so a slip is never taken for yesterday's.
  */
 export function callDay(time: string, now: Date): string {
   const today = businessDate(now);
@@ -116,10 +118,12 @@ export function callDay(time: string, now: Date): string {
 /**
  * Who was told, as a release or a verification sends it: who and how, and
  * when. Just now is the moment it was pressed, however late the request
- * arrives; a time given is on its day, in Nairobi's time (+03:00).
+ * arrives; a time given is on its day, in Nairobi's time (+03:00), never by
+ * the desk's own clock: while the API's time is not known, only just now is
+ * sent, with no time, for the API to take as the moment it arrives.
  * Whether the time is past is the API's to say.
  */
-export function toldBody(draft: ToldDraft): { ok: true; told: Told } | { ok: false; problems: Partial<Record<ToldField, string>> } {
+export function toldBody(draft: ToldDraft, now: Date | null = apiTime.now()): { ok: true; told: Told } | { ok: false; problems: Partial<Record<ToldField, string>> } {
   const problems: Partial<Record<ToldField, string>> = {};
   const name = draft.name.trim();
   if (name === "")
@@ -134,7 +138,10 @@ export function toldBody(draft: ToldDraft): { ok: true; told: Told } | { ok: fal
     problems.when = words.problems.toldTime;
   if (Object.keys(problems).length > 0 || draft.how === null)
     return { ok: false, problems };
-  const at = given ? `${given.date}T${time}:00+03:00` : draft.when?.kind === "now" ? draft.when.at : null;
+  const date = given && (given.date ?? (now && callDay(given.time, now)));
+  if (given && !date)
+    return { ok: false, problems: { when: words.problems.toldUnknown } };
+  const at = date ? `${date}T${time}:00+03:00` : draft.when?.kind === "now" ? draft.when.at : null;
   return { ok: true, told: { name, how: draft.how, ...(at ? { at } : {}) } };
 }
 

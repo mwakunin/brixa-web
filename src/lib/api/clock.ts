@@ -22,10 +22,18 @@ export function apiClock(clock: () => number = () => Date.now(), steady: () => n
   let known: Moment & { ahead: number } | null = null;
   const moment = (): Moment => ({ clock: clock(), steady: steady() });
   const moved = (since: Moment) => Math.abs((clock() - since.clock) - (steady() - since.steady)) > MOVED_MS;
-  const standing = () => (known !== null && !moved(known) ? known : null);
+  /** What is known, given up for good once the two no longer agree: a computer put back and then asleep by as much would agree again, and be wrong. */
+  const standing = () => {
+    if (known !== null && moved(known))
+      known = null;
+    return known;
+  };
   return {
     /** A request is sent now. */
-    sent: moment,
+    sent() {
+      standing();
+      return moment();
+    },
     /** An answer came, with this `Date`, to a request sent at `sent`. */
     answered(date: string | null, sent: Moment) {
       const said = date === null ? Number.NaN : Date.parse(date);

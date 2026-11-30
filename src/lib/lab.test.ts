@@ -144,6 +144,18 @@ describe("who was told of a critical value", () => {
     });
   });
 
+  it("works out the day of a time given while the API's was not known, once it is, never by the desk's clock", () => {
+    const given = { ...ready, when: { kind: "at" as const, time: "23:58", date: null } };
+    expect(toldBody(given, new Date("2026-12-01T00:03:00+03:00"))).toMatchObject({ ok: true, told: { at: "2026-11-30T23:58:00+03:00" } });
+    expect(toldBody({ ...given, when: { ...given.when, time: "00:01" } }, new Date("2026-12-01T00:03:00+03:00"))).toMatchObject({ ok: true, told: { at: "2026-12-01T00:01:00+03:00" } });
+    // Not known yet: asked to wait, or to say just now, which needs no time.
+    expect(toldBody(given, null)).toEqual({ ok: false, problems: { when: "The time could not be checked. Press Just now, or press again in a moment." } });
+    expect(toldBody({ ...ready, when: { kind: "now", at: null } }, null)).toMatchObject({ ok: true });
+    // One given while it was known keeps its day, known or not.
+    expect(toldBody({ ...given, when: { ...given.when, date: "2026-11-29" } }, null)).toMatchObject({ ok: true, told: { at: "2026-11-29T23:58:00+03:00" } });
+    expect(toldBody({ ...given, when: { ...given.when, date: "2026-11-29" } }, new Date("2026-12-01T00:03:00+03:00"))).toMatchObject({ ok: true, told: { at: "2026-11-29T23:58:00+03:00" } });
+  });
+
   it("asks for each part, and a time of day", () => {
     expect(toldBody(emptyTold)).toEqual({ ok: false, problems: { name: "Say who you told.", how: "Say how you told them.", when: "Say when you told them." } });
     expect(toldBody({ ...ready, when: { kind: "at", time: "25:10", date: "2026-11-29" } })).toEqual({ ok: false, problems: { when: "Give the time as hours and minutes, such as 09:05." } });

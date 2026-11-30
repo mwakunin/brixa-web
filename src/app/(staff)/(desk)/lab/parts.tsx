@@ -160,7 +160,14 @@ export function ToldForm({ told, problems, held, help, results, onChange }: {
   const timeId = `${id}-time`;
   const problemId = (field: ToldField) => (problems[field] ? `${id}-${field}` : undefined);
   const pressedAt = told.when?.kind === "now" ? told.when.at : null;
-  const yesterday = told.when?.kind === "at" && told.when.date !== businessDate(apiNow());
+  // By the API's time alone, as a record's day: not known, it is worked out once it is.
+  const known = apiTime.now();
+  const given = told.when?.kind === "at" ? told.when : null;
+  const dayed = (time: string) => {
+    const now = apiTime.now();
+    return { kind: "at" as const, time, date: now && callDay(time, now) };
+  };
+  const yesterday = given !== null && known !== null && (given.date ?? callDay(given.time, known)) !== businessDate(known);
   const problem = (field: ToldField) => problems[field] && <p id={problemId(field)} data-problem className="text-sm font-semibold text-problem-foreground">{problems[field]}</p>;
   return (
     <Alert variant="caution" className="flex-col">
@@ -198,8 +205,8 @@ export function ToldForm({ told, problems, held, help, results, onChange }: {
                   type="time"
                   aria-describedby={[yesterday && `${id}-yesterday`, problemId("when")].filter(Boolean).join(" ") || undefined}
                   aria-invalid={problems.when ? true : undefined}
-                  value={told.when?.kind === "at" ? told.when.time : ""}
-                  onChange={event => onChange({ ...told, when: event.target.value ? { kind: "at", time: event.target.value, date: callDay(event.target.value, apiNow()) } : null })}
+                  value={given?.time ?? ""}
+                  onChange={event => onChange({ ...told, when: event.target.value ? dayed(event.target.value) : null })}
                   className={cn("h-12 rounded-lg border border-input bg-card px-3.5 text-foreground disabled:bg-muted", problems.when && "border-2 border-problem-foreground")}
                 />
                 {yesterday && <span id={`${id}-yesterday`} className="font-semibold">{words.toldYesterday}</span>}

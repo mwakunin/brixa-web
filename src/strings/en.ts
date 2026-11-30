@@ -731,6 +731,7 @@ export const en = {
       toldHow: "Say how you told them.",
       toldWhen: "Say when you told them.",
       toldTime: "Give the time as hours and minutes, such as 09:05.",
+      toldUnknown: "The time could not be checked. Press Just now, or press again in a moment.",
     },
     savedNotReleased: "Saved, not released yet",
     resultStatus: {

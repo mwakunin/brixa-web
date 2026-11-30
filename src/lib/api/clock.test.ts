@@ -33,6 +33,8 @@ function desk(wrong = 0) {
       at.pass(takes / 2);
       clock.answered(said, sent);
     },
+    /** A request is sent, whose answer does not come. */
+    send: () => void clock.sent(),
     /** How far the clock is from the API's real time, in ms; nothing while it does not know it. */
     error: () => {
       const now = clock.now();
@@ -91,6 +93,22 @@ describe("the API's time, on a desk whose own clock may be wrong", () => {
     expect(at.error()).toBeNull();
     at.call(200);
     expect(knows(at, 1_000)).toBe(true);
+  });
+
+  it("stays unknown, once found to have moved, though the two come to agree again: put back an hour, then asleep an hour", () => {
+    for (const found of ["asked", "a request sent"]) {
+      const at = desk();
+      at.call(200);
+      at.putOn(-3_600_000);
+      if (found === "asked")
+        at.error();
+      else
+        at.send();
+      at.asleep(3_600_000);
+      expect([found, at.error()]).toEqual([found, null]);
+      at.call(200);
+      expect([found, knows(at, 1_000)]).toEqual([found, true]);
+    }
   });
 
   it("stays known while the clock is eased by less than matters, as a computer keeping time does", () => {
