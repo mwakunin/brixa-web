@@ -17,6 +17,7 @@ import {
   releaseLabel,
   testsTyped,
   toldBody,
+  toldWords,
   valuesBody,
   valueWords,
 } from "./lab";
@@ -176,6 +177,16 @@ describe("the day a typed time of a call is on", () => {
   it("is today while what is typed is not a time", () => {
     expect(day("", "2026-11-30T00:03:00+03:00")).toBe("2026-11-30");
     expect(day("25:10", "2026-11-30T00:03:00+03:00")).toBe("2026-11-30");
+  });
+});
+
+describe("who was told, once recorded", () => {
+  const told = (at: string) => toldWords({ name: "Dr Daniel Kamau", how: "phone", at }, "2026-12-01");
+
+  it("is said with its time, and with its day before today", () => {
+    expect(told("2026-12-01T07:05:00.000Z")).toBe("Told Dr Daniel Kamau, by phone, at 10:05.");
+    expect(told("2026-11-30T20:58:00.000Z")).toBe("Told Dr Daniel Kamau, by phone, yesterday at 23:58.");
+    expect(told("2026-11-28T20:58:00.000Z")).toBe("Told Dr Daniel Kamau, by phone, 28 November at 23:58.");
   });
 });
 

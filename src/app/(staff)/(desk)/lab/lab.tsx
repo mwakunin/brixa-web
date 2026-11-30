@@ -13,7 +13,7 @@ import { labWorklistKey, useLabWorklist } from "@/hooks/use-lab";
 import { useAwaitedAmong } from "@/hooks/use-repeat-safe";
 import { apiNow } from "@/lib/api/clock";
 import { failureText } from "@/lib/api/refusal";
-import { businessDate, printedDay } from "@/lib/dates";
+import { businessDate, dayWithin } from "@/lib/dates";
 import { asListed, checkGroups, enteredByWords } from "@/lib/lab";
 import { actedHere, emptyCheckDraft, emptyResultDraft } from "@/lib/lab-press";
 import { cn } from "@/lib/utils";
@@ -246,7 +246,7 @@ function WorkList({ list, toCheck, waiting, chosenKey, failure, onRetry, onChoos
                     line={[words.specimen[due.specimenType], due.tests.map(test => test.name).join(", ")].join(" · ")}
                     urgent={due.urgency === "urgent"}
                     unpaid={due.tests.some(test => test.unpaid)}
-                    note={due.visitEndedAt ? words.visitEnded(printedDay(businessDate(new Date(due.visitEndedAt)), today)) : null}
+                    note={due.visitEndedAt ? words.visitEnded(dayWithin(businessDate(new Date(due.visitEndedAt)), today)) : null}
                     action={words.collect}
                     actionLabel={words.collectWho(due.patient.name)}
                     onChoose={() => onChoose({ kind: "collect", due })}

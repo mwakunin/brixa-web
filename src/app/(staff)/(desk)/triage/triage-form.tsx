@@ -14,7 +14,7 @@ import { useAllergies } from "@/hooks/use-triage";
 import { api } from "@/lib/api/client";
 import { ApiError, failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
-import { businessDate, clockTime, printedDay } from "@/lib/dates";
+import { businessDate, clockTime, dayWithin } from "@/lib/dates";
 import {
   type AllergyCategory,
   ageWords,
@@ -293,7 +293,7 @@ function Allergies({ allergies, draft, onChange, problem }: {
           ))}
         </ul>
       )}
-      {noneKnown && <p>{words.noneKnownBefore(printedDay(businessDate(new Date(noneKnown.recordedAt)), today), noneKnown.recordedBy.name)}</p>}
+      {noneKnown && <p>{words.noneKnownBefore(dayWithin(businessDate(new Date(noneKnown.recordedAt)), today), noneKnown.recordedBy.name)}</p>}
       <div className="flex flex-wrap gap-2">
         {/* "None known" only once the record is read and none stands, as the API refuses it beside an allergy on record; kept
             while chosen, so a choice the record has since made wrong can be taken back. */}

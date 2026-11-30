@@ -14,9 +14,9 @@ import { api } from "@/lib/api/client";
 import { apiNow, apiTime } from "@/lib/api/clock";
 import { unwrap } from "@/lib/api/refusal";
 import { type WriteState } from "@/lib/api/repeat-safe";
-import { businessDate, clockTime, printedDay } from "@/lib/dates";
+import { businessDate, clockTime } from "@/lib/dates";
 import { documentFailureText, documentTab, openDocument } from "@/lib/documents";
-import { callDay, flagShown, labRefusalText, rangeWords, valueWords } from "@/lib/lab";
+import { callDay, flagShown, labRefusalText, rangeWords, toldWords, valueWords } from "@/lib/lab";
 import { ageWords } from "@/lib/triage";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
@@ -213,11 +213,9 @@ export function ToldForm({ told, problems, held, help, results, onChange }: {
   );
 }
 
-/** Who was told of a critical value, once recorded: with the day, for a call before today. */
+/** Who was told of a critical value, once recorded. */
 export function ToldLine({ told }: { told: NonNullable<LabResult["told"]> }) {
-  const [at, how] = [new Date(told.at), words.toldHowWords[told.how]];
-  const [date, today] = [businessDate(at), businessDate(apiNow())];
-  return <p className="text-sm text-secondary-foreground">{date === today ? words.toldRecorded(told.name, how, clockTime(at)) : words.toldRecordedOn(told.name, how, printedDay(date, today), clockTime(at))}</p>;
+  return <p className="text-sm text-secondary-foreground">{toldWords(told, businessDate(apiNow()))}</p>;
 }
 
 /**

@@ -107,6 +107,12 @@ export function printedDay(date: string, today: string): string {
   return printedDateThisYear(date, today);
 }
 
+/** A recent day in the middle of a sentence: "today", "yesterday", else the date ("3 March"). */
+export function dayWithin(date: string, today: string): string {
+  const day = printedDay(date, today);
+  return day === en.dates.today || day === en.dates.yesterday ? day.toLowerCase() : day;
+}
+
 const clockParts = new Intl.DateTimeFormat("en-GB", {
   timeZone: BUSINESS_TIME_ZONE,
   numberingSystem: "latn",

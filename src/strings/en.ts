@@ -421,7 +421,7 @@ export const en = {
     allergiesChecking: "Checking the allergies on record…",
     allergiesReadFailed: (why: string) => `The allergies on record could not be read: ${why}`,
     noneKnown: "None known",
-    noneKnownBefore: (when: string, who: string) => `None known, as ${who} recorded on ${when}.`,
+    noneKnownBefore: (when: string, who: string) => `None known, as recorded by ${who}, ${when}.`,
     onRecord: "On record",
     allergyLine: (allergen: string, details: string[]) => (details.length > 0 ? `${allergen}: ${details.join(", ")}` : allergen),
     recordAllergy: "Record an allergy",

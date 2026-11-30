@@ -3,7 +3,7 @@ import type { paths } from "@/lib/api/schema";
 import type { WriteState } from "@/lib/api/repeat-safe";
 
 import { ApiError } from "@/lib/api/refusal";
-import { businessDate, printedDay } from "@/lib/dates";
+import { businessDate, dayWithin } from "@/lib/dates";
 import { mayBeThousands } from "@/lib/typed-number";
 import { offeredTests } from "@/lib/walk-in";
 import { en } from "@/strings/en";
@@ -107,7 +107,7 @@ export function allergiesShown(allergies: readonly Allergy[]): { kind: "found"; 
 export function lastVisitWords(last: Consultation["lastVisit"], today: string): string | null {
   if (!last)
     return null;
-  const when = printedDay(businessDate(new Date(last.startedAt)), today);
+  const when = dayWithin(businessDate(new Date(last.startedAt)), today);
   if (last.restricted)
     return words.lastVisitRestricted(when);
   const what = [last.diagnoses.join(", ").toLowerCase() || null, last.medicines.length > 0 ? words.given(last.medicines.join(", ").toLowerCase()) : null].filter(part => part !== null);

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { businessDate, clockTime, msUntilDayAfter, msUntilNextBusinessDay, printedAge, printedDate, printedDay, printedSince } from "./dates";
+import { businessDate, clockTime, dayWithin, msUntilDayAfter, msUntilNextBusinessDay, printedAge, printedDate, printedDay, printedSince } from "./dates";
 
 // A desk computer set to another zone: every answer below must still be Nairobi's.
 const devicesZone = process.env.TZ;
@@ -87,6 +87,10 @@ describe("dates in words", () => {
     // 22:30 UTC on the 21st is 01:30 on the 22nd in Nairobi: today.
     expect(printedSince(new Date("2026-11-21T22:30:00Z"), "2026-11-22")).toBe("01:30");
     expect(printedSince(new Date("2025-12-30T06:00:00Z"), "2026-11-22")).toBe("30 December 2025, 09:00");
+  });
+
+  it("read on in the middle of a sentence", () => {
+    expect(["2026-11-22", "2026-11-21", "2026-03-03"].map(date => dayWithin(date, "2026-11-22"))).toEqual(["today", "yesterday", "3 March"]);
   });
 
   it("know yesterday across a month and a year", () => {

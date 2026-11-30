@@ -1,7 +1,7 @@
 import type { paths } from "@/lib/api/schema";
 
 import { ApiError, failureText } from "@/lib/api/refusal";
-import { businessDate } from "@/lib/dates";
+import { businessDate, clockTime, dayWithin } from "@/lib/dates";
 import { mayBeThousands, tooManyDigits } from "@/lib/typed-number";
 import { en } from "@/strings/en";
 
@@ -168,6 +168,13 @@ export function asListed(specimen: Specimen, list: Worklist | undefined, listedB
       result: { id: resulted(test)?.id ?? "", status: pending.get(test.orderItemId)?.status ?? "verified" },
     })),
   };
+}
+
+/** Who was told of a critical value, once recorded: with the day, for a call before today. */
+export function toldWords(told: NonNullable<LabResult["told"]>, today: string): string {
+  const [at, how] = [new Date(told.at), words.toldHowWords[told.how]];
+  const date = businessDate(at);
+  return date === today ? words.toldRecorded(told.name, how, clockTime(at)) : words.toldRecordedOn(told.name, how, dayWithin(date, today), clockTime(at));
 }
 
 /** Who entered the results to check: everyone who did, once each. */
