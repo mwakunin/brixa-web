@@ -193,6 +193,16 @@ describe("a medicine on the prescription", () => {
     expect(prescriptionBody([line({ doseAmount: "2,5", instructions: " Take with food. " })])).toEqual({ ok: true, body: { items: [{ drugCode: "AL-20-120-TAB", doseAmount: "2.5", frequency: "bd", durationDays: 3, instructions: "Take with food." }] } });
   });
 
+  it("is asked for again when a comma in its dose may be a thousand's, or in how many to give, and never sent as a decimal", () => {
+    const comma = "Type it without a comma, and with a point for decimals, such as 10.9.";
+    for (const typed of ["1,000", "250,000", "0,125"])
+      expect([typed, prescriptionBody([line({ doseAmount: typed })])]).toEqual([typed, { ok: false, problems: { l1: { doseAmount: comma } } }]);
+    expect(prescriptionBody([line({ frequency: "prn", days: "", quantity: "1,000" })])).toEqual({ ok: false, problems: { l1: { quantity: comma } } });
+    expect(prescriptionBody([line({ doseAmount: "1000" })])).toMatchObject({ ok: true, body: { items: [{ doseAmount: "1000" }] } });
+    // Left in the field before the doctor chose another frequency: it is not sent, so it is not asked about.
+    expect(prescriptionBody([line({ quantity: "1,000" })])).toMatchObject({ ok: true });
+  });
+
   it("has no days once only, and how many in all when needed", () => {
     expect(prescriptionBody([line({ frequency: "stat", days: "3" })])).toEqual({ ok: true, body: { items: [{ drugCode: "AL-20-120-TAB", doseAmount: "4", frequency: "stat" }] } });
     expect(prescriptionBody([line({ frequency: "prn", days: "", quantity: "10" })])).toEqual({ ok: true, body: { items: [{ drugCode: "AL-20-120-TAB", doseAmount: "4", frequency: "prn", quantity: "10" }] } });

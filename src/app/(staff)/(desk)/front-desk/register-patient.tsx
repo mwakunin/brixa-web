@@ -268,7 +268,7 @@ export function RegisterPatient({ draft, onDraft, onBack, onRegistered, onOpen }
                 <>
                   <p className="text-secondary-foreground">{words.unidentifiedHelp}</p>
                   <SexChoice value={draft.sex} notKnown onChange={sex => change({ sex })} problem={problems.sex} />
-                  <TextField label={words.ageUnidentified} inputMode="numeric" maxLength={3} value={draft.age} onChange={event => change({ age: event.target.value })} problem={problems.age} className="w-[200px]" />
+                  <TextField label={words.ageUnidentified} inputMode="numeric" value={draft.age} onChange={event => change({ age: event.target.value })} problem={problems.age} className="w-[200px]" />
                 </>
               )
             : (
@@ -398,6 +398,7 @@ function SexChoice({ value, notKnown = false, onChange, problem }: { value: Regi
 function BirthAndAge({ draft, change, problems }: { draft: RegistrationDraft; change: (patch: Partial<RegistrationDraft>) => void; problems: Problems }) {
   const id = useId();
   const small = (label: string) => <span className="text-sm font-normal text-secondary-foreground">{label}</span>;
+  // No length limit on the date's parts or the age: a number cut short is another number, and a valid one.
   // A date that is not possible is the three parts together: each says so, and where.
   const dateInvalid = problems.dateOfBirth ? { "aria-invalid": true, "aria-describedby": `${id}-date` } : {};
   return (
@@ -406,15 +407,14 @@ function BirthAndAge({ draft, change, problems }: { draft: RegistrationDraft; ch
         <fieldset aria-describedby={problems.dateOfBirth ? `${id}-date` : undefined} className="flex flex-col">
           <legend className="pb-1.5 font-semibold">{words.dateOfBirth}</legend>
           <div className="flex gap-3">
-            <TextField label={small(words.day)} inputMode="numeric" maxLength={2} value={draft.day} onChange={event => change({ day: event.target.value })} {...dateInvalid} className="w-16" />
-            <TextField label={small(words.month)} inputMode="numeric" maxLength={2} value={draft.month} onChange={event => change({ month: event.target.value })} {...dateInvalid} className="w-16" />
-            <TextField label={small(words.year)} inputMode="numeric" maxLength={4} value={draft.year} onChange={event => change({ year: event.target.value })} {...dateInvalid} className="w-24" />
+            <TextField label={small(words.day)} inputMode="numeric" value={draft.day} onChange={event => change({ day: event.target.value })} {...dateInvalid} className="w-16" />
+            <TextField label={small(words.month)} inputMode="numeric" value={draft.month} onChange={event => change({ month: event.target.value })} {...dateInvalid} className="w-16" />
+            <TextField label={small(words.year)} inputMode="numeric" value={draft.year} onChange={event => change({ year: event.target.value })} {...dateInvalid} className="w-24" />
           </div>
         </fieldset>
         <TextField
           label={words.age}
           inputMode="numeric"
-          maxLength={3}
           value={draft.age}
           onChange={event => change({ age: event.target.value })}
           aria-describedby={problems.age ? `${id}-age` : undefined}

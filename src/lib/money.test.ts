@@ -40,5 +40,8 @@ describe("an amount typed in shillings", () => {
   it("is at most what the API takes as one amount, KES 20,000,000", () => {
     expect(centsFromShillings("20,000,000")).toBe(2_000_000_000);
     expect(centsFromShillings("20000001")).toBeNull();
+    // The field has no length limit, so a number is refused whole, never cut to one that is taken.
+    expect(centsFromShillings("9".repeat(400))).toBeNull();
+    expect(centsFromShillings("        100000")).toBe(10_000_000);
   });
 });

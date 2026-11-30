@@ -26,8 +26,8 @@ import { en } from "@/strings/en";
 
 const words = en.cashier.pay;
 
-/** As long as a reference, a phone or an amount the API takes. */
-const LIMITS = { amount: 12, phone: 16, reference: 40, find: 20 };
+/** As long as a reference or a phone the API takes. None on an amount: a number cut short is another number, and a valid one. */
+const LIMITS = { phone: 16, reference: 40, find: 20 };
 
 /** What a payment is taken towards: a visit, whose charges not billed yet are billed first, or one bill already out. */
 export type Towards
@@ -371,7 +371,6 @@ export function TakePayment({ patient, towards, dueCents, dueRead, nothingDue, h
                   label={words.amount}
                   inputMode="numeric"
                   autoComplete="off"
-                  maxLength={LIMITS.amount}
                   value={amount}
                   onChange={(event) => {
                     setAmountTyped(true);

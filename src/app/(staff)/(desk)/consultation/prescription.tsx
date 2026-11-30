@@ -115,11 +115,11 @@ function Medicine({ line, needsReason, problems, onChange, onRemove }: {
         <Button variant="link" aria-label={words.removeWho(name)} onClick={onRemove}>{words.remove}</Button>
       </div>
       <div className="grid grid-cols-1 items-start gap-3.5 md:grid-cols-3">
+        {/* No length limit on the dose, the days or how many: a number cut short is another number, and a valid one. */}
         <TextField
           label={doseLabel(line.drug.doseUnit)}
           inputMode="decimal"
           autoComplete="off"
-          maxLength={8}
           value={line.doseAmount}
           onChange={event => onChange({ doseAmount: event.target.value })}
           problem={problems.doseAmount}
@@ -141,8 +141,8 @@ function Medicine({ line, needsReason, problems, onChange, onRemove }: {
           {problems.frequency && <p id={`${frequencyId}-problem`} data-problem className="text-sm font-semibold text-problem-foreground">{problems.frequency}</p>}
         </div>
         {line.frequency === "prn"
-          ? <TextField label={words.howManyInAll} hint={words.howManyInAllHint} inputMode="decimal" autoComplete="off" maxLength={8} value={line.quantity} onChange={event => onChange({ quantity: event.target.value })} problem={problems.quantity} inputClassName="text-lg font-semibold" />
-          : line.frequency !== "stat" && <TextField label={words.forDays} inputMode="numeric" autoComplete="off" maxLength={3} value={line.days} onChange={event => onChange({ days: event.target.value })} problem={problems.days} inputClassName="text-lg font-semibold" />}
+          ? <TextField label={words.howManyInAll} hint={words.howManyInAllHint} inputMode="decimal" autoComplete="off" value={line.quantity} onChange={event => onChange({ quantity: event.target.value })} problem={problems.quantity} inputClassName="text-lg font-semibold" />
+          : line.frequency !== "stat" && <TextField label={words.forDays} inputMode="numeric" autoComplete="off" value={line.days} onChange={event => onChange({ days: event.target.value })} problem={problems.days} inputClassName="text-lg font-semibold" />}
       </div>
       <TextField label={words.tellPatient} hint={words.tellPatientHint} autoComplete="off" maxLength={LIMITS.instructions} value={line.instructions} onChange={event => onChange({ instructions: event.target.value })} />
       {(line.allergyOverride !== null || needsReason) && (

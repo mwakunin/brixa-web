@@ -137,6 +137,17 @@ async function freshContext(browser: Browser): Promise<{ context: BrowserContext
   return { context };
 }
 
+/**
+ * Types a number key by key, as a person would, and checks the field took all
+ * of it: a length limit cuts it short to another number, which is as valid.
+ */
+async function typeInFull(what: string, field: Locator, typed: string): Promise<void> {
+  // Over what is there, as a person would.
+  await field.press("ControlOrMeta+a");
+  await field.pressSequentially(typed);
+  expect(`${what}, in full`, await field.inputValue(), typed);
+}
+
 /** Fails a step with what was expected, and what was there. */
 function expect(what: string, actual: unknown, wanted: unknown): void {
   if (JSON.stringify(actual) !== JSON.stringify(wanted))
@@ -1006,6 +1017,23 @@ const registerFlow: Flow = {
       expect("registrations sent", posted(), 0);
     });
 
+    await step("a date of birth or an age with spaces before it is taken whole, and one with a digit too many is asked for again, never cut to another", async () => {
+      const problem = (text: string) => page.getByText(text, { exact: true });
+      const submit = page.getByRole("button", { name: "Register and start today's visit" });
+      for (const [part, typed] of [["Day", "  10"], ["Month", "  3"], ["Year", "19900"]] as const)
+        await typeInFull(`the ${part.toLowerCase()}`, page.getByLabel(part, { exact: true }), typed);
+      await submit.click();
+      await problem("Not a possible date of birth: check the day, month and year.").waitFor();
+      for (const part of ["Day", "Month", "Year"])
+        await page.getByLabel(part, { exact: true }).fill("");
+      const age = page.getByLabel("Or about how old, in years");
+      await typeInFull("the age", age, "  340");
+      await submit.click();
+      await problem("Give the age in whole years, from 0 to 120.").waitFor();
+      await age.fill("");
+      expect("registrations sent", posted(), 0);
+    });
+
     await step("a child with a guardian: a lost answer holds the form, and Try again registers once and starts the visit", async () => {
       await fillChild();
       await page.getByRole("button", { name: "Add a guardian" }).click();
@@ -1072,7 +1100,7 @@ const registerFlow: Flow = {
       await page.getByRole("button", { name: "Register an unidentified patient" }).click();
       await heading(page).filter({ hasText: "Unidentified patient" }).waitFor();
       await page.getByRole("button", { name: "Male", exact: true }).click();
-      await page.getByLabel("About how old, in years").fill("30");
+      await typeInFull("the age", page.getByLabel("About how old, in years"), "    30");
       await page.getByRole("button", { name: "Register as an emergency" }).click();
       // An earlier run's "Unknown Male" of the same age is a likely duplicate: this is someone else.
       const done = page.getByRole("status").filter({ hasText: /^Unknown Male is in the .+ queue, as an emergency\./ });
@@ -1202,7 +1230,8 @@ const cashierFlow: Flow = {
       await page.getByRole("button", { name: "Cash", exact: true }).click();
       const amount = page.getByLabel("Amount, in shillings");
       expect("the amount, at first what is due", await amount.inputValue(), "300");
-      await amount.fill("100");
+      // Spaces before it count towards a length limit, which would leave another amount.
+      await typeInFull("the amount", amount, "          100");
       const keys: Record<string, string[]> = { bill: [], pay: [] };
       let answerLost = false;
       // A refused payment fails the step at once, with its status, instead of waiting for the lost answer.
@@ -1257,12 +1286,22 @@ const cashierFlow: Flow = {
       await bill.click();
       const amount = page.getByLabel("Amount to waive, in shillings");
       expect("the amount, at first all the bill owes", await amount.inputValue(), "200");
-      await amount.fill("50");
+      // Backspaced over, as a cashier would: it stays empty, rather than filling itself with the bill again for "50" to follow.
+      // From its end: the keyboard starts at its beginning, where there is nothing to backspace over.
+      await amount.press("End");
+      const left: string[] = [];
+      for (let digit = 0; digit < 3; digit++) {
+        await amount.press("Backspace");
+        left.push(await amount.inputValue());
+      }
+      await amount.pressSequentially("50");
+      expect("the amount, backspaced over and typed again", [...left, await amount.inputValue()], ["20", "2", "", "50"]);
+      await typeInFull("the amount to waive", amount, "           50");
       await page.getByLabel("Why").fill("Flows: the in-charge said so");
       // Back to the payment and here again: what was typed for the waiver is still there.
       await page.getByRole("button", { name: "Back to taking payment" }).click();
       await page.getByRole("button", { name: "Ask for a waiver" }).click();
-      expect("the waiver, as typed before going back", [await bill.getAttribute("aria-pressed"), await amount.inputValue(), await page.getByLabel("Why").inputValue()], ["true", "50", "Flows: the in-charge said so"]);
+      expect("the waiver, as typed before going back", [await bill.getAttribute("aria-pressed"), await amount.inputValue(), await page.getByLabel("Why").inputValue()], ["true", "           50", "Flows: the in-charge said so"]);
       const [asked] = await Promise.all([
         page.waitForResponse(response => /\/invoices\/[\w-]+\/adjustments$/.test(new URL(response.url()).pathname) && response.request().method() === "POST"),
         page.getByRole("button", { name: "Ask for a waiver of KES 50" }).click(),
@@ -1307,10 +1346,10 @@ const cashierFlow: Flow = {
       const shift = page.getByRole("region", { name: "Your shift" });
       const expected = (await shift.getByText("Should be in the drawer").locator("xpath=following-sibling::dd").innerText()).replace(/^KES /, "");
       await shift.getByRole("button", { name: "Close my shift and count the drawer" }).click();
-      await shift.getByLabel("Cash counted in the drawer, in shillings").fill(expected);
+      await typeInFull("the cash counted", shift.getByLabel("Cash counted in the drawer, in shillings"), `          ${expected}`);
       await shift.getByRole("button", { name: "Close my shift", exact: true }).click();
       await shift.getByRole("status").filter({ hasText: "Your shift is closed" }).filter({ hasText: "The drawer is right." }).waitFor();
-      await shift.getByLabel("Cash in the drawer now, in shillings").fill("2,000");
+      await typeInFull("the float", shift.getByLabel("Cash in the drawer now, in shillings"), "          2,000");
       await shift.getByRole("button", { name: "Open my shift" }).click();
       await shift.getByText(/^\d\d:\d\d, float KES 2,000$/).waitFor();
       expect("the closed shift's message, once the next is open", await shift.getByText("Your shift is closed").count(), 0);
@@ -1544,6 +1583,16 @@ const triageFlow: Flow = {
         await page.getByText(problem, { exact: true }).waitFor();
       expect("triages sent", triagePosts.length, 0);
       expect("the keyboard, at the first problem's field", await focused(page.getByLabel(`What brings ${name} in today`)), true);
+    });
+
+    await step("a weight typed in thousands is asked for again at its field, never read as a decimal or cut short to one, and sends nothing", async () => {
+      for (const typed of ["1,000", "100,000", "    100,000"]) {
+        await typeInFull("the weight", page.getByLabel("Weight, kg"), typed);
+        await page.getByRole("button", { name: "Save and send", exact: true }).click();
+        await page.getByText("Type it without a comma, and with a point for decimals, such as 10.9.", { exact: true }).waitFor();
+      }
+      expect("triages sent", triagePosts.length, 0);
+      await page.getByLabel("Weight, kg").fill("");
     });
 
     await step("a temperature no patient could have is refused at its field, and what was typed is kept", async () => {
@@ -1884,8 +1933,17 @@ const consultationFlow: Flow = {
       await send.click();
       for (const problem of ["Give the dose as a number, such as 1 or 2.5.", "Choose how often."])
         await page.getByText(problem, { exact: true }).waitFor();
-      await page.getByLabel("Tablets each time").fill("2");
+      // As the cashier's desk writes a thousand: never prescribed as 1.
+      for (const typed of ["1,000", "    1,000"]) {
+        await typeInFull("the dose", page.getByLabel("Tablets each time"), typed);
+        await send.click();
+        await page.getByText("Type it without a comma, and with a point for decimals, such as 10.9.", { exact: true }).waitFor();
+      }
       await page.getByLabel("How often").selectOption("tds");
+      await typeInFull("the days", page.getByLabel("For days"), "3650");
+      await send.click();
+      await page.getByText("Give the days, from 1 to 365.", { exact: true }).waitFor();
+      await page.getByLabel("Tablets each time").fill("2");
       await page.getByLabel("For days").fill("3");
       let answerLost = false;
       const doneCall = (url: URL) => /^\/order-items\/[\w-]+\/done$/.test(url.pathname);

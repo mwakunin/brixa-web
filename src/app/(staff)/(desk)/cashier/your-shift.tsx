@@ -19,9 +19,6 @@ import { en } from "@/strings/en";
 
 const words = en.cashier.shift;
 
-/** The longest amount a cashier types: KES 20,000,000, grouped. */
-const AMOUNT_MAX_LENGTH = 12;
-
 /**
  * The cashier's own shift: what it has taken and what should be in the
  * drawer, closing it with the cash counted, or, with none open, opening one
@@ -169,7 +166,6 @@ function CloseForm({ shiftId, close, onCancel }: { shiftId: string; close: Close
         hint={words.countedHint}
         inputMode="numeric"
         autoComplete="off"
-        maxLength={AMOUNT_MAX_LENGTH}
         value={waiting ? String(waiting.body.declaredCashCents / 100) : typed}
         disabled={waiting !== null}
         onChange={event => setTyped(event.target.value)}
@@ -259,7 +255,6 @@ function OpenShift() {
         label={words.float}
         inputMode="numeric"
         autoComplete="off"
-        maxLength={AMOUNT_MAX_LENGTH}
         value={waiting ? String(waiting.body.openingFloatCents / 100) : typed}
         disabled={waiting !== null}
         onChange={event => setTyped(event.target.value)}

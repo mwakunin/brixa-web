@@ -4,6 +4,7 @@ import type { WriteState } from "@/lib/api/repeat-safe";
 
 import { ApiError } from "@/lib/api/refusal";
 import { businessDate, printedDay } from "@/lib/dates";
+import { mayBeThousands } from "@/lib/typed-number";
 import { offeredTests } from "@/lib/walk-in";
 import { en } from "@/strings/en";
 
@@ -178,8 +179,10 @@ export interface MedicineDraft {
 export type MedicineField = "doseAmount" | "frequency" | "days" | "quantity" | "allergyOverride";
 export type MedicineProblems = Record<string, Partial<Record<MedicineField, string>>>;
 
-/** A dose or quantity as typed, as the API takes it: digits, with a decimal point or comma. */
+/** A dose or quantity as typed, as the API takes it: digits, with a decimal point or comma. A comma that may be a thousand's is asked about. */
 function decimal(typed: string): string | null {
+  if (mayBeThousands(typed))
+    return null;
   const text = typed.trim().replace(",", ".");
   return /^\d+(?:\.\d+)?$/.test(text) && Number(text) > 0 ? text : null;
 }
@@ -192,7 +195,7 @@ export function prescriptionBody(lines: readonly MedicineDraft[]): { ok: true; b
     const found: Partial<Record<MedicineField, string>> = {};
     const dose = decimal(line.doseAmount);
     if (dose === null)
-      found.doseAmount = words.problems.dose;
+      found.doseAmount = mayBeThousands(line.doseAmount) ? en.numbers.comma : words.problems.dose;
     if (line.frequency === null)
       found.frequency = words.problems.frequency;
     const days = /^\d+$/.test(line.days.trim()) ? Number(line.days.trim()) : null;
@@ -201,7 +204,7 @@ export function prescriptionBody(lines: readonly MedicineDraft[]): { ok: true; b
       found.days = words.problems.days;
     const quantity = decimal(line.quantity);
     if (line.frequency === "prn" && quantity === null)
-      found.quantity = words.problems.quantity;
+      found.quantity = mayBeThousands(line.quantity) ? en.numbers.comma : words.problems.quantity;
     if (line.allergyOverride !== null && line.allergyOverride.trim().length < 3)
       found.allergyOverride = words.problems.reason;
     if (Object.keys(found).length > 0 || dose === null || line.frequency === null) {
