@@ -16,7 +16,7 @@ import { en } from "@/strings/en";
 import type { LabDone } from "./done";
 
 import { DoneMessage } from "./done";
-import { Foot, HowItWorks, PatientHead, PrintSlip, ReasonForm, ResultValues, Shell, StepProblem, stepProblem, ToldForm, ToldLine, Work } from "./parts";
+import { Foot, HowItWorks, PatientHead, PrintSlip, ReasonForm, ResultValues, Shell, showFirstProblem, StepProblem, stepProblem, ToldForm, ToldLine, Work } from "./parts";
 
 const words = en.lab;
 
@@ -73,11 +73,8 @@ export function CheckPanel({ group, draft, setDraft, done, onDone }: {
   }, [problem?.kind]);
 
   useEffect(() => {
-    if (Object.keys(problems).length === 0)
-      return;
-    const found = work.current?.querySelector("[data-problem]");
-    found?.scrollIntoView({ block: "center" });
-    (found?.closest("fieldset, div")?.querySelector<HTMLElement>("input, button") ?? null)?.focus({ preventScroll: true });
+    if (Object.keys(problems).length > 0)
+      showFirstProblem(work.current);
   }, [problems]);
 
   async function press() {
@@ -107,22 +104,22 @@ export function CheckPanel({ group, draft, setDraft, done, onDone }: {
 
     async function steps() {
       const acted: Acted[] = [];
-      let toGo = left;
-      while (toGo.length > 0) {
-        const result = toGo[0];
-        const toldFor = result.hasCritical && result.told === null && told ? { told } : {};
+      // One sent with no answer yet goes first, as it was sent: the worklist may no longer list its result.
+      const verifyWaits = waitingIn(verify.state)?.body ?? null;
+      const releaseWaits = waitingIn(release.state)?.body ?? null;
+      const waitingId = (verifying ? verifyWaits : releaseWaits)?.resultId ?? null;
+      const toGo = [...(waitingId ? [waitingId] : []), ...left.map(result => result.id).filter(id => id !== waitingId)];
+      for (const resultId of toGo) {
+        const result = left.find(known => known.id === resultId);
+        const toldFor = result?.hasCritical && result.told === null && told ? { told } : {};
         const ended = verifying
-          ? await verify.press({ resultId: result.id, body: toldFor })
-          : await release.press({ resultId: result.id, body: { reason: reason!, ...toldFor } });
+          ? await verify.press(verifyWaits?.resultId === resultId ? verifyWaits : { resultId, body: toldFor })
+          : await release.press(releaseWaits?.resultId === resultId ? releaseWaits : { resultId, body: { reason: reason!, ...toldFor } });
         if (ended.kind !== "done")
           return;
         const answer = ended.result;
         acted.push(answer);
         setDraft(known => ({ ...known, acted: { ...known.acted, [answer.id]: answer } }));
-        const before = toGo.length;
-        toGo = toGo.filter(going => going.id !== answer.id);
-        if (toGo.length === before)
-          return;
       }
       const last = acted.at(-1)!;
       setDraft(known => ({ ...known, reason: null, told: emptyTold }));

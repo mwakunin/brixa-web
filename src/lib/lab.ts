@@ -111,6 +111,16 @@ export function toldBody(draft: ToldDraft, today: string): { ok: true; told: Tol
   return { ok: true, told: { name, how: draft.how, ...(time !== null ? { at: `${today}T${time}:00+03:00` } : {}) } };
 }
 
+/**
+ * The critical results to release that who was told does not cover: it
+ * covers the critical results shown when it was recorded (`covered`), and a
+ * result told of at an earlier release needs no more. One entered since is
+ * asked about before anything is released.
+ */
+export function uncoveredCritical(waiting: LabResult[], covered: ReadonlySet<string>): LabResult[] {
+  return waiting.filter(result => result.hasCritical && result.told === null && !covered.has(result.id));
+}
+
 /** Results to check, from one specimen: another's to verify, or yours saved for a second person, to release. */
 export interface CheckGroup {
   specimenId: string;

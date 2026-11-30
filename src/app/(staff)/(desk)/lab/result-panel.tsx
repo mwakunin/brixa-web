@@ -12,14 +12,14 @@ import { api } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
 import { businessDate, clockTime } from "@/lib/dates";
-import { askedByWords, emptyTold, rangeWords, reasonText, releaseLabel, testsTyped, toldBody, valuesBody } from "@/lib/lab";
+import { askedByWords, emptyTold, rangeWords, reasonText, releaseLabel, testsTyped, toldBody, uncoveredCritical, valuesBody } from "@/lib/lab";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
 import type { LabDone } from "./done";
 
 import { DoneMessage } from "./done";
-import { Foot, HowItWorks, NotPaidBadge, PatientHead, Pressed, PrintSlip, ReasonForm, ResultValues, Shell, StepProblem, stepProblem, ToldForm, UrgentBadge, Work } from "./parts";
+import { Foot, HowItWorks, NotPaidBadge, PatientHead, Pressed, PrintSlip, ReasonForm, ResultValues, Shell, showFirstProblem, StepProblem, stepProblem, ToldForm, UrgentBadge, Work } from "./parts";
 
 const words = en.lab;
 
@@ -98,11 +98,8 @@ export function ResultPanel({ specimen, draft, setDraft, done, onDone }: {
 
   // What must be put right is brought into view, and the keyboard taken to its field.
   useEffect(() => {
-    if (Object.keys(problems).length === 0)
-      return;
-    const first = work.current?.querySelector("[data-problem]");
-    first?.scrollIntoView({ block: "center" });
-    (first?.closest("fieldset, div")?.querySelector<HTMLElement>("input, button") ?? null)?.focus({ preventScroll: true });
+    if (Object.keys(problems).length > 0)
+      showFirstProblem(work.current);
   }, [problems]);
 
   // Asked who was told: the form is brought into view.
@@ -119,9 +116,12 @@ export function ResultPanel({ specimen, draft, setDraft, done, onDone }: {
 
   /** Enters the results typed, then, for a release, releases them with the reason: each step once, a step done not sent again. */
   async function press(intent: "release" | "save") {
+    // A step sent with no answer yet goes first, as it was sent: its test may show its result in the worklist by now.
+    const enterWaiting = waitingIn(enter.state)?.body ?? null;
+    const releaseWaiting = waitingIn(release.state)?.body ?? null;
     const found: Problems = {};
-    const bodies: EnterBody[] = [];
-    for (const test of typed) {
+    const bodies: EnterBody[] = enterWaiting ? [enterWaiting.body] : [];
+    for (const test of typed.filter(test => test.orderItemId !== enterWaiting?.body.orderItemId)) {
       const result = valuesBody(test, draft.typed);
       if (result.ok)
         bodies.push(result.body);
@@ -129,18 +129,23 @@ export function ResultPanel({ specimen, draft, setDraft, done, onDone }: {
         found.values = { ...found.values, ...result.problems };
     }
     // Saved with nothing typed, the results a release press entered wait for a second person instead.
-    if (typed.length === 0 && toRelease.length === 0)
+    if (bodies.length === 0 && Object.keys(found).length === 0 && toRelease.length === 0)
       found.nothing = words.problems.nothingTyped;
     const reason = intent === "release" ? reasonText(draft.reason) : null;
     if (intent === "release" && reason === null)
       found.reason = words.problems.reason;
+    // Who was told covers the critical results shown when it is recorded, and no others.
     let told: Told | null = null;
+    const covered = new Set<string>();
     if (intent === "release" && askTold) {
       const result = toldBody(draft.told, businessDate());
-      if (result.ok)
+      if (result.ok) {
         told = result.told;
-      else
+        toRelease.filter(known => known.hasCritical).forEach(known => covered.add(known.id));
+      }
+      else {
         found.told = result.problems;
+      }
     }
     setProblems(found);
     if (Object.keys(found).length > 0)
@@ -158,9 +163,8 @@ export function ResultPanel({ specimen, draft, setDraft, done, onDone }: {
       const results = { ...draft.results };
       let pending = [...draft.toRelease];
       const entered: LabResult[] = [];
-      let left = bodies;
-      while (left.length > 0) {
-        const ended = await enter.press({ specimenId: specimen.id, body: left[0] });
+      for (const body of bodies) {
+        const ended = await enter.press({ specimenId: specimen.id, body });
         if (ended.kind !== "done")
           return;
         const result = ended.result;
@@ -173,27 +177,33 @@ export function ResultPanel({ specimen, draft, setDraft, done, onDone }: {
           results: { ...known.results, [result.orderItemId]: result },
           toRelease: intent === "release" ? [...known.toRelease, result.orderItemId] : known.toRelease,
         }));
-        const before = left.length;
-        left = left.filter(body => body.orderItemId !== result.orderItemId);
-        if (left.length === before)
-          return;
       }
       if (intent === "save") {
-        // Saved, the results wait for a second person; any a release press left unreleased wait with them.
+        // Saved, the results wait for a second person; any a release press left unreleased wait with them. The reason
+        // and who was told go with them: a later release asks again.
         const saved = [...pending.map(id => results[id]), ...entered];
-        setDraft(known => ({ ...known, toRelease: [] }));
+        setDraft(known => ({ ...known, toRelease: [], reason: null, told: emptyTold }));
         onDone({ kind: "saved", tests: saved.map(result => result.name), at: clockTime(new Date()), results: saved });
         return;
       }
       const waiting = pending.map(id => results[id]);
-      // A critical value: the lab tells someone first, and records it. The panel asks, and the next press releases.
-      if (waiting.some(result => result.hasCritical) && told === null)
+      // A critical value: the lab tells someone first, and records it. The panel asks, and the next press releases. A
+      // critical value entered since who was told was recorded is asked about afresh.
+      if (uncoveredCritical(waiting, covered).length > 0) {
+        if (told)
+          setDraft(known => ({ ...known, told: emptyTold }));
         return;
+      }
+      const sends = [
+        ...(releaseWaiting ? [releaseWaiting] : []),
+        ...waiting.filter(result => result.id !== releaseWaiting?.resultId).map(result => ({
+          resultId: result.id,
+          body: { reason: reason!, ...(result.hasCritical && result.told === null && told ? { told } : {}) },
+        })),
+      ];
       const released: Acted[] = [];
-      let toGo = waiting;
-      while (toGo.length > 0) {
-        const result = toGo[0];
-        const ended = await release.press({ resultId: result.id, body: { reason: reason!, ...(result.hasCritical && told ? { told } : {}) } });
+      for (const send of sends) {
+        const ended = await release.press(send);
         if (ended.kind !== "done")
           return;
         const acted = ended.result;
@@ -203,14 +213,13 @@ export function ResultPanel({ specimen, draft, setDraft, done, onDone }: {
           results: { ...known.results, [acted.orderItemId]: acted },
           toRelease: known.toRelease.filter(id => id !== acted.orderItemId),
         }));
-        const before = toGo.length;
-        toGo = toGo.filter(going => going.id !== acted.id);
-        if (toGo.length === before)
-          return;
       }
+      const last = released.at(-1);
+      if (!last)
+        return;
       // The reason and who was told are asked again at the next release: never carried over.
       setDraft(known => ({ ...known, reason: null, told: emptyTold }));
-      onDone({ kind: "released", tests: released.map(result => result.name), at: clockTime(new Date(released.at(-1)!.releasedAt ?? Date.now())), reason: reason!, report: released.at(-1)!.report, results: released });
+      onDone({ kind: "released", tests: released.map(result => result.name), at: clockTime(new Date(last.releasedAt ?? Date.now())), reason: last.releaseReason ?? reason!, report: last.report, results: released });
     }
   }
 
@@ -351,9 +360,12 @@ function AnalyteField({ analyte, value, problem, held, onChange }: { analyte: An
           maxLength={2000}
           rows={2}
           disabled={held}
+          aria-describedby={problem ? `${id}-problem` : undefined}
+          aria-invalid={problem ? true : undefined}
           onChange={event => onChange(event.target.value)}
-          className="col-span-2 min-h-12 min-w-0 rounded-lg border border-input bg-card px-3.5 py-2.5 text-foreground disabled:bg-muted"
+          className={cn("col-span-2 min-h-12 min-w-0 rounded-lg border border-input bg-card px-3.5 py-2.5 text-foreground disabled:bg-muted", problem && "border-2 border-problem-foreground")}
         />
+        {problemLine}
       </>
     );
   }

@@ -24,6 +24,9 @@ import { emptyResultDraft, type ResultDraft, ResultPanel } from "./result-panel"
 
 const words = en.lab;
 
+/** How many pieces of finished work the list keeps to open again. */
+const FINISHED_KEPT = 5;
+
 /** What the lab has chosen to work on: tests to collect, a specimen to result, or results to check. */
 type Chosen
   = | { kind: "collect"; due: ToCollect }
@@ -57,6 +60,8 @@ export function LabDesk() {
   // What was last done for each piece of work, shown with it whenever it is open: a slip released while the lab was
   // with another patient is still there to print.
   const [dones, setDones] = useState<Record<string, LabDone>>({});
+  // The work finished here, newest first: once it leaves the worklist, it is opened again from here, its slip with it.
+  const [finishedWork, setFinishedWork] = useState<{ key: string; work: Chosen }[]>([]);
   const [results, setResults] = useState<Record<string, ResultDraft>>({});
   const [checks, setChecks] = useState<Record<string, CheckDraft>>({});
   // What is chosen now, for an answer that comes after the lab turned to another.
@@ -88,12 +93,19 @@ export function LabDesk() {
       choose({ kind: "specimen", specimen });
   }
 
-  function finished(at: string, what: LabDone) {
+  function finished(work: Chosen, what: LabDone) {
     readAgain();
+    const at = keyOf(work);
     setDones(known => ({ ...known, [at]: what }));
+    if (what.kind === "released" || what.kind === "verified")
+      setFinishedWork(known => [{ key: at, work }, ...known.filter(done => done.key !== at)].slice(0, FINISHED_KEPT));
   }
 
   const shownDone = key ? dones[key] ?? null : null;
+  const checkShown = chosen?.kind === "check" ? groups.toCheck.find(group => checkKey(group) === key) ?? chosen.group : null;
+  // Finished work the worklist no longer lists: still listed it is opened from there.
+  const listed = new Set([...(list?.inLab.map(specimen => specimenKey(specimen.id)) ?? []), ...groups.toCheck.map(checkKey)]);
+  const finishedShown = finishedWork.filter(done => !listed.has(done.key) && dones[done.key]).map(done => ({ ...done, done: dones[done.key]! }));
 
   return (
     <main className="flex min-h-0 w-full flex-1 gap-5 px-6 py-4">
@@ -105,6 +117,7 @@ export function LabDesk() {
         failure={worklist.error}
         onRetry={() => void worklist.refetch()}
         onChoose={choose}
+        finished={finishedShown}
       />
       {chosen === null
         ? (
@@ -131,17 +144,17 @@ export function LabDesk() {
                   draft={results[chosen.specimen.id] ?? emptyResultDraft}
                   setDraft={update => setResults(known => ({ ...known, [chosen.specimen.id]: update(known[chosen.specimen.id] ?? emptyResultDraft) }))}
                   done={shownDone}
-                  onDone={what => finished(specimenKey(chosen.specimen.id), what)}
+                  onDone={what => finished(chosen, what)}
                 />
               )
             : (
                 <CheckPanel
                   key={key}
-                  group={groups.toCheck.find(group => checkKey(group) === key) ?? chosen.group}
+                  group={checkShown ?? chosen.group}
                   draft={checks[checkKey(chosen.group)] ?? emptyCheckDraft}
                   setDraft={update => setChecks(known => ({ ...known, [checkKey(chosen.group)]: update(known[checkKey(chosen.group)] ?? emptyCheckDraft) }))}
                   done={shownDone}
-                  onDone={what => finished(checkKey(chosen.group), what)}
+                  onDone={what => finished({ kind: "check", group: checkShown ?? chosen.group }, what)}
                 />
               )}
     </main>
@@ -149,7 +162,7 @@ export function LabDesk() {
 }
 
 /** The lab's work: to collect, in the lab, and to verify, each row opening its work on the right. */
-function WorkList({ list, toCheck, waiting, chosenKey, failure, onRetry, onChoose }: {
+function WorkList({ list, toCheck, waiting, chosenKey, failure, onRetry, onChoose, finished }: {
   list: Worklist | undefined;
   toCheck: CheckGroup[];
   waiting: number;
@@ -157,6 +170,7 @@ function WorkList({ list, toCheck, waiting, chosenKey, failure, onRetry, onChoos
   failure: unknown;
   onRetry: () => void;
   onChoose: (chosen: Chosen) => void;
+  finished: { key: string; work: Chosen; done: LabDone }[];
 }) {
   const today = businessDate();
   return (
@@ -213,6 +227,26 @@ function WorkList({ list, toCheck, waiting, chosenKey, failure, onRetry, onChoos
                 })}
               </Part>
               {waiting > 0 && <p className="text-sm text-secondary-foreground">{words.waitingForSecond(waiting)}</p>}
+              {finished.length > 0 && (
+                <Part title={words.finishedHere} count={finished.length}>
+                  {finished.map(({ key, work, done }) => {
+                    const first = work.kind === "check" ? work.group.results[0] : work.kind === "specimen" ? work.specimen : null;
+                    if (!first || (done.kind !== "released" && done.kind !== "verified"))
+                      return null;
+                    return (
+                      <Row
+                        key={key}
+                        chosen={chosenKey === key}
+                        name={first.patient.name}
+                        line={[first.accessionNumber, done.tests.join(", "), done.kind === "released" ? words.finishedReleased(done.at) : words.finishedVerified(done.at)].join(" · ")}
+                        action={words.open}
+                        actionLabel={words.openWho(first.patient.name)}
+                        onChoose={() => onChoose(work)}
+                      />
+                    );
+                  })}
+                </Part>
+              )}
             </>
           )
         : !failure && <p role="status" className="text-muted-foreground">{words.checking}</p>}
@@ -226,7 +260,7 @@ function WorkList({ list, toCheck, waiting, chosenKey, failure, onRetry, onChoos
   );
 }
 
-function Part({ title, count, children }: { title: string; count: number; children: React.ReactNode[] }) {
+function Part({ title, count, children }: { title: string; count: number; children: React.ReactNode }) {
   const id = useId();
   return (
     <>

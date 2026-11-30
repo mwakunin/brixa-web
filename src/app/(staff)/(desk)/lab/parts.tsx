@@ -203,6 +203,20 @@ export function ToldLine({ told }: { told: NonNullable<LabResult["told"]> }) {
   return <p className="text-sm text-secondary-foreground">{words.toldRecorded(told.name, words.toldHowWords[told.how], clockTime(new Date(told.at)))}</p>;
 }
 
+/**
+ * Brings the first thing to put right into view, and takes the keyboard to
+ * its control: the field it describes, else the first control of its group.
+ */
+export function showFirstProblem(container: HTMLElement | null): void {
+  const problem = container?.querySelector<HTMLElement>("[data-problem]");
+  if (!container || !problem)
+    return;
+  problem.scrollIntoView({ block: "center" });
+  const described = problem.id ? container.querySelector<HTMLElement>(`[aria-describedby~="${CSS.escape(problem.id)}"]`) : null;
+  const control = described ?? problem.closest("[role=group], fieldset")?.querySelector<HTMLElement>("input, textarea, button") ?? null;
+  control?.focus({ preventScroll: true });
+}
+
 /** What a step met, beside the main button: no answer yet (Try again), or a refusal in the API's words. */
 export function StepProblem({ state, title, after }: { state: WriteState<unknown, unknown> | null; title: string; after?: string | null }) {
   if (state?.kind === "no_answer") {
