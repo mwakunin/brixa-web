@@ -230,7 +230,11 @@ function TestPart({ one: { test, sent, known }, toRelease, typed, problems, held
   );
 }
 
-/** One value to give: answers pressed like buttons, a number with its unit and usual range, or text. */
+/**
+ * One value to give: answers pressed like buttons, a number with its unit
+ * and usual range, or text. A number has no length limit: one cut short is
+ * another number, and a valid one.
+ */
 function AnalyteField({ analyte, value, problem, held, onChange }: { analyte: AnalyteToGive; value: string; problem?: string; held: boolean; onChange: (value: string) => void }) {
   const id = `analyte-${analyte.id}`;
   const label = analyte.required ? analyte.name : words.optional(analyte.name);
@@ -276,7 +280,6 @@ function AnalyteField({ analyte, value, problem, held, onChange }: { analyte: An
         inputMode="decimal"
         autoComplete="off"
         value={value}
-        maxLength={20}
         disabled={held}
         aria-describedby={[hint ? `${id}-hint` : null, problem ? `${id}-problem` : null].filter(Boolean).join(" ") || undefined}
         aria-invalid={problem ? true : undefined}

@@ -1967,13 +1967,14 @@ const labFlow: Flow = {
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
-    // The front desk, triage and the doctor, at other computers: they send two made-up patients to the lab with tests.
+    // The front desk, triage and the doctor, at other computers: they send three made-up patients to the lab with tests.
     const clerk = await request.newContext();
     const nurse = await request.newContext();
     const doctor = await request.newContext();
     const familyName = `Flows${RUN}`;
     const first = `Wanjiru ${familyName}`;
     const second = `Jelani ${familyName}`;
+    const third = `Zuberi ${familyName}`;
     const clinic = "General OPD";
     let facilityId = "";
     const visits: string[] = [];
@@ -2007,11 +2008,11 @@ const labFlow: Flow = {
     const work = page.getByRole("region", { name: "The lab's work" });
     const collectButton = page.getByRole("button", { name: "Collect the blood and give it a lab number" });
 
-    await step("the front desk starts two made-up patients' visits, triage sends both to the clinic, and the doctor orders their tests", async () => {
+    await step("the front desk starts three made-up patients' visits, triage sends both to the clinic, and the doctor orders their tests", async () => {
       await apiSignIn(clerk, seeded("frontdesk"), SEED_PASSWORD);
       const { facilities } = await (await clerk.get(`${API_URL}/me/facilities`)).json() as { facilities: { id: string; name: string }[] };
       facilityId = facilities.find(facility => facility.name === "Sample Hospital")?.id ?? "";
-      for (const givenName of ["Wanjiru", "Jelani"]) {
+      for (const givenName of ["Wanjiru", "Jelani", "Zuberi"]) {
         const registered = await clerk.post(`${API_URL}/patients`, { headers: as(), data: { givenName, familyName, sex: "female", dateOfBirth: "1990-04-12", noPhoneReason: "no_phone", noIdReason: "not_carried" } });
         expect("registering the patient", registered.status(), 201);
         const opened = await clerk.post(`${API_URL}/encounters`, { headers: as(), data: { patientId: (await registered.json() as { id: string }).id, kind: "opd" } });
@@ -2038,7 +2039,7 @@ const labFlow: Flow = {
       for (const [index, visitId] of visits.entries()) {
         const entryId = await queued(doctor, clinicId, visitId);
         expect("calling the patient in at the clinic", (await doctor.post(`${API_URL}/queue-entries/${entryId}/serve`, { headers: as() })).status(), 200);
-        const items = [{ labTestId: testId("Malaria rapid test") }, { labTestId: testId("Full blood count") }];
+        const items = [{ labTestId: testId("Malaria rapid test") }, ...(index < 2 ? [{ labTestId: testId("Full blood count") }] : [])];
         const ordered = await doctor.post(`${API_URL}/encounters/${visitId}/orders`, { headers: as(), data: { urgency: index === 0 ? "urgent" : "routine", items } });
         expect("ordering the tests", ordered.status(), 201);
         if (index === 1)
@@ -2093,8 +2094,11 @@ const labFlow: Flow = {
       await page.getByText("Type a number.", { exact: true }).waitFor();
       await page.getByText("Type the platelets.", { exact: true }).waitFor();
       expect("the field taken to", await focused(page.getByLabel("White cells")), true);
-      // As the cashier's desk writes a thousand: never taken for 1.
-      await page.getByLabel("White cells").fill("1,000");
+      // As the cashier's desk writes a thousand: never taken for 1. Typed key by key after spaces, which a length limit
+      // would count, cutting it short to another number.
+      await page.getByLabel("White cells").press("ControlOrMeta+a");
+      await page.getByLabel("White cells").pressSequentially(`${" ".repeat(16)}1,000`);
+      expect("the white cells, in full", await page.getByLabel("White cells").inputValue(), `${" ".repeat(16)}1,000`);
       await page.getByRole("button", { name: "Release both results to the doctor" }).click();
       await page.getByText("Type it without a comma, and with a point for decimals, such as 10.9.", { exact: true }).waitFor();
       await page.getByLabel("Haemoglobin").fill("");
@@ -2266,10 +2270,16 @@ const labFlow: Flow = {
 
     let slipBefore: string | undefined;
     await step("the lab supervisor verifies the results another saved, which then reach the doctor, and those released alone earlier, with no second question about the critical value", async () => {
-      // The technician leaves the first patient's panel open meanwhile.
-      await page.getByRole("button", { name: `Open the finished work for ${first}` }).click();
-      await heading(page).filter({ hasText: first }).waitFor();
-      slipBefore = (await resultsOf(visits[0]!)).reports[0]?.documentId;
+      // The technician releases a third patient's only test, and leaves that panel open, as it was, meanwhile.
+      await page.getByRole("button", { name: `Collect from ${third}` }).click();
+      await heading(page).filter({ hasText: third }).waitFor();
+      await collectButton.click();
+      await page.getByRole("status").filter({ hasText: /^Collected: L-/ }).waitFor();
+      await page.getByRole("button", { name: "Negative", exact: true }).click();
+      await page.getByRole("button", { name: "Alone on duty" }).click();
+      await page.getByRole("button", { name: "Release the result to the doctor" }).click();
+      await page.getByRole("button", { name: "Print the result slip" }).waitFor();
+      slipBefore = (await resultsOf(visits[2]!)).reports[0]?.documentId;
       const { context: second2 } = await freshContext(browser);
       const supervisor = await second2.newPage();
       await authRoom(1);
@@ -2291,13 +2301,18 @@ const labFlow: Flow = {
       expect("who was told, asked again", await supervisor.getByText("A critical value", { exact: true }).count(), 0);
       await supervisor.getByRole("button", { name: "Verified", exact: true }).click();
       await supervisor.getByRole("status").filter({ hasText: "Verified: Malaria rapid test, Full blood count." }).waitFor();
+      await supervisor.getByRole("button", { name: `Check the results for ${third}` }).click();
+      await heading(supervisor).filter({ hasText: third }).waitFor();
+      await supervisor.getByRole("button", { name: "Verified", exact: true }).click();
+      await supervisor.getByRole("status").filter({ hasText: "Verified: Malaria rapid test." }).waitFor();
       await second2.close();
       expect("what reaches the doctor", (await resultsOf(visits[0]!)).results.map(result => [result.name, result.status]).sort(), [["Full blood count", "verified"], ["Malaria rapid test", "verified"]]);
     });
 
     await step("the slip printed from the panel left open while the supervisor verified is the one issued since, not the one verifying made void", async () => {
-      const current = (await resultsOf(visits[0]!)).reports[0]?.documentId;
-      expect("the slip, issued again", current !== slipBefore, true);
+      const current = (await resultsOf(visits[2]!)).reports[0]?.documentId;
+      expect("the slip, issued again", [current !== undefined, current !== slipBefore], [true, true]);
+      expect("the panel, left as it was", await heading(page).innerText(), third);
       const pdf = page.waitForRequest(sent => /^\/documents\/[\w-]+\/pdf$/.test(new URL(sent.url()).pathname));
       const [slip] = await Promise.all([context.waitForEvent("page"), page.getByRole("button", { name: "Print the result slip" }).click()]);
       expect("the slip printed", new URL((await pdf).url()).pathname, `/documents/${current}/pdf`);
