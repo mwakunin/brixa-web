@@ -12,7 +12,7 @@ import { useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
-import { businessDate, clockTime } from "@/lib/dates";
+import { clockTime } from "@/lib/dates";
 import { askedByWords, rangeWords, releaseLabel } from "@/lib/lab";
 import { pressResults, resultWork, typedAsSent } from "@/lib/lab-press";
 import { cn } from "@/lib/utils";
@@ -36,10 +36,10 @@ export const releaseAction = (specimenId: string) => `release:${specimenId}`;
  * the release until who was told is recorded. The flags are the API's. What
  * a press does is in `lib/lab-press.ts`.
  */
-export function ResultPanel({ specimen, listed, draft, setDraft, did, onPress, onPressed, onDid }: {
+export function ResultPanel({ specimen, latest, draft, setDraft, did, onPress, onPressed, onDid }: {
   specimen: Specimen;
-  /** Whether the lab's list still has the specimen. */
-  listed: boolean;
+  /** The specimen as the list has it at the time of asking, for a press the list is read during. */
+  latest: (known: ResultDraft["results"]) => Specimen;
   draft: ResultDraft;
   setDraft: (update: (known: ResultDraft) => ResultDraft) => void;
   /** What the lab last did for this specimen. */
@@ -64,7 +64,7 @@ export function ResultPanel({ specimen, listed, draft, setDraft, did, onPress, o
   const steps = [enter.state, release.state] as WriteState<unknown, unknown>[];
   const sending = draft.pressing || steps.some(state => state.kind === "sending");
   const waiting = { enter: waitingIn(enter.state)?.body ?? null, release: waitingIn(release.state)?.body ?? null };
-  const now = resultWork(specimen, draft, waiting, listed);
+  const now = resultWork(specimen, draft, waiting);
   const { open, typed, blank, toRelease, asked, told, tryAgain, held, finished, slip } = now;
   const noAnswer = steps.some(state => state.kind === "no_answer");
   const count = typed.length + toRelease.length;
@@ -94,7 +94,7 @@ export function ResultPanel({ specimen, listed, draft, setDraft, did, onPress, o
     onPress();
     setDraft(known => ({ ...known, pressing: true }));
     try {
-      const ended = await pressResults(intent, { specimen, draft, waiting, today: businessDate() }, { enter: enter.press, release: release.press }, setDraft);
+      const ended = await pressResults(intent, { latest, draft, waiting }, { enter: enter.press, release: release.press }, setDraft);
       setProblems(ended.kind === "problems" ? ended.problems : {});
       if (ended.did.length > 0)
         onDid(ended.did);
@@ -174,11 +174,11 @@ export function ResultPanel({ specimen, listed, draft, setDraft, did, onPress, o
               <Button ref={second} variant="second" className="flex-none" disabled={sending || tryAgain === "release"} onClick={() => void press("save")}>{saveLabel}</Button>
             </div>
             <p className="text-sm text-muted-foreground">
-              {slip === "left" ? words.leftList : count > 0 && blank.length > 0 ? words.staysInLab(blank.map(test => test.name).join(", ")) : words.underRelease(name)}
+              {count > 0 && blank.length > 0 ? words.staysInLab(blank.map(test => test.name).join(", ")) : words.underRelease(name)}
             </p>
           </>
         )}
-        {slip && <PrintSlip documentId={slipAnswered(did)} name={name} of={specimen} workLeft={slip === "left"} />}
+        {slip && <PrintSlip documentId={slipAnswered(did)} name={name} of={specimen} />}
       </Foot>
     </Shell>
   );

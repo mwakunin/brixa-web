@@ -144,12 +144,8 @@ export interface ResultWaiting { enter: EnterSent | null; release: ReleaseSent |
 
 const RANK = { entered: 0, released: 1, verified: 2, superseded: 3 } as const;
 
-/**
- * Where a specimen's results stand: what is open, typed, to release, asked
- * about, waiting and finished. `listed` is whether the lab's list still has
- * the specimen, as it does until every test on it has a result.
- */
-export function resultWork(specimen: Specimen, draft: ResultDraft, waiting: ResultWaiting, listed = true) {
+/** Where a specimen's results stand: what is open, typed, to release, asked about, waiting and finished. */
+export function resultWork(specimen: Specimen, draft: ResultDraft, waiting: ResultWaiting) {
   // The worklist may know better: released or verified by someone else, or corrected, since this desk entered it.
   const movedOn = (test: SpecimenTest, known: LabResult) =>
     test.result !== null && (test.result.id !== known.id || RANK[test.result.status] > RANK[known.status]);
@@ -178,13 +174,8 @@ export function resultWork(specimen: Specimen, draft: ResultDraft, waiting: Resu
     tryAgain: waits === "release" ? "release" as const : waits ? draft.intent : null,
     held,
     finished,
-    /**
-     * Where the order's slip may be asked for, once something on the specimen
-     * was released from here: on finished work; or beside the form, when the
-     * list has dropped the specimen with a test still open here, so another
-     * desk may have resulted it. Not while this desk has something to release.
-     */
-    slip: actedHere(draft.results) === null ? null : finished ? "finished" as const : !listed && !held && toRelease.length === 0 ? "left" as const : null,
+    /** Whether the order's slip may be asked for: the work is finished, and something on the specimen was released from here. */
+    slip: finished && actedHere(draft.results) !== null,
   };
 }
 
@@ -193,7 +184,7 @@ export function typedAsSent(body: EnterBody): Typed {
   return Object.fromEntries(body.values.map(value => [value.analyteId, String(value.value)]));
 }
 
-function resultProblems(work: ReturnType<typeof resultWork>, draft: ResultDraft, intent: "release" | "save", today: string): Problems {
+function resultProblems(work: ReturnType<typeof resultWork>, draft: ResultDraft, intent: "release" | "save"): Problems {
   const problems: Problems = {};
   for (const test of work.typed) {
     const body = valuesBody(test, draft.typed);
@@ -205,7 +196,7 @@ function resultProblems(work: ReturnType<typeof resultWork>, draft: ResultDraft,
   if (intent === "release" && reasonText(draft.reason) === null)
     problems.reason = words.problems.reason;
   if (intent === "release" && work.asked.length > 0) {
-    const told = toldBody(work.told, today);
+    const told = toldBody(work.told);
     if (!told.ok)
       problems.told = told.problems;
   }
@@ -221,7 +212,12 @@ function resultProblems(work: ReturnType<typeof resultWork>, draft: ResultDraft,
  */
 export async function pressResults(
   intent: "release" | "save",
-  { specimen, draft, waiting, today }: { specimen: Specimen; draft: ResultDraft; waiting: ResultWaiting; today: string },
+  { latest, draft, waiting }: {
+    /** The specimen as the list now has it, given the results known here: the list is read while a press runs. */
+    latest: (known: ResultDraft["results"]) => Specimen;
+    draft: ResultDraft;
+    waiting: ResultWaiting;
+  },
   send: {
     enter: (sent: EnterSent) => Promise<WriteState<EnterSent, LabResult>>;
     release: (sent: ReleaseSent) => Promise<WriteState<ReleaseSent, Acted>>;
@@ -233,17 +229,18 @@ export async function pressResults(
     now = update(now);
     change(update);
   };
-  const work = () => resultWork(specimen, { ...now, pressing: false }, { enter: null, release: null });
+  const work = () => resultWork(latest(now.results), { ...now, pressing: false }, { enter: null, release: null });
 
   const released: Acted[] = [];
-  let saved: LabResult[] = [];
-  const did = (): LabDone[] => [
-    ...said(released),
-    ...(saved.length > 0 ? [{ kind: "saved" as const, tests: saved.map(result => result.name), at: clockTime(new Date()) }] : []),
-  ];
+  const saved = new Set<string>();
+  const did = (): LabDone[] => {
+    // One the list shows dealt with since is not waiting for a second person: its part of the panel says where it is.
+    const waits = work().shown.flatMap(({ known }) => (known && saved.has(known.orderItemId) ? [known.name] : []));
+    return [...said(released), ...(waits.length > 0 ? [{ kind: "saved" as const, tests: waits, at: clockTime(new Date()) }] : [])];
+  };
   const stopped = (): Pressed => ({ kind: "stopped", did: did() });
 
-  const testNamed = (item: string | undefined) => specimen.tests.find(test => test.orderItemId === item)?.name ?? null;
+  const testNamed = (item: string | undefined) => latest(now.results).tests.find(test => test.orderItemId === item)?.name ?? null;
 
   async function enter(sent: EnterSent): Promise<boolean> {
     const ended = await send.enter(sent);
@@ -259,7 +256,7 @@ export async function pressResults(
       ...(intent === "release" ? { toRelease: [...known.toRelease, result.orderItemId] } : {}),
     }));
     if (intent === "save")
-      saved.push(result);
+      saved.add(result.orderItemId);
     return true;
   }
 
@@ -290,7 +287,7 @@ export async function pressResults(
 
   async function releaseAll(): Promise<boolean> {
     const left = work();
-    const told = left.asked.length > 0 ? toldBody(left.told, today) : null;
+    const told = left.asked.length > 0 ? toldBody(left.told) : null;
     for (const result of left.toRelease) {
       const asked = left.asked.includes(result);
       if (asked && !told?.ok)
@@ -302,11 +299,8 @@ export async function pressResults(
   }
 
   function finish(): Pressed {
-    if (intent === "save") {
-      // One the worklist shows dealt with since is not waiting for a second person: its part of the panel says where it is.
-      const handedOver = new Set([...now.toRelease, ...saved.map(result => result.orderItemId)]);
-      saved = work().shown.flatMap(({ known }) => (known && handedOver.has(known.orderItemId) ? [known] : []));
-    }
+    if (intent === "save")
+      now.toRelease.forEach(item => saved.add(item));
     // The reason and who was told are asked again at the next press: never carried over.
     apply(known => ({ ...known, reason: null, told: emptyTold, toldFor: [], ...(intent === "save" ? { toRelease: [] } : {}) }));
     return { kind: "done", did: did() };
@@ -325,7 +319,7 @@ export async function pressResults(
   // Sent again, and only now asked about: nobody has been told yet, which is not a mistake to point at.
   if (replayed && intent === "release" && left.asked.length > 0 && untouched(left.told))
     return stopped();
-  const problems = resultProblems(left, now, intent, today);
+  const problems = resultProblems(left, now, intent);
   if (any(problems))
     return { kind: "problems", problems, did: did() };
 
@@ -334,7 +328,7 @@ export async function pressResults(
     return stopped();
   for (const test of left.typed) {
     const body = valuesBody(test, now.typed);
-    if (!body.ok || !(await enter({ specimenId: specimen.id, body: body.body })))
+    if (!body.ok || !(await enter({ specimenId: latest(now.results).id, body: body.body })))
       return stopped();
   }
   if (intent === "save")
@@ -379,7 +373,7 @@ export function checkWork(group: CheckGroup, draft: CheckDraft, waiting: string 
 
 /** Presses Verify, or Release for one's own: what waits for its answer first, then each result left. */
 export async function pressCheck(
-  { group, draft, waiting, today }: { group: CheckGroup; draft: CheckDraft; waiting: ReleaseSent | VerifySent | null; today: string },
+  { group, draft, waiting }: { group: CheckGroup; draft: CheckDraft; waiting: ReleaseSent | VerifySent | null },
   send: (sent: ReleaseSent | VerifySent) => Promise<WriteState<ReleaseSent | VerifySent, Acted>>,
   change: (update: (known: CheckDraft) => CheckDraft) => void,
 ): Promise<Pressed> {
@@ -428,7 +422,7 @@ export async function pressCheck(
   const reason = reasonText(now.reason);
   if (group.mode === "release" && reason === null)
     problems.reason = words.problems.reason;
-  const told = left.asked.length > 0 ? toldBody(left.told, today) : null;
+  const told = left.asked.length > 0 ? toldBody(left.told) : null;
   if (told && !told.ok)
     problems.told = told.problems;
   if (any(problems))

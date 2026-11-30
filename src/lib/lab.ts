@@ -95,7 +95,7 @@ export function reasonText(reason: Reason): string | null {
 export interface ToldDraft {
   name: string;
   how: Told["how"] | null;
-  when: { kind: "now" } | { kind: "at"; time: string } | null;
+  when: { kind: "now" } | { kind: "at"; time: string; /** The day it was given on: the press that sends it may come after midnight. */ date: string } | null;
 }
 
 export const emptyTold: ToldDraft = { name: "", how: null, when: null };
@@ -104,24 +104,26 @@ export type ToldField = "name" | "how" | "when";
 
 /**
  * Who was told, as a release or a verification sends it: who and how, and
- * the time today when it was not just now (in Nairobi's time, +03:00).
+ * the time, on the day it was given, when it was not just now (in
+ * Nairobi's time, +03:00).
  * Whether the time is past is the API's to say.
  */
-export function toldBody(draft: ToldDraft, today: string): { ok: true; told: Told } | { ok: false; problems: Partial<Record<ToldField, string>> } {
+export function toldBody(draft: ToldDraft): { ok: true; told: Told } | { ok: false; problems: Partial<Record<ToldField, string>> } {
   const problems: Partial<Record<ToldField, string>> = {};
   const name = draft.name.trim();
   if (name === "")
     problems.name = words.problems.toldName;
   if (draft.how === null)
     problems.how = words.problems.toldHow;
-  const time = draft.when?.kind === "at" ? draft.when.time.trim() : null;
+  const given = draft.when?.kind === "at" ? draft.when : null;
+  const time = given?.time.trim() ?? null;
   if (draft.when === null)
     problems.when = words.problems.toldWhen;
   else if (time !== null && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time))
     problems.when = words.problems.toldTime;
   if (Object.keys(problems).length > 0 || draft.how === null)
     return { ok: false, problems };
-  return { ok: true, told: { name, how: draft.how, ...(time !== null ? { at: `${today}T${time}:00+03:00` } : {}) } };
+  return { ok: true, told: { name, how: draft.how, ...(given ? { at: `${given.date}T${time}:00+03:00` } : {}) } };
 }
 
 /** Results to check, from one specimen: another's to verify, or yours saved for a second person, to release. */
@@ -129,6 +131,37 @@ export interface CheckGroup {
   specimenId: string;
   mode: "verify" | "release";
   results: LabResult[];
+}
+
+/**
+ * A specimen as the list now has it. The list drops one once every test on
+ * it has a result, and one with a result is never rejected: so once dropped,
+ * a result still listed to verify is as listed there, and any other is
+ * verified. It stays as it was known while the list says nothing of it: one
+ * not listed yet, or dropped with no result known, as a rejected one is.
+ * `known` are the results entered or released from here, by order item.
+ */
+export function asListed(specimen: Specimen, list: Worklist | undefined, listedBefore: boolean, known: Record<string, LabResult>): Specimen {
+  const listed = list?.inLab.find(one => one.id === specimen.id);
+  if (listed || !list || !listedBefore)
+    return listed ?? specimen;
+  const pending = new Map(list.toVerify.filter(result => result.specimenId === specimen.id).map(result => [result.orderItemId, result]));
+  const resulted = ({ orderItemId, result }: SpecimenTest) => pending.get(orderItemId) ?? known[orderItemId] ?? result;
+  if (!specimen.tests.some(resulted))
+    return specimen;
+  return {
+    ...specimen,
+    tests: specimen.tests.map(test => ({
+      ...test,
+      result: { id: resulted(test)?.id ?? "", status: pending.get(test.orderItemId)?.status ?? "verified" },
+    })),
+  };
+}
+
+/** Who entered the results to check: everyone who did, once each. */
+export function enteredByWords(results: LabResult[]): string {
+  const names = new Map(results.map(({ enteredBy }) => [enteredBy.membershipId, enteredBy.name]));
+  return words.enteredBy([...names.values()].join(", "));
 }
 
 /**

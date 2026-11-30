@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/refusal";
 import { type WriteState } from "@/lib/api/repeat-safe";
-import { clockTime } from "@/lib/dates";
+import { businessDate, clockTime } from "@/lib/dates";
 import { documentFailureText, documentTab, openDocument } from "@/lib/documents";
 import { flagShown, labRefusalText, rangeWords, valueWords } from "@/lib/lab";
 import { ageWords } from "@/lib/triage";
@@ -195,7 +195,7 @@ export function ToldForm({ told, problems, held, help, results, onChange }: {
                 aria-describedby={problemId("when")}
                 aria-invalid={problems.when ? true : undefined}
                 value={told.when?.kind === "at" ? told.when.time : ""}
-                onChange={event => onChange({ ...told, when: event.target.value ? { kind: "at", time: event.target.value } : null })}
+                onChange={event => onChange({ ...told, when: event.target.value ? { kind: "at", time: event.target.value, date: businessDate() } : null })}
                 className={cn("h-12 rounded-lg border border-input bg-card px-3.5 text-foreground disabled:bg-muted", problems.when && "border-2 border-problem-foreground")}
               />
             </div>
@@ -262,9 +262,9 @@ export function StepProblem({ states, refused, title, after }: { states: WriteSt
  * and issues a new one, and the order's last result may come at another
  * desk, so the slip is looked up at each print (audited): not printed with
  * VOID across it, nor refused because it was not there earlier.
- * It is the dark button once the slip is known and the work here is done.
+ * It is the dark button once the slip is known.
  */
-export function PrintSlip({ documentId, name, of, workLeft = false }: { documentId: string | null; name: string; of: { encounterId: string; orderId: string }; workLeft?: boolean }) {
+export function PrintSlip({ documentId, name, of }: { documentId: string | null; name: string; of: { encounterId: string; orderId: string } }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [found, setFound] = useState<string | null>(null);
   const [none, setNone] = useState<string | null>(null);
@@ -296,7 +296,7 @@ export function PrintSlip({ documentId, name, of, workLeft = false }: { document
         </Alert>
       )}
       {none && <p role="status" className="font-semibold">{words.noSlip(none)}</p>}
-      <Button variant={known && !workLeft ? "main" : "second"} className="w-full" onClick={() => void print()}>{words.printSlip}</Button>
+      <Button variant={known ? "main" : "second"} className="w-full" onClick={() => void print()}>{words.printSlip}</Button>
       <p className="text-sm text-muted-foreground">{known ? words.underPrint(name) : words.slipLater(name)}</p>
     </>
   );

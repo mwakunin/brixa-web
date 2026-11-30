@@ -9,7 +9,6 @@ import { clockTime } from "./dates";
 import { reasonText } from "./lab";
 import { actedHere, checkWork, emptyCheckDraft, emptyResultDraft, pressCheck, pressResults, resultWork, toldCovering, typedAsSent } from "./lab-press";
 
-const TODAY = "2026-11-30";
 const me = { membershipId: "m-peter", name: "Peter Njoroge" };
 const patient = { id: "p-1", name: "Amina Njeri", opNumber: "OP1", sex: "female" as const, ageYears: 29 };
 const analyte = (item: string): AnalyteToGive => ({ id: `a-${item}`, code: "X", name: "Value", resultType: "numeric", unit: null, choices: null, required: true, range: null });
@@ -168,6 +167,8 @@ class ResultDesk {
   draft: ResultDraft = emptyResultDraft;
   specimen: Specimen;
   readonly said: Said;
+  /** What may happen at other desks, and the list be read again, while a press runs. */
+  meanwhile: () => void = () => {};
   constructor(readonly lab: Lab, readonly items: string[]) {
     this.said = new Said(lab);
     this.specimen = {
@@ -210,10 +211,15 @@ class ResultDesk {
   async press(intent: "release" | "save") {
     if (!this.enabled(intent))
       return null;
-    const seen = new Map(this.specimen.tests.map(test => [test.name, test.result?.status ?? null]));
-    const ended = await pressResults(intent, { specimen: this.specimen, draft: this.draft, waiting: this.waiting(), today: TODAY }, {
-      enter: sent => this.lab.send("enter", sent, body => this.lab.enter(body)),
-      release: sent => this.lab.send("release", sent, body => this.lab.act("released", body)),
+    const sent = async <Body, Result>(name: string, body: Body, write: (body: Body) => Result) => {
+      this.meanwhile();
+      const ended = await this.lab.send(name, body, write);
+      this.meanwhile();
+      return ended;
+    };
+    const ended = await pressResults(intent, { latest: () => this.specimen, draft: this.draft, waiting: this.waiting() }, {
+      enter: body => sent("enter", body, body => this.lab.enter(body)),
+      release: body => sent("release", body, body => this.lab.act("released", body)),
     }, (update) => {
       this.draft = update(this.draft);
     });
@@ -222,7 +228,7 @@ class ResultDesk {
     for (const message of ended.did) {
       for (const name of message.kind === "saved" ? message.tests : []) {
         this.accounted.add(name);
-        if (["released", "verified"].includes(seen.get(name) ?? ""))
+        if (["released", "verified"].includes(this.specimen.tests.find(test => test.name === name)?.result?.status ?? ""))
           this.lab.broken.push(`said ${name} was saved for a second person, when the list showed it dealt with`);
       }
     }
@@ -276,7 +282,7 @@ class CheckDesk {
   async press() {
     if (this.work().finished)
       return null;
-    const ended = await pressCheck({ group: this.group, draft: this.draft, waiting: this.waiting(), today: TODAY }, sent =>
+    const ended = await pressCheck({ group: this.group, draft: this.draft, waiting: this.waiting() }, sent =>
       this.lab.send("act", sent, body => this.lab.act(this.mode === "verify" ? "verified" : "released", body)), (update) => {
       this.draft = update(this.draft);
     });
@@ -306,6 +312,14 @@ describe("whatever answers are lost, dropped or refused, in whatever order", () 
       const trail: string[] = [];
       const doing = (what: string) => trail.push(what);
       lab.outcome = () => (chance(0.45) ? "ok" : chance(0.5) ? "lost" : chance(0.5) ? "dropped" : chance(0.5) ? "failed" : "missing");
+      desk.meanwhile = () => {
+        for (const [item, result] of lab.results) {
+          if (chance(0.1))
+            lab.results.set(item, { ...result, status: "verified" });
+        }
+        if (chance(0.2))
+          desk.refresh();
+      };
 
       for (let turn = 0; turn < 14; turn++) {
         const item = items[Math.floor(next() * items.length)]!;
@@ -341,6 +355,7 @@ describe("whatever answers are lost, dropped or refused, in whatever order", () 
 
       // The connection is back: filling in what is asked, and pressing what is enabled, must finish it.
       lab.outcome = () => "ok";
+      desk.meanwhile = () => {};
       for (let turn = 0; turn < 10 && desk.begun(); turn++) {
         doing("finish");
         desk.refresh();
@@ -544,6 +559,64 @@ describe("what the review found", () => {
     expect(await desk.press("save")).toMatchObject({ kind: "done", did: [{ kind: "saved", tests: ["B"] }] });
   });
 
+  it("nor one the list, read while the press ran, shows dealt with", async () => {
+    const { lab, desk } = scripted(["A", "B"], ["A"], []);
+    desk.type("A");
+    desk.giveReason();
+    await desk.press("release");
+    desk.type("B");
+    desk.meanwhile = () => {
+      lab.results.set("A", { ...lab.results.get("A")!, status: "verified" });
+      desk.refresh();
+    };
+    expect(await desk.press("save")).toMatchObject({ kind: "done", did: [{ kind: "saved", tests: ["B"] }] });
+    expect(lab.broken).toEqual([]);
+  });
+
+  it("nor does a save with nothing typed, whose one result was dealt with: it says nothing, and the panel is finished", async () => {
+    const { lab, desk } = scripted(["A"], ["A"], []);
+    desk.type("A");
+    desk.giveReason();
+    await desk.press("release");
+    lab.results.set("A", { ...lab.results.get("A")!, status: "verified" });
+    desk.refresh();
+    expect([desk.work().finished, desk.enabled("save")]).toEqual([true, false]);
+  });
+
+  it("a time given for the call keeps its day, though the press that sends it comes after midnight", async () => {
+    const told = { name: "Dr Daniel Kamau", how: "phone" as const, when: { kind: "at" as const, time: "23:55", date: "2026-11-29" } };
+    const sent: string[] = [];
+    const lab = new Lab(() => true);
+    const desk = new ResultDesk(lab, ["A", "B"]);
+    desk.type("A");
+    desk.type("B");
+    desk.giveReason();
+    await desk.press("release");
+    let failed = false;
+    const release = async (body: ReleaseSent) => {
+      sent.push(body.body.told?.at ?? "");
+      if (sent.length === 2 && !failed) {
+        failed = true;
+        return { kind: "refused", error: new ApiError({ kind: "failed", requestId: "1" }, 500) } as WriteState<ReleaseSent, Acted>;
+      }
+      return { kind: "done", result: { ...desk.work().toRelease.find(result => result.id === body.resultId)!, status: "released", report: null } } as WriteState<ReleaseSent, Acted>;
+    };
+    desk.draft = { ...desk.draft, told, toldFor: ["r-A", "r-B"] };
+    for (let press = 0; press < 2; press++) {
+      await pressResults("release", { latest: () => desk.specimen, draft: desk.draft, waiting: { enter: null, release: null } }, { enter: () => Promise.reject(new Error("nothing to enter")), release }, (update) => {
+        desk.draft = update(desk.draft);
+      });
+    }
+    expect(sent).toEqual(["2026-11-29T23:55:00+03:00", "2026-11-29T23:55:00+03:00", "2026-11-29T23:55:00+03:00"]);
+
+    const check = new CheckDesk(new Lab(() => true), "verify", ["A"]);
+    await pressCheck({ group: check.group, draft: { ...check.draft, told, toldFor: ["r-A"] }, waiting: null }, async (body) => {
+      sent.push(body.body.told?.at ?? "");
+      return { kind: "refused", error: new ApiError({ kind: "failed", requestId: "1" }, 500) } as WriteState<ReleaseSent | VerifySent, Acted>;
+    }, () => {});
+    expect(sent.at(-1)).toBe("2026-11-29T23:55:00+03:00");
+  });
+
   it("a critical value holds back everything entered with it, until who was told is recorded", async () => {
     const { lab, desk } = scripted(["A", "B"], ["B"], []);
     desk.type("A");
@@ -621,7 +694,7 @@ describe("what the review found", () => {
       desk.type("A");
       desk.type("B");
       desk.giveReason();
-      const ended = await pressResults("release", { specimen: desk.specimen, draft: desk.draft, waiting: { enter: null, release: null }, today: TODAY }, {
+      const ended = await pressResults("release", { latest: () => desk.specimen, draft: desk.draft, waiting: { enter: null, release: null } }, {
         enter: async sent => ({ kind: "done", result: lab.enter(sent) }) as WriteState<EnterSent, LabResult>,
         release: async sent => ({ kind: "done", result: { ...lab.act("released", sent), releasedAt: "2026-11-30T06:00:00.000Z", report: sent.resultId === "r-B" ? { documentId: "d-1", number: "R-1" } : null } }) as WriteState<ReleaseSent, Acted>,
       }, () => {});
@@ -632,7 +705,7 @@ describe("what the review found", () => {
       const lab = new Lab(() => false);
       const desk = new CheckDesk(lab, "release", ["A", "B"]);
       const reason = aReason();
-      const ended = await pressCheck({ group: desk.group, draft: { ...desk.draft, reason }, waiting: { resultId: "r-A", body: { reason: "Night duty" } }, today: TODAY }, async sent =>
+      const ended = await pressCheck({ group: desk.group, draft: { ...desk.draft, reason }, waiting: { resultId: "r-A", body: { reason: "Night duty" } } }, async sent =>
         ({ kind: "done", result: { ...lab.act("released", sent), releasedAt: "2026-11-30T06:00:00.000Z" } }) as WriteState<ReleaseSent | VerifySent, Acted>, () => {});
       expect(ended).toMatchObject({ kind: "done", did: [{ tests: ["A"], at: "09:00", reason: "Night duty" }, { tests: ["B"], at: "09:00", reason: reason.text }] });
     });
@@ -671,8 +744,7 @@ describe("what the review found", () => {
       await desk.press("release");
       desk.refresh();
     };
-    /** Where the slip may be asked for, with the specimen still in the lab's list and no longer in it. */
-    const slip = (desk: ResultDesk) => [true, false].map(listed => resultWork(desk.specimen, desk.draft, desk.waiting(), listed).slip);
+    const slip = (desk: ResultDesk) => desk.work().slip;
 
     it("on finished work something was released from here, though the last of it was saved, or verified by someone else since", async () => {
       const lab = new Lab(() => false);
@@ -681,50 +753,50 @@ describe("what the review found", () => {
       desk.type("B");
       await desk.press("save");
       desk.refresh();
-      expect(slip(desk)).toEqual(["finished", "finished"]);
+      expect(slip(desk)).toBe(true);
       for (const item of ["A", "B"])
         lab.act("verified", { resultId: `r-${item}`, body: {} });
       desk.refresh();
-      expect(slip(desk)).toEqual(["finished", "finished"]);
+      expect(slip(desk)).toBe(true);
+    });
+
+    it("though another desk resulted the rest", async () => {
+      const lab = new Lab(() => false);
+      const desk = new ResultDesk(lab, ["A", "B"]);
+      await released(desk, "A");
+      expect(slip(desk)).toBe(false);
+      lab.add("B");
+      desk.refresh();
+      expect([desk.work().finished, slip(desk)]).toEqual([true, true]);
     });
 
     it("not where nothing was released from here: what was saved is the second person's to release and print", async () => {
       const desk = new ResultDesk(new Lab(() => false), ["A"]);
-      expect(slip(desk)).toEqual([null, null]);
+      expect(slip(desk)).toBe(false);
       desk.type("A");
       await desk.press("save");
-      expect(slip(desk)).toEqual([null, null]);
+      expect([desk.work().finished, slip(desk)]).toEqual([true, false]);
     });
 
-    it("with a test still to result here, only once the list no longer has the specimen: another desk may have resulted it", async () => {
-      const desk = new ResultDesk(new Lab(() => false), ["A", "B"]);
-      await released(desk, "A");
-      expect(slip(desk)).toEqual([null, "left"]);
-    });
-
-    it("not while this desk still has something to release, such as a critical value stopped for who was told, though the list no longer has the specimen", async () => {
+    it("not while this desk still has something to release, such as a critical value stopped for who was told", async () => {
       const desk = new ResultDesk(new Lab(item => item !== "A"), ["A", "B"]);
       await released(desk, "A");
       await released(desk, "B");
-      expect([desk.work().asked.length, slip(desk)]).toEqual([1, [null, null]]);
-
-      const third = new ResultDesk(new Lab(item => item === "B"), ["A", "B", "C"]);
-      await released(third, "A");
-      await released(third, "B");
-      expect([third.work().asked.length, third.work().open.length, slip(third)]).toEqual([1, 1, [null, null]]);
+      expect([desk.work().asked.length, slip(desk)]).toEqual([1, false]);
     });
 
     it("not while a press is running or its answer is missing", async () => {
       const lab = new Lab(() => false);
-      const desk = new ResultDesk(lab, ["A", "B", "C"]);
+      const desk = new ResultDesk(lab, ["A", "B"]);
       await released(desk, "A");
       lab.outcome = () => "lost";
       await released(desk, "B");
-      expect([desk.work().waits, slip(desk)]).toEqual(["enter", [null, null]]);
-      const pressing = new ResultDesk(new Lab(() => false), ["A", "B"]);
+      expect([desk.work().waits, desk.work().open, slip(desk)]).toEqual(["enter", [], false]);
+      const pressing = new ResultDesk(new Lab(() => false), ["A"]);
       await released(pressing, "A");
+      expect(slip(pressing)).toBe(true);
       pressing.draft = { ...pressing.draft, pressing: true };
-      expect(slip(pressing)).toEqual([null, null]);
+      expect(slip(pressing)).toBe(false);
     });
   });
 

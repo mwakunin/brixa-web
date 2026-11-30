@@ -13,7 +13,7 @@ import { labWorklistKey, useLabWorklist } from "@/hooks/use-lab";
 import { useAwaitedAmong } from "@/hooks/use-repeat-safe";
 import { failureText } from "@/lib/api/refusal";
 import { businessDate, printedDay } from "@/lib/dates";
-import { checkGroups } from "@/lib/lab";
+import { asListed, checkGroups, enteredByWords } from "@/lib/lab";
 import { actedHere, emptyCheckDraft, emptyResultDraft } from "@/lib/lab-press";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
@@ -90,10 +90,20 @@ export function LabDesk() {
     chosenNow.current = key;
   }, [key]);
 
-  // A specimen chosen is shown as the worklist last read it, while it still lists it.
+  // A specimen chosen is kept as the worklist last listed it.
   const fresh = chosen?.kind === "specimen" ? list?.inLab.find(specimen => specimen.id === chosen.specimen.id) : undefined;
   if (chosen?.kind === "specimen" && fresh && fresh !== chosen.specimen)
     setChosen({ kind: "specimen", specimen: fresh });
+  // The specimens the worklist has listed: one it no longer has was dropped, not one just collected that it has yet to list.
+  const [listedOnce, setListedOnce] = useState<ReadonlySet<string>>(new Set());
+  const newlyListed = list?.inLab.filter(specimen => !listedOnce.has(specimen.id)) ?? [];
+  if (newlyListed.length > 0)
+    setListedOnce(new Set([...listedOnce, ...newlyListed.map(specimen => specimen.id)]));
+  // What the list says at any time, for a press that is still running when it is read again.
+  const listNow = useRef({ list, listedOnce });
+  useEffect(() => {
+    listNow.current = { list, listedOnce };
+  }, [list, listedOnce]);
 
   function choose(next: Chosen) {
     setChosen(next);
@@ -167,8 +177,8 @@ export function LabDesk() {
             ? (
                 <ResultPanel
                   key={key}
-                  specimen={chosen.specimen}
-                  listed={fresh !== undefined}
+                  specimen={asListed(chosen.specimen, list, listedOnce.has(chosen.specimen.id), results[chosen.specimen.id]?.results ?? {})}
+                  latest={known => asListed(chosen.specimen, listNow.current.list, listNow.current.listedOnce.has(chosen.specimen.id), known)}
                   draft={results[chosen.specimen.id] ?? emptyResultDraft}
                   setDraft={update => setResults(known => ({ ...known, [chosen.specimen.id]: update(known[chosen.specimen.id] ?? emptyResultDraft) }))}
                   did={shownDid}
@@ -260,7 +270,7 @@ function WorkList({ list, toCheck, waiting, chosenKey, failure, onRetry, onChoos
               <Part title={words.toVerify} count={toCheck.length}>
                 {toCheck.map((group) => {
                   const first = group.results[0];
-                  const who = group.mode === "verify" ? words.enteredBy(first.enteredBy.name) : words.savedByYou;
+                  const who = group.mode === "verify" ? enteredByWords(group.results) : words.savedByYou;
                   return (
                     <Row
                       key={checkKey(group)}

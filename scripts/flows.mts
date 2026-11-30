@@ -2417,13 +2417,15 @@ const labFlow: Flow = {
       await slip.close();
     });
 
-    await step("work finished here before the order's last result prints the slip when it is opened again, whoever finished the order, though its own form still asks for a test another desk resulted", async () => {
+    await step("work finished here before the order's last result prints the slip when it is opened again, whoever finished the order, and asks for nothing another desk has resulted", async () => {
       for (const [name, visit] of [[fourth, visits[3]!], [fifth, visits[4]!]] as const) {
         // The row names what went out from here, though what was done last was to save the rest.
         await work.getByRole("listitem").filter({ hasText: name }).filter({ hasText: name === fourth ? /Full blood count · released at \d\d:\d\d/ : /Malaria rapid test · released at \d\d:\d\d/ }).waitFor(nextRead);
         await page.getByRole("button", { name: `Open the finished work for ${name}` }).click();
         await heading(page).filter({ hasText: name }).waitFor();
-        expect("the test's form, still asking, and why", [await page.getByLabel("Haemoglobin").count(), await page.getByText("No longer in the lab's list: another desk may have resulted the rest.").count()], name === fifth ? [1, 1] : [0, 0]);
+        // Dropped from the list, so every test has its result: both were verified since, as its next read says.
+        await page.getByText("Verified, and with the doctor", { exact: true }).nth(1).waitFor(nextRead);
+        expect("a test's form, or a release", [await page.getByLabel("Haemoglobin").count(), await page.getByRole("region", { name: "The patient" }).getByRole("button", { name: /^Release/ }).count()], [0, 0]);
         const current = (await resultsOf(visit)).reports[0]?.documentId;
         const pdf = page.waitForRequest(sent => /^\/documents\/[\w-]+\/pdf$/.test(new URL(sent.url()).pathname));
         const [slip] = await Promise.all([context.waitForEvent("page"), page.getByRole("button", { name: "Print the result slip" }).click()]);
@@ -2434,8 +2436,8 @@ const labFlow: Flow = {
       }
     });
 
-    await step("the tests' charges and the fees are cancelled, the patients back at the clinic taken out of its queue, and the visits closed, so no list keeps a made-up patient", async () => {
-      // Tests not collected, if a step failed before: cancelled by the doctor who ordered them, whether or not the lab signed in.
+    // What a failed step left, each part by those who can clear it, so one that cannot sign in stops no other.
+    await step("no test is left to collect: the doctor who ordered it cancels it", async () => {
       for (const visitId of doctorIn ? visits : []) {
         const { orders } = await (await doctor.get(`${API_URL}/encounters/${visitId}/orders`, { headers: as() })).json() as { orders: { items: { id: string; status: string }[] }[] };
         for (const item of orders.flatMap(order => order.items).filter(item => item.status === "ordered")) {
@@ -2443,9 +2445,9 @@ const labFlow: Flow = {
           expect("cancelling a test", cancelled.status(), 200);
         }
       }
-      const finance = await request.newContext();
-      await apiSignIn(finance, seeded("finance"), SEED_PASSWORD);
-      // What a failed step left half done at the lab: each test is given a result, and the supervisor verifies them.
+    }, { always: true });
+
+    await step("no test is left half done at the lab: each is given a result, and the supervisor verifies them", async () => {
       interface LabRow { encounterId: string }
       const atLab = async (who: APIRequestContext) => (await who.get(`${API_URL}/lab/worklist`, { headers: as() })).json() as Promise<{
         inLab: (LabRow & { id: string; tests: { orderItemId: string; result: unknown; analytes: { id: string; required: boolean; choices: string[] | null; range: { low: number | null } | null }[] }[] })[];
@@ -2468,12 +2470,23 @@ const labFlow: Flow = {
         }
         await supervisor.dispose();
       }
+    }, { always: true });
+
+    await step("the tests' charges and the fees are cancelled", async () => {
+      const finance = await request.newContext();
+      await apiSignIn(finance, seeded("finance"), SEED_PASSWORD);
       for (const visitId of visits) {
         const { charges } = await (await finance.get(`${API_URL}/encounters/${visitId}/charges`, { headers: { "x-facility-id": facilityId } })).json() as { charges: { id: string; cancelledAt: string | null }[] };
         for (const charge of charges.filter(standing => standing.cancelledAt === null)) {
           const cancelled = await finance.post(`${API_URL}/charges/${charge.id}/cancel`, { headers: as(), data: { reason: "Charged by pnpm flows" } });
           expect("cancelling a charge", cancelled.status(), 200);
         }
+      }
+      await finance.dispose();
+    }, { always: true });
+
+    await step("the patients back at the clinic are taken out of its queue, and the visits closed, so no list keeps a made-up patient", async () => {
+      for (const visitId of visits) {
         const visit = await (await clerk.get(`${API_URL}/encounters/${visitId}`, { headers: { "x-facility-id": facilityId } })).json() as { status: string; queue: { entryId: string; status: string; servicePointName: string } | null };
         // With the doctor, or still with the nurse if a step failed at triage: triage then ends with no clinic named.
         let gone: APIResponse | null = null;
@@ -2490,7 +2503,6 @@ const labFlow: Flow = {
           expect("closing the visit", closed.status(), 200);
         }
       }
-      await finance.dispose();
     }, { always: true });
 
     await clerk.dispose();

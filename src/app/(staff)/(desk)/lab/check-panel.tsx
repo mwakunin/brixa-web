@@ -10,7 +10,7 @@ import { useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
-import { businessDate, clockTime } from "@/lib/dates";
+import { clockTime } from "@/lib/dates";
 import { askedByWords, releaseLabel } from "@/lib/lab";
 import { checkWork, pressCheck } from "@/lib/lab-press";
 import { en } from "@/strings/en";
@@ -75,7 +75,7 @@ export function CheckPanel({ group, draft, setDraft, did, onPress, onPressed, on
     onPress();
     setDraft(known => ({ ...known, pressing: true }));
     try {
-      const ended = await pressCheck({ group, draft, waiting, today: businessDate() }, act.press, setDraft);
+      const ended = await pressCheck({ group, draft, waiting }, act.press, setDraft);
       setProblems(ended.kind === "problems" ? ended.problems : {});
       if (ended.did.length > 0)
         onDid(ended.did);

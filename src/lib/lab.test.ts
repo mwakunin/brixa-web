@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import type { AnalyteToGive, LabResult, SpecimenTest, ToldDraft } from "./lab";
+import type { AnalyteToGive, LabResult, Specimen, SpecimenTest, ToldDraft, Worklist } from "./lab";
 
 import { ApiError } from "./api/refusal";
 import {
   askedByWords,
+  asListed,
   checkGroups,
   emptyTold,
+  enteredByWords,
   flagShown,
   labRefusalText,
   rangeWords,
@@ -130,17 +132,17 @@ describe("the reason a result is released unverified", () => {
 describe("who was told of a critical value", () => {
   const ready: ToldDraft = { name: " Dr Daniel Kamau ", how: "phone", when: { kind: "now" } };
 
-  it("is who, how, and now, or the time today given", () => {
-    expect(toldBody(ready, "2026-11-29")).toEqual({ ok: true, told: { name: "Dr Daniel Kamau", how: "phone" } });
-    expect(toldBody({ ...ready, how: "in_person", when: { kind: "at", time: "09:05" } }, "2026-11-29")).toEqual({
+  it("is who, how, and now, or the time given, on the day it was given", () => {
+    expect(toldBody(ready)).toEqual({ ok: true, told: { name: "Dr Daniel Kamau", how: "phone" } });
+    expect(toldBody({ ...ready, how: "in_person", when: { kind: "at", time: "09:05", date: "2026-11-29" } })).toEqual({
       ok: true,
       told: { name: "Dr Daniel Kamau", how: "in_person", at: "2026-11-29T09:05:00+03:00" },
     });
   });
 
   it("asks for each part, and a time of day", () => {
-    expect(toldBody(emptyTold, "2026-11-29")).toEqual({ ok: false, problems: { name: "Say who you told.", how: "Say how you told them.", when: "Say when you told them." } });
-    expect(toldBody({ ...ready, when: { kind: "at", time: "25:10" } }, "2026-11-29")).toEqual({ ok: false, problems: { when: "Give the time as hours and minutes, such as 09:05." } });
+    expect(toldBody(emptyTold)).toEqual({ ok: false, problems: { name: "Say who you told.", how: "Say how you told them.", when: "Say when you told them." } });
+    expect(toldBody({ ...ready, when: { kind: "at", time: "25:10", date: "2026-11-29" } })).toEqual({ ok: false, problems: { when: "Give the time as hours and minutes, such as 09:05." } });
   });
 });
 
@@ -163,6 +165,47 @@ describe("the results to check", () => {
       ["s-2", "release", ["r-3"]],
     ]);
     expect(groups.waiting).toBe(2);
+  });
+});
+
+describe("who entered the results to check", () => {
+  it("is everyone who did, once each, in the order of their results", () => {
+    const of = (...who: { membershipId: string; name: string }[]) => enteredByWords(who.map(enteredBy => result({ enteredBy })));
+    expect(of(lucy, lucy)).toBe("entered by Lucy Wambui");
+    expect(of(lucy, peter, lucy)).toBe("entered by Lucy Wambui, Peter Njoroge");
+    // Two members of one name are two people.
+    expect(of(lucy, { membershipId: "m-other", name: "Lucy Wambui" })).toBe("entered by Lucy Wambui, Lucy Wambui");
+  });
+});
+
+describe("a specimen as the list now has it", () => {
+  const specimen = (...tests: SpecimenTest[]): Specimen => ({
+    id: "s-1", accessionNumber: "L-1", orderId: "o-1", encounterId: "e-1", urgency: "routine", specimenType: "blood", status: "received", collectedAt: "",
+    collectedBy: peter, receivedAt: null, rejectedAt: null, rejectionReason: null, rejectionNote: null, recollectionOf: null,
+    patient: { id: "p-1", name: "Amina Njeri", opNumber: "OP-000412", sex: "female", ageYears: 29 }, requestedBy: null, tests,
+  });
+  const list = (inLab: Specimen[], toVerify: LabResult[]): Worklist => ({ toCollect: [], toRecollect: [], toReceive: [], inLab, toVerify });
+  const known = specimen(fbc, mrdt);
+  const malaria = result({ id: "r-mrdt", orderItemId: "i-mrdt" });
+  const results = (one: Specimen) => one.tests.map(of => of.result && [of.result.id, of.result.status]);
+
+  it("is the list's, while the list has it", () => {
+    const now = specimen({ ...fbc, result: { id: "r-fbc", status: "verified" } }, mrdt);
+    expect(asListed(known, list([now], []), true, {})).toBe(now);
+  });
+
+  it("once dropped, has each result still to verify, and the rest verified, as every test on it has one", () => {
+    expect(results(asListed(known, list([], [result({ id: "r-fbc", orderItemId: "i-fbc", status: "released" })]), true, { "i-mrdt": malaria }))).toEqual([["r-fbc", "released"], ["r-mrdt", "verified"]]);
+    // One another desk entered, and a third person verified: it has a result, though this desk never had its id.
+    expect(results(asListed(known, list([], [malaria]), true, {}))).toEqual([["", "verified"], ["r-mrdt", "entered"]]);
+    expect(results(asListed(known, list([], []), true, { "i-mrdt": malaria }))).toEqual([["", "verified"], ["r-mrdt", "verified"]]);
+    expect(results(asListed(specimen({ ...fbc, result: { id: "r-fbc", status: "entered" } }, mrdt), list([], []), true, {}))).toEqual([["r-fbc", "verified"], ["", "verified"]]);
+  });
+
+  it("stays as it was known when the list says nothing of it: not read yet, not had it yet, or dropped with no result known, as a rejected one is", () => {
+    expect(asListed(known, undefined, true, { "i-mrdt": malaria })).toBe(known);
+    expect(asListed(known, list([], []), false, { "i-mrdt": malaria })).toBe(known);
+    expect(asListed(known, list([], [result({ specimenId: "s-2", orderItemId: "i-fbc" })]), true, {})).toBe(known);
   });
 });
 

@@ -779,7 +779,6 @@ export const en = {
     printSlip: "Print the result slip",
     underPrint: (name: string) => `Give it to ${name} to carry back.`,
     slipLater: (name: string) => `The result slip prints once the rest of the tests asked for ${name} are back.`,
-    leftList: "No longer in the lab's list: another desk may have resulted the rest.",
     noSlip: (time: string) => `No result slip found at ${time}.`,
     printFailed: (why: string) => `The result slip did not open: ${why}`,
     howItWorks: "How this works",
