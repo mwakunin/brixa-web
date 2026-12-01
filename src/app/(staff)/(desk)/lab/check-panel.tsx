@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Acted, CheckGroup, LabResult } from "@/lib/lab";
 import type { CheckDraft, LabDone, Problems, ReleaseSent, VerifySent } from "@/lib/lab-press";
 
+import { Foot, HowItWorks, PatientHead, Shell, showFirstProblem, Work } from "@/components/desk-panel";
 import { ResultValues, ToldLine } from "@/components/lab-result";
 import { Button } from "@/components/ui/button";
 import { useRepeatSafe } from "@/hooks/use-repeat-safe";
@@ -17,7 +18,7 @@ import { checkWork, pressCheck } from "@/lib/lab-press";
 import { en } from "@/strings/en";
 
 import { DoneMessages, slipAnswered } from "./done";
-import { Foot, HowItWorks, PatientHead, PrintSlip, ReasonForm, Shell, showFirstProblem, StepProblem, ToldForm, Work } from "./parts";
+import { PrintSlip, ReasonForm, StepProblem, ToldForm } from "./parts";
 import { releaseAction } from "./result-panel";
 
 const words = en.lab;

@@ -216,6 +216,23 @@ async function apiSignIn(api: APIRequestContext, email: string, password: string
     const verified = await api.post(`${API_URL}/api/auth/two-factor/verify-totp`, { data: { code: totp(secret) }, headers: { origin: APP_URL } });
     expect(`the code for ${email}`, verified.status(), 200);
   }
+  sessions.set(email, await api.storageState());
+}
+
+/** The sessions signed in through the API so far in this run, by email. */
+const sessions = new Map<string, Awaited<ReturnType<APIRequestContext["storageState"]>>>();
+
+/**
+ * A seeded member of staff at another computer, with the session an earlier
+ * flow signed in, if one did: the API allows each account 10 sign-ins every
+ * 15 minutes, and a full run is near that for the front desk.
+ */
+async function elsewhereAs(desk: string): Promise<APIRequestContext> {
+  const known = sessions.get(seeded(desk));
+  const api = await request.newContext(known ? { storageState: known } : {});
+  if (!known)
+    await apiSignIn(api, seeded(desk), SEED_PASSWORD);
+  return api;
 }
 
 /**
@@ -3139,7 +3156,551 @@ const resultsFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, triageFlow, consultationFlow, labFlow, resultsFlow, cashierFlow, waiversFlow];
+const pharmacyFlow: Flow = {
+  name: "pharmacy",
+  about: "the pharmacist opens a made-up patient's prescription, chooses what to give it from, hears the price, prepares part of it through a lost answer and hands it over not paid, marks the rest not supplied, cancels another's preparation, is refused what the shelf or another desk does not allow, and a technician is told what a pharmacist prepares",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    // The front desk, triage and the doctor, at other computers: they send made-up patients to the pharmacy.
+    let clerk!: APIRequestContext;
+    let nurse!: APIRequestContext;
+    let doctor!: APIRequestContext;
+    const familyName = `Flows${RUN}`;
+    const [first, second, third, fourth] = ["Rehema", "Salim", "Tabitha", "Njoki"].map(name => `${name} ${familyName}`) as [string, string, string, string];
+    const clinic = "General OPD";
+    const visits: string[] = [];
+    const orders: string[] = [];
+    let facilityId = "";
+    let doctorIn = false;
+    let pharmacistIn = false;
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    async function ok(what: string, sent: Promise<APIResponse>, status = 200): Promise<APIResponse> {
+      const answered = await sent;
+      expect(`${what}${answered.status() === status ? "" : `: ${await answered.text()}`}`, answered.status(), status);
+      return answered;
+    }
+
+    // What the page sends and opens.
+    const sentTo = (pattern: RegExp) => {
+      const keys: string[] = [];
+      page.on("request", (sent) => {
+        if (sent.method() === "POST" && pattern.test(new URL(sent.url()).pathname))
+          keys.push(sent.headers()["idempotency-key"] ?? "");
+      });
+      return keys;
+    };
+    const prepareKeys = sentTo(/^\/dispenses$/);
+    const priced = sentTo(/^\/dispenses\/quote$/);
+    const handOverKeys = sentTo(/^\/dispenses\/[\w-]+\/hand-over$/);
+    const cancelKeys = sentTo(/^\/dispenses\/[\w-]+\/cancel$/);
+    const notSuppliedKeys = sentTo(/^\/order-items\/[\w-]+\/not-supplied$/);
+    const opened: string[] = [];
+    page.on("request", (sent) => {
+      const found = /^\/pharmacy\/prescriptions\/([\w-]+)$/.exec(new URL(sent.url()).pathname);
+      if (found)
+        opened.push(found[1]!);
+    });
+    const oneKeyTwice = (keys: string[]) => [keys.length, keys[0] !== "" && keys[0] === keys[1]];
+
+    /** Loses the answer to the next write to `pattern`, which the API does: gives the function that ends it. */
+    async function loseAnswer(pattern: RegExp): Promise<() => Promise<void>> {
+      const call = (url: URL) => pattern.test(url.pathname);
+      let lost = false;
+      await page.route(call, async (route) => {
+        if (route.request().method() !== "POST" || lost)
+          return route.continue();
+        lost = true;
+        const answered = await route.fetch();
+        if (!answered.ok())
+          return route.fulfill({ response: answered });
+        await route.abort("connectionreset");
+      });
+      return () => page.unroute(call);
+    }
+
+    interface Medicine { orderItemId: string; description: string; prepared: boolean; products: { stockItemId: string; code: string; name: string; onHand: number }[] }
+    const prescriptionOf = async (index: number) => (await (await ok("reading the prescription", context.request.get(`${API_URL}/pharmacy/prescriptions/${orders[index]}`, { headers: as() }))).json() as { medicines: Medicine[] }).medicines;
+    interface Prepared { id: string; orderId: string; status: string; lines: { id: string; name: string; quantity: number }[] }
+    const preparedNow = async (index: number) => (await (await context.request.get(`${API_URL}/pharmacy/worklist`, { headers: as() })).json() as { prepared: Prepared[] }).prepared.filter(dispense => dispense.orderId === orders[index]);
+    /** What was handed over from here, for the clean-up to take back. */
+    const handedOver: { id: string; quantity: number }[] = [];
+    const work = page.getByRole("region", { name: "The pharmacy's work" });
+    const panel = page.getByRole("region", { name: "The patient" });
+    const section = (medicine: RegExp) => panel.getByRole("region", { name: medicine });
+    const done = (text: string) => panel.getByRole("status").filter({ hasText: text });
+    const noAnswer = () => page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
+    const open = async (name: string) => {
+      await page.getByRole("button", { name: `Open the prescription for ${name}` }).first().click();
+      await heading(page).filter({ hasText: name }).waitFor();
+    };
+    const AL = /^Artemether/;
+    const PCM = /^Paracetamol 500 mg/;
+
+    await step("the front desk and triage send made-up patients to the clinic, and the doctor prescribes for them", async () => {
+      clerk = await elsewhereAs("frontdesk");
+      const { facilities } = await (await clerk.get(`${API_URL}/me/facilities`)).json() as { facilities: { id: string; name: string }[] };
+      facilityId = facilities.find(facility => facility.name === "Sample Hospital")?.id ?? "";
+      nurse = await elsewhereAs("triage");
+      doctor = await elsewhereAs("doctor");
+      doctorIn = true;
+      const { servicePoints } = await (await nurse.get(`${API_URL}/service-points`, { headers: as() })).json() as { servicePoints: { id: string; name: string; kind: string }[] };
+      const triagePoint = servicePoints.find(point => point.kind === "triage")?.id ?? "";
+      const clinicId = servicePoints.find(point => point.name === clinic)?.id ?? "";
+      const entryOf = async (who: APIRequestContext, point: string, visitId: string) => (await (await who.get(`${API_URL}/service-points/${point}/queue`, { headers: as() })).json() as { entries: { entryId: string; encounterId: string }[] }).entries.find(entry => entry.encounterId === visitId)?.entryId ?? "";
+      const drug = async (q: string, wanted: RegExp) => {
+        const { drugs } = await (await doctor.get(`${API_URL}/drugs?q=${encodeURIComponent(q)}`, { headers: as() })).json() as { drugs: { code: string }[] };
+        const found = drugs.find(one => wanted.test(JSON.stringify(one)))?.code;
+        if (!found)
+          throw new Error(`the drug catalogue has no ${q}: seed the development database again`);
+        return found;
+      };
+      const coartem = await drug("artemether", /20 mg\/120 mg/);
+      const paracetamol = await drug("paracetamol", /"500 mg"/);
+      const suspension = await drug("paracetamol", /suspension/i);
+      const morphine = await drug("morphine", /Morphine/);
+      const prescribed = [
+        [{ drugCode: coartem, doseAmount: "4", frequency: "bd", durationDays: 3, instructions: "Take with food or milk." }, { drugCode: paracetamol, doseAmount: "2", frequency: "tds", durationDays: 3 }],
+        [{ drugCode: paracetamol, doseAmount: "2", frequency: "tds", durationDays: 3 }],
+        [{ drugCode: coartem, doseAmount: "4", frequency: "bd", durationDays: 30 }],
+        [{ drugCode: morphine, doseAmount: "1", frequency: "od", durationDays: 2 }, { drugCode: suspension, doseAmount: "5", frequency: "tds", durationDays: 5 }],
+      ];
+      for (const [index, givenName] of ["Rehema", "Salim", "Tabitha", "Njoki"].entries()) {
+        const registered = await ok("registering the patient", clerk.post(`${API_URL}/patients`, { headers: as(), data: { givenName, familyName, sex: index === 1 ? "male" : "female", dateOfBirth: "1991-07-02", noPhoneReason: "no_phone", noIdReason: "not_carried" } }), 201);
+        const visit = await ok("opening the visit", clerk.post(`${API_URL}/encounters`, { headers: as(), data: { patientId: (await registered.json() as { id: string }).id, kind: "opd" } }), 201);
+        const visitId = (await visit.json() as { id: string }).id;
+        visits.push(visitId);
+        const atTriage = await entryOf(nurse, triagePoint, visitId);
+        await ok("calling the patient in at triage", nurse.post(`${API_URL}/queue-entries/${atTriage}/serve`, { headers: as() }));
+        await ok("the triage", nurse.post(`${API_URL}/queue-entries/${atTriage}/triage`, { headers: as(), data: { complaint: "Flows: fever for two days", readings: [{ code: "temperature", value: 38.4 }, { code: "weight", value: 62 }], allergies: index === 0 ? [{ category: "drug", allergen: "Penicillin", severity: "severe" }] : [{ noKnownAllergies: true }], priority: "routine", nextServicePointId: clinicId } }));
+        const atClinic = await entryOf(doctor, clinicId, visitId);
+        await ok("calling the patient in at the clinic", doctor.post(`${API_URL}/queue-entries/${atClinic}/serve`, { headers: as() }));
+        const order = await ok("prescribing", doctor.post(`${API_URL}/encounters/${visitId}/prescriptions`, { headers: as(), data: { items: prescribed[index] } }), 201);
+        orders.push((await order.json() as { id: string }).id);
+        await ok("finishing with the patient", doctor.post(`${API_URL}/queue-entries/${atClinic}/finish`, { headers: as(), data: {} }));
+      }
+    });
+
+    await step("the pharmacist lands on the pharmacy's desk, named in the header, with nobody chosen; the prescriptions are to prepare, and none is read before it is opened, even on hover", async () => {
+      await authRoom(1);
+      await signInAs(page, seeded("pharmacy"), SEED_PASSWORD);
+      pharmacistIn = true;
+      await page.waitForURL("**/pharmacy");
+      await page.locator("header").getByText("Pharmacy", { exact: true }).waitFor();
+      await heading(page).filter({ hasText: "Nobody chosen" }).waitFor();
+      const row = work.getByRole("listitem").filter({ hasText: first });
+      await row.filter({ hasText: /RX-\S+ · 2 medicines · waiting/ }).waitFor();
+      await work.getByRole("listitem").filter({ hasText: fourth }).getByText("2 out of stock", { exact: true }).waitFor();
+      await row.getByRole("button").hover();
+      expect("prescriptions read", opened, []);
+    });
+
+    await step("opening one shows the patient's weight and allergies and how each medicine is taken; the only product is chosen, one with none left cannot be, and a medicine with none chosen is asked about, never left out", async () => {
+      await open(first);
+      await panel.getByText(/Female · \d+ years · 62 kg$/).waitFor();
+      await panel.getByText("Penicillin (severe)", { exact: true }).waitFor();
+      await section(AL).getByText("4 tablets, twice a day, for 3 days. Give 24 tablets. Take with food or milk.").waitFor();
+      await section(PCM).getByText("2 tablets, three times a day, for 3 days. Give 18 tablets.").waitFor();
+      expect("the only product, chosen", await section(PCM).getByRole("button", { name: /^Paracetamol 500 mg tablets/ }).getAttribute("aria-pressed"), "true");
+      expect("one with none left", await section(AL).getByRole("button", { name: /dispersible.*None on the shelf/ }).isDisabled(), true);
+      await panel.getByRole("button", { name: "Prepare", exact: true }).click();
+      const asked = section(AL).getByText("Choose what to give it from, or Not now.", { exact: true });
+      await asked.waitFor();
+      expect("the keyboard, at the first product", await focused(section(AL).getByRole("button", { name: /on the shelf/ }).first()), true);
+      expect("prescriptions read", opened, [orders[0]]);
+      expect("preparations sent", prepareKeys, []);
+    });
+
+    await step("a quantity is a whole number that can still be given; anything else is asked for again at its field, and sends nothing", async () => {
+      await section(AL).getByRole("button", { name: /^Lumartem/ }).click();
+      const quantity = section(AL).getByLabel("Tablets to give");
+      expect("what is owed", await quantity.inputValue(), "24");
+      for (const [typed, problem] of [["1,000", "Give it as a whole number, such as 24."], ["2.5", "Give it as a whole number, such as 24."], ["0", "Give it as a whole number, such as 24."], ["25", "No more than 24 tablets can still be given."], ["240", "No more than 24 tablets can still be given."]] as const) {
+        await typeInFull("the quantity", quantity, typed);
+        await section(AL).getByText(problem, { exact: true }).waitFor();
+        await panel.getByRole("button", { name: "Prepare", exact: true }).click();
+        expect("the problem, read out with the field", await readOut(quantity), problem);
+        expect("the price, of nothing", await panel.getByText("Price for all of them").count(), 0);
+      }
+      expect("preparations sent", prepareKeys, []);
+    });
+
+    await step("the price is the API's, of exactly what is on the form, and the button waits for it; one that cannot be asked says so", async () => {
+      const quoteCall = (url: URL) => url.pathname === "/dispenses/quote";
+      await page.route(quoteCall, route => route.abort("connectionfailed"));
+      await typeInFull("the quantity", section(AL).getByLabel("Tablets to give"), "10");
+      await page.getByRole("alert").filter({ hasText: "The price could not be asked: No connection." }).waitFor();
+      expect("the button, with no price", await panel.getByRole("button", { name: "Prepare 2 medicines" }).isDisabled(), true);
+      await page.unroute(quoteCall);
+      await page.getByRole("button", { name: "Try again", exact: true }).click();
+      await section(AL).getByText("Price for 10 tablets", { exact: true }).waitFor();
+      await section(AL).getByText("KES 200", { exact: true }).waitFor();
+      await section(PCM).getByText("KES 45", { exact: true }).waitFor();
+      await panel.getByText("KES 245", { exact: true }).waitFor();
+      // Left for now, it is neither priced nor prepared; chosen again, it is.
+      await section(PCM).getByRole("button", { name: "Not now" }).click();
+      await panel.getByRole("button", { name: "Prepare 1 medicine" }).waitFor();
+      await panel.getByText("KES 45", { exact: true }).waitFor({ state: "detached" });
+      await section(PCM).getByRole("button", { name: /^Paracetamol 500 mg tablets/ }).click();
+      await panel.getByText("KES 245", { exact: true }).waitFor();
+    });
+
+    await step("what is chosen and typed stays when the pharmacist turns to another patient and comes back", async () => {
+      await open(second);
+      await open(first);
+      expect("the product", await section(AL).getByRole("button", { name: /^Lumartem/ }).getAttribute("aria-pressed"), "true");
+      expect("the quantity", await section(AL).getByLabel("Tablets to give").inputValue(), "10");
+    });
+
+    await step("preparing through a lost answer holds what was sent; gone from the list, it is come back to from another patient, and Try again prepares it once, under one key", async () => {
+      const found = await loseAnswer(/^\/dispenses$/);
+      await panel.getByRole("button", { name: "Prepare 2 medicines" }).click();
+      await noAnswer();
+      const asSent = async () => {
+        await panel.getByRole("heading", { name: "Sent to be prepared" }).waitFor();
+        await panel.getByText("10 tablets of Lumartem 20/120 mg tablets", { exact: true }).waitFor();
+        await panel.getByText("18 tablets of Paracetamol 500 mg tablets", { exact: true }).waitFor();
+        expect("a form to change", await panel.getByLabel("Tablets to give").count(), 0);
+      };
+      await asSent();
+      await work.getByRole("heading", { name: "No answer yet 1" }).waitFor();
+      await open(second);
+      await page.getByRole("button", { name: `Open the work with no answer yet for ${first}` }).click();
+      await heading(page).filter({ hasText: first }).waitFor();
+      await asSent();
+      await panel.getByRole("button", { name: "Try again: prepare" }).click();
+      await done("Prepared").filter({ hasText: `${first} pays the cashier, then comes back for it.` }).waitFor();
+      await found();
+      expect("one key, sent twice", oneKeyTwice(prepareKeys), [2, true]);
+      const prepared = await preparedNow(0);
+      expect("prepared once", prepared.map(dispense => dispense.lines.map(line => [line.name, line.quantity]).sort()), [[["Lumartem 20/120 mg tablets", 10], ["Paracetamol 500 mg tablets", 18]]]);
+      await section(AL).getByText("KES 200", { exact: true }).waitFor();
+      await section(AL).getByText(/^LU-1107 · expires .+: 10 tablets$/).waitFor();
+      await work.getByRole("listitem").filter({ hasText: first }).getByText("Not paid yet", { exact: true }).waitFor();
+    });
+
+    await step("handed over from the list: not paid is said and stops nothing, how each is taken is there to tell the patient, and what is left stays on the list", async () => {
+      await open(second);
+      await page.getByRole("button", { name: `Hand over to ${first}`, exact: true }).click();
+      await panel.getByText(`Send ${first} to the cashier first. You can still hand it over.`).waitFor();
+      await section(AL).getByText("4 tablets, twice a day, for 3 days. Take with food or milk.", { exact: true }).waitFor();
+      const found = await loseAnswer(/^\/dispenses\/[\w-]+\/hand-over$/);
+      const [prepared] = await preparedNow(0);
+      handedOver.push(...prepared!.lines);
+      await panel.getByRole("button", { name: `Hand over to ${first}` }).click();
+      await noAnswer();
+      await panel.getByRole("button", { name: "Try again: hand over" }).click();
+      await found();
+      await done(`Handed over to ${first}`).filter({ hasText: "10 tablets of Lumartem 20/120 mg tablets" }).filter({ hasText: "18 tablets of Paracetamol 500 mg tablets" }).filter({ hasText: "The rest stays on the list: Artemether" }).waitFor();
+      expect("one key, sent twice", oneKeyTwice(handOverKeys), [2, true]);
+      await work.getByRole("listitem").filter({ hasText: first }).filter({ hasText: "1 medicine" }).waitFor();
+    });
+
+    await step("the rest, opened again, counts what was given; marked not supplied through a lost answer, it ends once, and nothing is left", async () => {
+      await open(first);
+      await section(AL).getByText("Give 14 tablets: 10 of 24 are given already.").waitFor();
+      await section(AL).getByRole("button", { name: /^We cannot supply the rest/ }).click();
+      expect("what is prepared, while saying why not", await panel.getByLabel("Tablets to give").count(), 0);
+      await section(AL).getByRole("button", { name: "Mark the rest not supplied" }).click();
+      await section(AL).getByText("Choose why.", { exact: true }).waitFor();
+      await section(AL).getByRole("button", { name: "The patient buys it elsewhere" }).click();
+      const found = await loseAnswer(/^\/order-items\/[\w-]+\/not-supplied$/);
+      await section(AL).getByRole("button", { name: "Mark the rest not supplied" }).click();
+      await noAnswer();
+      await panel.getByText(/^Artemether.* · The patient buys it elsewhere$/).waitFor();
+      await open(second);
+      await page.getByRole("button", { name: `Open the work with no answer yet for ${first}` }).click();
+      await panel.getByText(/^Artemether.* · The patient buys it elsewhere$/).waitFor();
+      await panel.getByRole("button", { name: "Try again: mark it not supplied" }).click();
+      await done("Marked not supplied: Artemether").waitFor();
+      await found();
+      await panel.getByRole("heading", { name: "Nothing is left to prepare here" }).waitFor();
+      expect("one key, sent twice", oneKeyTwice(notSuppliedKeys), [2, true]);
+      await work.getByRole("listitem").filter({ hasText: first }).waitFor({ state: "detached" });
+    });
+
+    await step("a preparation cancelled through a lost answer, with a reason, puts the stock back; opened again, a medicine is not supplied for a reason that is typed", async () => {
+      await open(second);
+      const before = (await prescriptionOf(1))[0]!.products.map(product => product.onHand);
+      const prepare = panel.getByRole("button", { name: "Prepare 18 tablets" });
+      await page.waitForFunction(button => !(button as HTMLButtonElement).disabled, await prepare.elementHandle());
+      const at = await prepare.boundingBox();
+      const pricedBefore = priced.length;
+      await prepare.click();
+      await done("Prepared").waitFor();
+      await page.waitForTimeout(500);
+      expect("prices asked of what is already prepared", priced.length - pricedBefore, 0);
+      // Pressed once more, as someone in a hurry does: what was prepared is not handed over, nor left for another patient.
+      const handedOverBefore = handOverKeys.length;
+      await page.mouse.click(at!.x + at!.width / 2, at!.y + at!.height / 2);
+      await done("Prepared").waitFor();
+      await heading(page).filter({ hasText: second }).waitFor();
+      expect("handed over by a second press", handOverKeys.length - handedOverBefore, 0);
+      expect("the shelf, with them set aside", (await prescriptionOf(1))[0]!.products.map(product => product.onHand), before.map(onHand => onHand - 18));
+      await panel.getByRole("button", { name: "Cancel this preparation" }).click();
+      await panel.getByRole("button", { name: "Cancel it and put it back on the shelf" }).click();
+      await panel.getByText("Say why, in 3 to 200 characters.", { exact: true }).waitFor();
+      await panel.getByLabel("Why it is cancelled").fill("Did not come back to pay");
+      const found = await loseAnswer(/^\/dispenses\/[\w-]+\/cancel$/);
+      await panel.getByRole("button", { name: "Cancel it and put it back on the shelf" }).click();
+      await noAnswer();
+      await panel.getByRole("heading", { name: "Sent to be cancelled: Did not come back to pay" }).waitFor();
+      await panel.getByRole("button", { name: "Try again: cancel it" }).click();
+      await done(`Cancelled: what was prepared for ${second}`).waitFor();
+      await found();
+      expect("one key, sent twice", oneKeyTwice(cancelKeys), [2, true]);
+      expect("the shelf, with them back", (await prescriptionOf(1))[0]!.products.map(product => product.onHand), before);
+      await panel.getByRole("button", { name: "Open the prescription again" }).click();
+      await section(PCM).getByRole("button", { name: /^We cannot supply this/ }).click();
+      await section(PCM).getByRole("button", { name: "Another reason" }).click();
+      await section(PCM).getByRole("button", { name: "Mark it not supplied" }).click();
+      const note = section(PCM).getByLabel("What the reason is");
+      await section(PCM).getByText("Say why, in 3 to 200 characters.", { exact: true }).waitFor();
+      expect("the keyboard, at the reason", await focused(note), true);
+      await note.fill("Given at the ward");
+      await section(PCM).getByRole("button", { name: "Mark it not supplied" }).click();
+      await done("Marked not supplied: Paracetamol").waitFor();
+      await panel.getByRole("heading", { name: "Nothing is left to prepare here" }).waitFor();
+    });
+
+    await step("more than the shelf holds is refused in the API's own words, naming the medicine, before anything is pressed", async () => {
+      await open(third);
+      const [medicine] = await prescriptionOf(2);
+      const lumartem = medicine!.products.find(product => product.code === "AL-LUM")!;
+      await section(AL).getByRole("button", { name: /^Lumartem/ }).click();
+      const quantity = section(AL).getByLabel("Tablets to give");
+      expect("what is owed, no more than the shelf holds", await quantity.inputValue(), String(lumartem.onHand));
+      await typeInFull("the quantity", quantity, String(lumartem.onHand + 1));
+      await page.getByRole("alert").filter({ hasText: /Artemether.* cannot be prepared like this/ }).filter({ hasText: "The store does not hold that much of it in date" }).waitFor();
+      expect("no line number, which nobody sees", await page.getByText(/Line 1/).count(), 0);
+      expect("the button", await panel.getByRole("button", { name: /^Prepare/ }).isDisabled(), true);
+      await typeInFull("the quantity", quantity, "6");
+      await section(AL).getByText("KES 120", { exact: true }).waitFor();
+    });
+
+    /** Holds the next write to `pattern` before it is sent, until the function it gives is called. */
+    async function hold(pattern: RegExp): Promise<() => Promise<void>> {
+      const call = (url: URL) => pattern.test(url.pathname);
+      let go = () => {};
+      const released = new Promise<void>((resolve) => {
+        go = resolve;
+      });
+      await page.route(call, async (route) => {
+        if (route.request().method() === "POST")
+          await released;
+        await route.continue();
+      });
+      return async () => {
+        const answered = page.waitForResponse(response => response.request().method() === "POST" && pattern.test(new URL(response.url()).pathname));
+        go();
+        await answered;
+        await page.unroute(call);
+        // What the page does with the answer, it does at once.
+        await page.waitForTimeout(500);
+      };
+    }
+
+    await step("answered after the pharmacist turned to another patient, a preparation is ready to hand over, what is shown stays, and nobody's prescription is read", async () => {
+      const release = await hold(/^\/dispenses$/);
+      await panel.getByRole("button", { name: "Prepare 6 tablets" }).click();
+      await open(fourth);
+      const read = opened.length;
+      await release();
+      await work.getByRole("button", { name: `Hand over to ${third}`, exact: true }).waitFor();
+      expect("who is shown", await heading(page).textContent(), fourth);
+      expect("prescriptions read since", opened.length - read, 0);
+      for (const dispense of await preparedNow(2))
+        await ok("cancelling it at another desk", context.request.post(`${API_URL}/dispenses/${dispense.id}/cancel`, { headers: as(), data: { reason: "Prepared by pnpm flows" } }));
+      // Prepared, it is begun again from nothing.
+      await page.reload();
+      await open(third);
+      await section(AL).getByRole("button", { name: /^Lumartem/ }).click();
+      await typeInFull("the quantity", section(AL).getByLabel("Tablets to give"), "6");
+      await section(AL).getByText("KES 120", { exact: true }).waitFor();
+    });
+
+    await step("refused while the pharmacist is with another patient, nothing is read, and it is said when they come back, until something is changed", async () => {
+      const prepareCall = (url: URL) => url.pathname === "/dispenses";
+      let go = () => {};
+      const released = new Promise<void>((resolve) => {
+        go = resolve;
+      });
+      // As the API would answer, had the shelf been emptied meanwhile.
+      await page.route(prepareCall, async (route) => {
+        if (route.request().method() !== "POST")
+          return route.continue();
+        await released;
+        await route.fulfill({ status: 409, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" }, json: { message: "Line 1: The store does not hold that much of it in date", code: "not_enough_stock", line: 1 } });
+      });
+      await panel.getByRole("button", { name: "Prepare 6 tablets" }).click();
+      await open(fourth);
+      const read = opened.length;
+      const answered = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/dispenses");
+      go();
+      await answered;
+      await page.waitForTimeout(500);
+      await page.unroute(prepareCall);
+      expect("prescriptions read since", opened.length - read, 0);
+      await open(third);
+      const refused = page.getByRole("alert").filter({ hasText: /Nothing was prepared: Artemether.* was refused/ }).filter({ hasText: "The store does not hold that much of it in date" });
+      await refused.waitFor();
+      await typeInFull("the quantity", section(AL).getByLabel("Tablets to give"), "5");
+      await refused.waitFor({ state: "detached" });
+      await typeInFull("the quantity", section(AL).getByLabel("Tablets to give"), "6");
+      await section(AL).getByText("KES 120", { exact: true }).waitFor();
+    });
+
+    await step("one prepared at another desk meanwhile is refused, naming the medicine, and shows where it is; handed over there, the panel says it no longer waits", async () => {
+      const before = prepareKeys.length;
+      const [medicine] = await prescriptionOf(2);
+      const lumartem = medicine!.products.find(product => product.code === "AL-LUM")!;
+      const elsewhere = await ok("preparing at another desk", context.request.post(`${API_URL}/dispenses`, { headers: as(), data: { orderId: orders[2], lines: [{ orderItemId: medicine!.orderItemId, stockItemId: lumartem.stockItemId, quantity: 2 }] } }), 201);
+      const dispense = await elsewhere.json() as Prepared;
+      await panel.getByRole("button", { name: "Prepare 6 tablets" }).click();
+      await page.getByRole("alert").filter({ hasText: /Nothing was prepared: Artemether.* was refused/ }).filter({ hasText: "That medicine is already prepared and waiting to be handed over" }).waitFor();
+      await section(AL).getByText("Prepared, and waiting to be handed over.", { exact: true }).waitFor();
+      expect("sent once", prepareKeys.length - before, 1);
+      await page.getByRole("button", { name: `Hand over to ${third}`, exact: true }).click();
+      await panel.getByText(/^LU-1107 · expires .+: 2 tablets$/).waitFor();
+      handedOver.push(...dispense.lines);
+      await ok("handing over at another desk", context.request.post(`${API_URL}/dispenses/${dispense.id}/hand-over`, { headers: as() }));
+      // The list is read again as the pharmacist opens another and comes back, or within half a minute.
+      await panel.getByRole("button", { name: `Hand over to ${third}` }).click();
+      await panel.getByRole("heading", { name: "No longer waiting to be handed over" }).waitFor();
+      expect("a button that hands over", await panel.getByRole("button", { name: /^Hand over/ }).count(), 0);
+    });
+
+    await step("a product counted in another unit asks how many and whether that finishes the medicine, from the batch chosen; a long list of products scrolls on its own", async () => {
+      // As the API would answer for a pharmacy that stocks the suspension by the bottle, in two batches, among nine products.
+      const readCall = (url: URL) => /^\/pharmacy\/prescriptions\//.test(url.pathname);
+      const quoteCall = (url: URL) => url.pathname === "/dispenses/quote";
+      const bottles = Array.from({ length: 9 }, (_, at) => ({
+        stockItemId: `00000000-0000-4000-8000-00000000000${at}`,
+        code: `BOTTLE-${at}`,
+        name: `Paracetamol suspension ${at}, 100 mL`,
+        baseUnit: "bottle",
+        unitPriceCents: 15_000,
+        onHand: 12,
+        batches: ["EARLY-1", "LATE-2"].map((batchNumber, batch) => ({ batchId: `00000000-0000-4000-8000-0000000000${batch}${at}`, batchNumber, expiresOn: `202${7 + batch}-03-31`, onHand: 6 })),
+      }));
+      await page.route(readCall, async (route) => {
+        const response = await route.fetch();
+        const body = await response.json() as { medicines: { description: string; products: unknown[] }[] };
+        for (const medicine of body.medicines.filter(medicine => /suspension/i.test(medicine.description)))
+          medicine.products = bottles;
+        await route.fulfill({ response, json: body });
+      });
+      const quoted: unknown[] = [];
+      await page.route(quoteCall, async (route) => {
+        if (route.request().method() !== "POST")
+          return route.continue();
+        const { lines } = route.request().postDataJSON() as { lines: { orderItemId: string }[] };
+        quoted.push(lines);
+        await route.fulfill({ response: await route.fetch(), status: 200, json: { lines: lines.map(line => ({ ...line, quantity: 1, baseUnit: "bottle", amountCents: 15_000, unitPriceCents: 15_000, completes: false, code: "BOTTLE", name: "Bottle" })), totalCents: 15_000 } });
+      });
+      await open(fourth);
+      const bottle = section(/^Paracetamol 120 mg/);
+      expect("the products, scrolling on their own", await bottle.getByRole("button", { name: /^Paracetamol suspension 0/ }).evaluate(button => button.parentElement!.scrollHeight > button.parentElement!.clientHeight), true);
+      await bottle.getByRole("button", { name: /^Paracetamol suspension 8/ }).click();
+      const quantity = bottle.getByLabel("Bottles to give");
+      expect("how many, not worked out", await quantity.inputValue(), "");
+      await panel.getByRole("button", { name: "Prepare", exact: true }).click();
+      await bottle.getByText("Give it as a whole number, such as 24.", { exact: true }).waitFor();
+      await bottle.getByText("Say whether this finishes the medicine.", { exact: true }).waitFor();
+      expect("the keyboard, at the quantity", await focused(quantity), true);
+      await quantity.fill("1");
+      await bottle.getByRole("button", { name: "No, the rest is given later" }).click();
+      await bottle.getByText("EARLY-1 · expires 31 March 2027", { exact: true }).waitFor();
+      await bottle.getByRole("button", { name: "Use another batch" }).click();
+      await bottle.getByRole("button", { name: /^LATE-2 · expires 31 March 2028 · 6 on the shelf/ }).click();
+      await bottle.getByRole("button", { name: "Keep this batch" }).click();
+      await bottle.getByText("Batch, the one you chose", { exact: true }).waitFor();
+      await bottle.getByText("KES 150", { exact: true }).waitFor();
+      await panel.getByRole("button", { name: "Prepare 1 medicine" }).waitFor();
+      const [medicine] = (await prescriptionOf(3)).filter(medicine => /suspension/i.test(medicine.description));
+      expect("what is priced last", quoted.at(-1), [{ orderItemId: medicine!.orderItemId, stockItemId: bottles[8]!.stockItemId, batches: [{ batchId: bottles[8]!.batches[1]!.batchId, quantity: 1 }], complete: false }]);
+      await page.unroute(readCall);
+      await page.unroute(quoteCall);
+    });
+
+    await step("a medicine nobody stocks says so; with a technician signed in, a controlled one says a pharmacist prepares it, before anything is started", async () => {
+      await page.reload();
+      await open(fourth);
+      await section(/^Paracetamol 120 mg/).getByText("We do not stock this.", { exact: true }).waitFor();
+      await section(/^Morphine/).getByText("We do not stock this.", { exact: true }).waitFor();
+      expect("a button to prepare", await panel.getByRole("button", { name: /^Prepare/ }).count(), 0);
+      const { context: techContext } = await freshContext(browser);
+      try {
+        const tech = await techContext.newPage();
+        await authRoom(1);
+        await signInAs(tech, seeded("pharmtech"), SEED_PASSWORD);
+        await tech.waitForURL("**/pharmacy");
+        await tech.getByRole("button", { name: `Open the prescription for ${fourth}` }).click();
+        const morphine = tech.getByRole("region", { name: /^Morphine/ });
+        await morphine.getByText("1 mL into a muscle, once a day, for 2 days. Give 2 mL.").waitFor();
+        await morphine.getByText("A pharmacist prepares this.", { exact: true }).waitFor();
+        await tech.getByRole("region", { name: /^Paracetamol 120 mg/ }).getByText("We do not stock this.", { exact: true }).waitFor();
+      }
+      finally {
+        await techContext.close();
+      }
+    });
+
+    // What is left, each part by those who can clear it, so one that cannot sign in stops no other.
+    await step("what is still prepared is cancelled, and what was handed over is taken back, so the shelf is as it was", async () => {
+      if (!pharmacistIn)
+        return;
+      for (const index of orders.keys()) {
+        for (const dispense of await preparedNow(index))
+          await ok("cancelling what is prepared", context.request.post(`${API_URL}/dispenses/${dispense.id}/cancel`, { headers: as(), data: { reason: "Prepared by pnpm flows" } }));
+      }
+      for (const line of handedOver)
+        // Not handed over after all, as a step failed first: it was cancelled.
+        await context.request.post(`${API_URL}/dispense-lines/${line.id}/returns`, { headers: as(), data: { quantity: line.quantity, reason: "Given by pnpm flows", fitForResale: true } });
+    }, { always: true });
+
+    await step("no prescription is left to fill: the doctor who wrote them cancels them", async () => {
+      for (const visitId of doctorIn ? visits : []) {
+        const { orders } = await (await doctor.get(`${API_URL}/encounters/${visitId}/consultation`, { headers: as() })).json() as { orders: { id: string; prescription: { voided: boolean } | null; items: { status: string }[] }[] };
+        for (const order of orders.filter(order => order.prescription && !order.prescription.voided && order.items.every(item => item.status === "ordered")))
+          await ok("cancelling the prescription", doctor.post(`${API_URL}/prescriptions/${order.id}/cancel`, { headers: as(), data: { reason: "Written by pnpm flows" } }));
+      }
+      // Given in part, a prescription is no longer its doctor's to cancel: the rest is not supplied.
+      for (const orderId of pharmacistIn ? orders : []) {
+        const read = await context.request.get(`${API_URL}/pharmacy/prescriptions/${orderId}`, { headers: as() });
+        const { medicines } = read.ok() ? await read.json() as { medicines: Medicine[] } : { medicines: [] };
+        for (const medicine of medicines)
+          await ok("marking the rest not supplied", context.request.post(`${API_URL}/order-items/${medicine.orderItemId}/not-supplied`, { headers: as(), data: { reason: "other", note: "Written by pnpm flows" } }), 204);
+      }
+    }, { always: true });
+
+    await step("the fees are cancelled, and the visits closed, so no list keeps a made-up patient", async () => {
+      const finance = await elsewhereAs("finance");
+      for (const visitId of visits) {
+        const { charges } = await (await finance.get(`${API_URL}/encounters/${visitId}/charges`, { headers: { "x-facility-id": facilityId } })).json() as { charges: { id: string; cancelledAt: string | null }[] };
+        for (const charge of charges.filter(standing => standing.cancelledAt === null))
+          await ok("cancelling a charge", finance.post(`${API_URL}/charges/${charge.id}/cancel`, { headers: as(), data: { reason: "Charged by pnpm flows" } }));
+        const visit = await (await clerk.get(`${API_URL}/encounters/${visitId}`, { headers: { "x-facility-id": facilityId } })).json() as { status: string; queue: { entryId: string; status: string; servicePointName: string } | null };
+        if (visit.queue?.status === "serving")
+          await ok("finishing with the patient", visit.queue.servicePointName === clinic
+            ? doctor.post(`${API_URL}/queue-entries/${visit.queue.entryId}/finish`, { headers: as(), data: { comeBackWithResults: false } })
+            : nurse.post(`${API_URL}/queue-entries/${visit.queue.entryId}/triage`, { headers: as(), data: { priority: "routine" } }));
+        else if (visit.queue)
+          await ok("taking the patient out of the queue", clerk.post(`${API_URL}/queue-entries/${visit.queue.entryId}/remove`, { headers: as(), data: { outcome: "cancelled" } }));
+        if (visit.status === "open")
+          await ok("closing the visit", clerk.post(`${API_URL}/encounters/${visitId}/close`, { headers: as() }));
+      }
+      await finance.dispose();
+    }, { always: true });
+
+    // One that could not sign in was never made.
+    for (const one of [clerk, nurse, doctor] as (APIRequestContext | undefined)[])
+      await one?.dispose();
+    await context.close();
+  },
+};
+
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, triageFlow, consultationFlow, labFlow, resultsFlow, pharmacyFlow, cashierFlow, waiversFlow];
 
 // ---------------------------------------------------------------------------
 // The run

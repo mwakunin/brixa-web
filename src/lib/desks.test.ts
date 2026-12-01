@@ -22,7 +22,7 @@ describe("the desks a person has", () => {
   });
 
   it("are none while no desk for their roles is built", () => {
-    expect(desksFor(["pharmacist"])).toEqual([]);
+    expect(desksFor(["storekeeper"])).toEqual([]);
     expect(desksFor([])).toEqual([]);
   });
 
@@ -37,6 +37,13 @@ describe("the desks a person has", () => {
   });
 });
 
+describe("the pharmacy", () => {
+  it("is the desk of a pharmacist and of a pharmacy technician", () => {
+    expect(desksFor(["pharmacist"]).map(desk => desk.id)).toEqual(["pharmacy"]);
+    expect(desksFor(["pharm_tech"]).map(desk => desk.id)).toEqual(["pharmacy"]);
+  });
+});
+
 describe("the desk a page belongs to", () => {
   it("is found by its path and the paths below it", () => {
     expect(deskAt("/front-desk")?.id).toBe("front-desk");
@@ -44,6 +51,7 @@ describe("the desk a page belongs to", () => {
     expect(deskAt("/cashier")?.id).toBe("cashier");
     expect(deskAt("/triage")?.id).toBe("triage");
     expect(deskAt("/lab")?.id).toBe("lab");
+    expect(deskAt("/pharmacy")?.id).toBe("pharmacy");
   });
 
   it("is none for another page, even one whose name begins the same", () => {
