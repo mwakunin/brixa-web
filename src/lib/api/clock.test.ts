@@ -177,22 +177,50 @@ describe("the API's time, on a desk whose own clock may be wrong", () => {
   });
 
   it("is not moved by an answer too slow to say it well, while it is known", () => {
-    const at = desk(-40 * 60_000);
-    at.call(200);
-    const before = at.error()!;
-    // A minute on the way back only: half way would be half a minute out.
-    at.call(60_000, () => {}, date => new Date(date.getTime() - 30_000).toUTCString());
-    expect(Math.abs(at.error()! - before)).toBeLessThan(1);
+    for (const took of [5_200, 20_000, 60_000]) {
+      const at = desk(-40 * 60_000);
+      at.call(200);
+      const before = at.error()!;
+      // All of it on the way back: half way would be half of it out.
+      at.call(took, () => {}, date => new Date(date.getTime() - took / 2).toUTCString());
+      expect([took, Math.abs(at.error()! - before) < 1]).toEqual([took, true]);
+    }
   });
 
   it("is learned from a slow answer when nothing better is known: never, or no longer", () => {
     const first = desk(-40 * 60_000);
-    first.call(60_000);
-    expect(knows(first, 60_000)).toBe(true);
+    first.call(28_000);
+    expect(knows(first, 14_000)).toBe(true);
     const later = desk();
     later.call(200);
     later.putOn(3_600_000);
-    later.call(60_000);
-    expect(knows(later, 60_000)).toBe(true);
+    later.call(28_000);
+    expect(knows(later, 14_000)).toBe(true);
+  });
+
+  it("is not learned from an answer held through a sleep the steady timer went on through: never known, or no longer", () => {
+    for (const said of ["before the sleep", "after it"]) {
+      for (const before of ["never", "no longer"]) {
+        for (const slept of [31_000, 60_000, 8 * 3_600_000]) {
+          const at = desk(-40 * 60_000);
+          if (before === "no longer") {
+            at.call(200);
+            at.putOn(3_600_000);
+          }
+          const [to, from] = said === "before the sleep" ? [0, slept] : [slept, 0];
+          at.call(slept, () => {}, half => new Date(half.getTime() + (to - from) / 2).toUTCString());
+          expect([said, before, slept, at.error()]).toEqual([said, before, slept, null]);
+          at.call(200);
+          expect([said, before, slept, knows(at, 1_000)]).toEqual([said, before, slept, true]);
+        }
+      }
+    }
+  });
+
+  it("stays as it was through a sleep the steady timer went on through, whatever the answer held meanwhile says", () => {
+    const at = desk(-40 * 60_000);
+    at.call(200);
+    at.call(8 * 3_600_000);
+    expect(knows(at, 1_000)).toBe(true);
   });
 });

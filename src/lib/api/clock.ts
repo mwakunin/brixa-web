@@ -1,3 +1,5 @@
+import { ANSWER_WAIT_MS } from "./repeat-safe";
+
 /** Past this, an answer says the API's time too roughly to replace one that said it better. */
 const SLOW_MS = 5_000;
 
@@ -20,6 +22,10 @@ interface Moment { clock: number; steady: number }
  * known, and every answer still on its way, is given up for good: a computer
  * put back and then asleep by as much would agree again, and be wrong. One
  * that does both between two looks, to within five seconds, is not found.
+ *
+ * Some computers' steady timer goes on while they sleep, and the two still
+ * agree. So an answer longer on its way than a write waits for one, as one
+ * held through a sleep is, never says the time, even when nothing else does.
  */
 export function apiClock(clock: () => number = () => Date.now(), steady: () => number = () => performance.now()) {
   /** How far this computer's clock is from the API's time, while that is known. */
@@ -48,7 +54,7 @@ export function apiClock(clock: () => number = () => Date.now(), steady: () => n
       look();
       const said = date === null ? Number.NaN : Date.parse(date);
       const took = steady() - sent.steady;
-      if (Number.isNaN(said) || sent.moves !== moves || (took > SLOW_MS && ahead !== null))
+      if (Number.isNaN(said) || sent.moves !== moves || took > (ahead === null ? ANSWER_WAIT_MS : SLOW_MS))
         return;
       // The second was cut, so on average the time is half of one later than said.
       ahead = said + 500 - (clock() - took / 2);
