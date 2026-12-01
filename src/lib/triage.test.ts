@@ -30,6 +30,11 @@ describe("what triage sends", () => {
     expect(triageBody({ ...ready, readings: { weight: "62.5" } })).toMatchObject({ ok: true, body: { readings: [{ code: "weight", value: 62.5 }] } });
   });
 
+  it("asks again for a reading with more digits than are kept, which would be sent as another", () => {
+    for (const typed of [`0.${"0".repeat(323)}1`, "36.50000000000000001"])
+      expect(triageBody({ ...ready, readings: { pain_score: typed } })).toEqual({ ok: false, problems: { pain_score: "That has too many digits. Check it, and type it again." } });
+  });
+
   it("says when the patient has no known allergies, or the one found", () => {
     expect(triageBody({ ...ready, allergies: "none_known" })).toMatchObject({ ok: true, body: { allergies: [{ noKnownAllergies: true }] } });
     const found = triageBody({ ...ready, allergies: "recorded", allergy: { category: "drug", allergen: " Penicillin ", reaction: " Rash ", severity: "severe" } });

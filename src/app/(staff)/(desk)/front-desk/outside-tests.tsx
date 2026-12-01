@@ -183,6 +183,7 @@ export function OutsideTests({ patientId, name, openVisitId, draft, setDraft, on
             {words.selfRequested}
           </label>
         </fieldset>
+        {/* Described here too: while a search shows no test, no checkbox says it. */}
         <fieldset aria-describedby={problems.tests ? `${id}-tests` : undefined} className="flex flex-col gap-3">
           <legend className="pb-3 text-lg font-semibold">{words.tests}</legend>
           <TextField label={words.findTest} type="search" autoComplete="off" value={find} onChange={event => setFind(event.target.value)} className="w-[320px]" />
@@ -200,6 +201,8 @@ export function OutsideTests({ patientId, name, openVisitId, draft, setDraft, on
                             <input
                               type="checkbox"
                               checked={chosen}
+                              aria-describedby={problems.tests ? `${id}-tests` : undefined}
+                              aria-invalid={problems.tests ? true : undefined}
                               onChange={event => change({ testIds: event.target.checked ? [...draft.testIds, test.id] : draft.testIds.filter(chosenId => chosenId !== test.id) })}
                               className="size-[22px] accent-selected"
                             />

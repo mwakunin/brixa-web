@@ -1,7 +1,7 @@
 import type { paths } from "@/lib/api/schema";
 
 import { businessDate, printedSince } from "@/lib/dates";
-import { mayBeThousands } from "@/lib/typed-number";
+import { mayBeThousands, tooManyDigits } from "@/lib/typed-number";
 import { en } from "@/strings/en";
 
 /** What triage sends (`POST /queue-entries/{id}/triage`). */
@@ -54,9 +54,13 @@ export const emptyTriage: TriageDraft = { complaint: "", readings: {}, allergies
 export type TriageField = "complaint" | VitalSign | "allergen" | "priority" | "clinic";
 export type TriageProblems = Partial<Record<TriageField, string>>;
 
-/** A reading as typed, as a number: a decimal comma is a point, and one that may be a thousand's is asked about. Ranges are the API's to check. */
+/**
+ * A reading as typed, as a number: a decimal comma is a point. One whose
+ * comma may be a thousand's, or with more digits than are kept, is asked
+ * about. Ranges are the API's to check.
+ */
 function reading(typed: string): number | null {
-  if (mayBeThousands(typed))
+  if (mayBeThousands(typed) || tooManyDigits(typed))
     return null;
   const value = Number(typed.trim().replace(",", "."));
   return /^-?\d+(?:[.,]\d+)?$/.test(typed.trim()) && Number.isFinite(value) ? value : null;
@@ -81,7 +85,7 @@ export function triageBody(draft: TriageDraft): { ok: true; body: TriageBody } |
       continue;
     const value = reading(typed);
     if (value === null)
-      problems[code] = mayBeThousands(typed) ? en.numbers.comma : words.reading;
+      problems[code] = mayBeThousands(typed) ? en.numbers.comma : tooManyDigits(typed) ? en.numbers.digits : words.reading;
     else
       readings.push({ code, value });
   }

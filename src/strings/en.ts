@@ -421,7 +421,7 @@ export const en = {
     allergiesChecking: "Checking the allergies on record…",
     allergiesReadFailed: (why: string) => `The allergies on record could not be read: ${why}`,
     noneKnown: "None known",
-    noneKnownBefore: (when: string, who: string) => `None known, as ${who} recorded on ${when}.`,
+    noneKnownBefore: (when: string, who: string) => `None known, as recorded by ${who}, ${when}.`,
     onRecord: "On record",
     allergyLine: (allergen: string, details: string[]) => (details.length > 0 ? `${allergen}: ${details.join(", ")}` : allergen),
     recordAllergy: "Record an allergy",
@@ -725,14 +725,13 @@ export const en = {
       missingNumber: (name: string) => `Type the ${name.toLowerCase()}.`,
       missingChoice: "Choose one.",
       notNumber: "Type a number.",
-      comma: "Type it without a comma, and with a point for decimals, such as 10.9.",
-      digits: "That has too many digits. Check it, and type it again.",
       nothingTyped: "Type a result first. A test left blank stays in the lab.",
       reason: "Say why you release them yourself, or save them for a second person to check.",
       toldName: "Say who you told.",
       toldHow: "Say how you told them.",
       toldWhen: "Say when you told them.",
       toldTime: "Give the time as hours and minutes, such as 09:05.",
+      toldUnknown: "The time could not be checked. Press Just now, or press again in a moment.",
     },
     savedNotReleased: "Saved, not released yet",
     resultStatus: {
@@ -753,8 +752,10 @@ export const en = {
     toldByPhone: "By phone",
     toldWhen: "When",
     toldNow: "Just now",
+    toldNowAt: (time: string) => `Just now, at ${time}`,
     toldAt: "or at",
     toldRecorded: (name: string, how: string, time: string) => `Told ${name}, ${how}, at ${time}.`,
+    toldRecordedOn: (name: string, how: string, day: string, time: string) => `Told ${name}, ${how}, ${day} at ${time}.`,
     toldHowWords: { in_person: "in person", phone: "by phone" },
     releaseOne: "Release the result to the doctor",
     releaseBoth: "Release both results to the doctor",
@@ -1036,6 +1037,7 @@ export const en = {
   /** A number as typed, whichever desk it is for. */
   numbers: {
     comma: "Type it without a comma, and with a point for decimals, such as 10.9.",
+    digits: "That has too many digits. Check it, and type it again.",
   },
   /** What a write said, beside the button that sent it. */
   writes: {

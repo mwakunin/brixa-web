@@ -540,7 +540,8 @@ function PaybillPayments({ payments, chosenId, onChoose, problem }: {
   const [term, setTerm] = useState("");
   const shown = payments.data ? matchingPayments(payments.data, term) : [];
   return (
-    <div className="flex flex-col gap-2.5">
+    // The group says its problem too: while no payment is shown, no button does.
+    <div role="group" aria-label={words.methods.paybill} aria-describedby={problem ? `${id}-problem` : undefined} className="flex flex-col gap-2.5">
       <TextField
         className="max-w-[520px]"
         label={words.find}
@@ -556,7 +557,7 @@ function PaybillPayments({ payments, chosenId, onChoose, problem }: {
         ? shown.length === 0
           ? <p className="text-secondary-foreground">{payments.data.length === 0 ? words.noneWaiting : words.noneFound(term.trim())}</p>
           : (
-              <ul aria-describedby={problem ? `${id}-problem` : undefined} className="flex max-w-[520px] flex-col gap-2">
+              <ul className="flex max-w-[520px] flex-col gap-2">
                 {shown.map((payment) => {
                   const pressed = payment.id === chosenId;
                   return (
@@ -564,6 +565,7 @@ function PaybillPayments({ payments, chosenId, onChoose, problem }: {
                       <button
                         type="button"
                         aria-pressed={pressed}
+                        aria-describedby={problem ? `${id}-problem` : undefined}
                         onClick={() => onChoose(payment.id)}
                         className={cn(
                           "flex min-h-[60px] w-full items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-left",

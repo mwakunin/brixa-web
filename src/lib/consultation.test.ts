@@ -74,6 +74,7 @@ describe("the last visit in one line", () => {
 
   it("says when, where, what was found and what was given", () => {
     expect(lastVisitWords(last({}), today)).toBe("Last visit, 3 March, General OPD: acute pharyngitis, given amoxicillin");
+    expect(lastVisitWords(last({ startedAt: "2026-11-28T07:00:00.000Z" }), today)).toBe("Last visit, yesterday, General OPD: acute pharyngitis, given amoxicillin");
   });
 
   it("says only when and where for a visit with nothing recorded, and nothing for a first visit", () => {

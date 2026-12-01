@@ -18,9 +18,10 @@
  */
 import type { WriteState } from "@/lib/api/repeat-safe";
 
+import { apiNow, apiTime } from "@/lib/api/clock";
 import { ApiError } from "@/lib/api/refusal";
 import { clockTime } from "@/lib/dates";
-import { type Acted, type CheckGroup, emptyTold, type EnterBody, type LabResult, type Reason, reasonText, type Specimen, type SpecimenTest, testsTyped, type Told, toldBody, type ToldDraft, type ToldField, type Typed, valuesBody } from "@/lib/lab";
+import { type Acted, type CheckGroup, emptyTold, type EnterBody, type LabResult, type Reason, reasonText, type Specimen, type SpecimenTest, testsTyped, type Told, toldBody, type ToldDraft, type ToldField, type Typed, valuesBody, withDay } from "@/lib/lab";
 import { en } from "@/strings/en";
 
 const words = en.lab;
@@ -236,7 +237,7 @@ export async function pressResults(
   const did = (): LabDone[] => {
     // One the list shows dealt with since is not waiting for a second person: its part of the panel says where it is.
     const waits = work().shown.flatMap(({ known }) => (known && saved.has(known.orderItemId) ? [known.name] : []));
-    return [...said(released), ...(waits.length > 0 ? [{ kind: "saved" as const, tests: waits, at: clockTime(new Date()) }] : [])];
+    return [...said(released), ...(waits.length > 0 ? [{ kind: "saved" as const, tests: waits, at: clockTime(apiNow()) }] : [])];
   };
   const stopped = (): Pressed => ({ kind: "stopped", did: did() });
 
@@ -313,6 +314,10 @@ export async function pressResults(
   if (waiting.release && !(await release(waiting.release)))
     return stopped();
 
+  // An answer just come may be the first to say the API's time: the day is kept before anything is sent on it. The time
+  // is read once, as the screen takes the change in later, when it may say another day.
+  const time = apiTime.now();
+  apply(known => ({ ...known, told: withDay(known.told, time) }));
   const left = work();
   if (replayed && left.typed.length === 0 && (intent === "save" || left.toRelease.length === 0))
     return finish();
@@ -412,6 +417,8 @@ export async function pressCheck(
   apply(known => ({ ...known, refused: "none" }));
   if (waiting && !(await act(waiting)))
     return stopped();
+  const time = apiTime.now();
+  apply(known => ({ ...known, told: withDay(known.told, time) }));
   const left = work();
   if (waiting && left.left.length === 0)
     return finish();

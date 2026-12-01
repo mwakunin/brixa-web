@@ -3,6 +3,7 @@ import createClient, { type Middleware } from "openapi-fetch";
 import { API_URL } from "@/lib/env";
 import { chosenFacilityId } from "@/lib/facility";
 
+import { apiTime } from "./clock";
 import type { paths } from "./schema";
 
 /**
@@ -30,6 +31,21 @@ export const facilityHeader: Middleware = {
   },
 };
 
+/** When each request was sent, for what its answer says of the API's time. */
+const sentAt = new WeakMap<Request, ReturnType<typeof apiTime.sent>>();
+
+/** Learns the API's time from every answer (`clock.ts`). */
+export const timeKept: Middleware = {
+  onRequest({ request }) {
+    sentAt.set(request, apiTime.sent());
+  },
+  onResponse({ request, response }) {
+    const sent = sentAt.get(request);
+    if (sent !== undefined)
+      apiTime.answered(response.headers.get("date"), sent);
+  },
+};
+
 /**
  * An operation as a screen calls it: the API requires the facility header on
  * every tenant route, and `facilityHeader` adds it, so a call need not.
@@ -48,4 +64,4 @@ export const api = createClient<ClientPaths>({
   credentials: "include",
 });
 
-api.use(facilityHeader);
+api.use(facilityHeader, timeKept);
