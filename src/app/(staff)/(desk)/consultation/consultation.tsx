@@ -16,13 +16,14 @@ import { servicePointsKey, useServicePoints } from "@/hooks/use-desk";
 import { useAwaited } from "@/hooks/use-repeat-safe";
 import { queueKey, useQueue } from "@/hooks/use-triage";
 import { failureText } from "@/lib/api/refusal";
+import { type ConsultDraft, emptyConsult } from "@/lib/consult-press";
 import { clinicToWorkIn, rememberClinic, rememberedClinicId } from "@/lib/clinic";
 import { idParam } from "@/lib/navigation";
 import { ageWords, waitingWords } from "@/lib/triage";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
-import { type ConsultDraft, emptyConsult, PatientPanel, type Sent } from "./patient-panel";
+import { PatientPanel, type Sent } from "./patient-panel";
 
 const words = en.consultation;
 

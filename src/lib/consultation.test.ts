@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { Allergy, Consultation, Drug, MedicineDraft, Note, Order, PrescriptionBody, Vital } from "./consultation";
+import type { Allergy, Consultation, Drug, MedicineDraft, Note, Order, PrescriptionBody, Result, Vital } from "./consultation";
+
+import type { Visit } from "./visits";
 
 import { ApiError } from "./api/refusal";
 
@@ -11,9 +13,11 @@ import {
   drugName,
   drugSearchWord,
   drugsMatching,
+  earlierVisits,
   hasWords,
   allergicCodes,
   labNotSent,
+  labWaiting,
   lastVisitWords,
   medicineFieldProblem,
   myDraft,
@@ -21,9 +25,12 @@ import {
   orderables,
   prescriptionBody,
   refusedMedicineFields,
+  resultBy,
+  resultsShown,
   sameNote,
   sendFor,
   sendLabel,
+  testStatus,
   vitalsShown,
 } from "./consultation";
 
@@ -134,6 +141,74 @@ describe("the lab tests not sent for yet", () => {
   });
 });
 
+const peter = { membershipId: "m-peter", name: "Peter Njoroge" };
+const lucy = { membershipId: "m-lucy", name: "Lucy Wambui" };
+const today = "2026-12-01";
+
+function result(over: Partial<Result>): Result {
+  return {
+    id: "r-1", orderId: "o-1", encounterId: "e-1", patient: { id: "p-1", name: "Amina Njeri", opNumber: "OP-000412", sex: "female", ageYears: 29 },
+    requestedBy: null, orderItemId: "i-1", specimenId: "s-1", accessionNumber: "L-1", code: "FBC", name: "Full blood count", version: 1, correctionReason: null,
+    status: "verified", enteredAt: "2026-12-01T07:40:00.000Z", enteredBy: peter, releasedAt: null, releaseReason: null, verifiedAt: "2026-12-01T07:55:00.000Z",
+    verifiedBy: lucy, hasCritical: false, told: null, values: [], ...over,
+  };
+}
+const flagged = (flag: Result["values"][number]["flag"]) => [{ analyteId: "a", code: "A", name: "A", resultType: "numeric" as const, value: 1, unit: null, range: null, flag }];
+
+describe("the results the doctor reads", () => {
+  it("are the critical ones first, then those outside the usual range, then the rest by name", () => {
+    const shown = resultsShown([
+      result({ id: "urine", name: "Urinalysis" }),
+      result({ id: "malaria", name: "Malaria rapid test", values: flagged("abnormal") }),
+      result({ id: "sugar", name: "Blood sugar" }),
+      result({ id: "count", name: "Full blood count", hasCritical: true, values: flagged("critical_low") }),
+    ]);
+    expect(shown.map(({ id }) => id)).toEqual(["count", "malaria", "sugar", "urine"]);
+  });
+
+  it("say who entered each, and who verified it or why it went out alone", () => {
+    expect(resultBy(result({}), today)).toBe("Entered by Peter Njoroge, verified by Lucy Wambui at 10:55.");
+    expect(resultBy(result({ status: "released", verifiedAt: null, verifiedBy: null, releasedAt: "2026-12-01T07:45:00.000Z", releaseReason: "Alone on duty" }), today))
+      .toBe("Entered and released by Peter Njoroge at 10:45, not verified yet: Alone on duty.");
+  });
+
+  it("say the day of one from before today, as a visit may run past midnight", () => {
+    expect(resultBy(result({ verifiedAt: "2026-11-30T20:55:00.000Z" }), today)).toBe("Entered by Peter Njoroge, verified by Lucy Wambui at 30 November, 23:55.");
+  });
+});
+
+describe("the lab tests whose result is still to come", () => {
+  const items = [{ id: "i-1", status: "done" as const }, { id: "i-2", status: "done" as const }, { id: "i-3" }, { id: "i-4", status: "cancelled" as const }, { id: "i-5", kind: "service" as const, status: "done" as const }];
+
+  it("are those the lab has taken, with no result out; not those still to take, cancelled, or procedures", () => {
+    expect(labWaiting([order(items)], [result({ orderItemId: "i-1" })]).map(({ id }) => id)).toEqual(["i-2"]);
+    expect(labWaiting([order(items)], []).map(({ id }) => id)).toEqual(["i-1", "i-2"]);
+  });
+
+  it("are said to be with the lab, and done only once their result is out", () => {
+    const [back, waiting, ordered, cancelled] = order(items).items;
+    const results = [result({ orderItemId: "i-1" })];
+    expect([back!, waiting!, ordered!, cancelled!].map(item => testStatus(item, results))).toEqual(["Result back", "With the lab: no result yet", "Waiting for the lab", "Cancelled"]);
+  });
+});
+
+describe("the earlier visits listed", () => {
+  it("are the patient's others, newest first, with when, what kind and whom they saw; not today's, nor one cancelled", () => {
+    const visit = (id: string, startedAt: string, over: Partial<Visit> = {}): Visit =>
+      ({ id, patientId: "p-1", kind: "opd", status: "closed", startedAt, endedAt: null, cancelReason: null, parentEncounterId: null, queue: null, attending: { membershipId: "m-d", name: "Daniel Kamau" }, admission: null, ...over });
+    const listed = earlierVisits([
+      visit("today", "2026-12-01T06:00:00.000Z", { status: "open" }),
+      visit("march", "2026-03-03T06:00:00.000Z"),
+      visit("yesterday", "2026-11-30T06:00:00.000Z", { kind: "emergency", attending: null }),
+      visit("gone", "2026-10-01T06:00:00.000Z", { status: "cancelled" }),
+    ], "today", today);
+    expect(listed).toEqual([
+      { id: "yesterday", line: "Yesterday · emergency" },
+      { id: "march", line: "3 March · outpatient · Daniel Kamau" },
+    ]);
+  });
+});
+
 describe("the tests and procedures the doctor can pick", () => {
   type Test = Parameters<typeof orderables>[0][number];
   type Item = Parameters<typeof orderables>[1][number];
@@ -238,7 +313,7 @@ describe("a medicine on the prescription", () => {
 });
 
 describe("what the doctor's one button does", () => {
-  const on = { picked: 0, notSent: 0, medicines: 0, prescribed: false, noteHasWords: true };
+  const on = { picked: 0, notSent: 0, waiting: 0, comeBack: true, medicines: 0, prescribed: false, noteHasWords: true };
 
   it("orders the tests picked and sends the patient to the lab, prescribing too when medicines are written", () => {
     expect(sendLabel(sendFor({ ...on, picked: 2 }), "Amina")).toBe("Order 2 tests and send Amina to the lab");
@@ -248,6 +323,20 @@ describe("what the doctor's one button does", () => {
   it("sends the patient to the lab for tests already ordered, without ordering them again", () => {
     expect(sendFor({ ...on, notSent: 2 })).toEqual({ kind: "to_lab", prescribe: false });
     expect(sendLabel(sendFor({ ...on, notSent: 2 }), "Amina")).toBe("Send Amina to the lab");
+  });
+
+  it("sends the patient to wait for results still to come, prescribing if medicines are written, the note staying a draft", () => {
+    expect(sendFor({ ...on, waiting: 1 })).toEqual({ kind: "wait", prescribe: false });
+    expect(sendLabel(sendFor({ ...on, waiting: 1 }), "Amina")).toBe("Send Amina to wait for the results");
+    expect(sendLabel(sendFor({ ...on, waiting: 1, medicines: 1 }), "Amina")).toBe("Prescribe and send Amina to wait for the results");
+    // Tests to take come first: the patient goes to the lab.
+    expect(sendFor({ ...on, waiting: 1, notSent: 1 }).kind).toBe("to_lab");
+    expect(sendFor({ ...on, waiting: 1, picked: 1 }).kind).toBe("lab");
+  });
+
+  it("with no need to come back for them, sends the patient on as if none were to come", () => {
+    expect(sendFor({ ...on, waiting: 1, comeBack: false })).toEqual({ kind: "finish", sign: true });
+    expect(sendFor({ ...on, waiting: 1, comeBack: false, medicines: 1 })).toEqual({ kind: "pharmacy", prescribe: true, sign: true });
   });
 
   it("signs the note, prescribes and sends the patient to the pharmacy", () => {

@@ -15,12 +15,15 @@ export const consultationKey = (encounterId: string) => ["encounters", encounter
  * (`GET /encounters/{id}/consultation`). Audited, so it is read when the
  * doctor has the patient with them, and not again because the window was
  * looked at or the connection came back. The doctor's own writes change it
- * in place (`changeConsultation`) rather than reading it again.
+ * in place (`changeConsultation`) rather than reading it again. Asked for
+ * while the computer is offline, it fails and says so, rather than waiting
+ * for a connection with nothing said.
  */
 export function useConsultation(encounterId: string) {
   return useQuery({
     queryKey: consultationKey(encounterId),
     queryFn: async () => unwrap(api.GET("/encounters/{id}/consultation", { params: { path: { id: encounterId } } })),
+    networkMode: "always",
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,

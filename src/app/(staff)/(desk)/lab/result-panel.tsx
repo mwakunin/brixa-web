@@ -6,6 +6,7 @@ import type { Acted, AnalyteToGive, LabResult, Specimen, Typed } from "@/lib/lab
 import type { EnterSent, LabDone, Problems, ReleaseSent, ResultDraft, resultWork as ResultWork } from "@/lib/lab-press";
 
 import { useWorking } from "@/components/facility-gate";
+import { ResultValues } from "@/components/lab-result";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useRepeatSafe } from "@/hooks/use-repeat-safe";
@@ -19,7 +20,7 @@ import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
 import { DoneMessages, slipAnswered } from "./done";
-import { Foot, HowItWorks, NotPaidBadge, PatientHead, Pressed, PrintSlip, ReasonForm, ResultValues, Shell, showFirstProblem, StepProblem, ToldForm, UrgentBadge, Work } from "./parts";
+import { Foot, HowItWorks, NotPaidBadge, PatientHead, Pressed, PrintSlip, ReasonForm, Shell, showFirstProblem, StepProblem, ToldForm, UrgentBadge, Work } from "./parts";
 
 const words = en.lab;
 

@@ -45,11 +45,12 @@ export function usePatient(id: string, enabled = true) {
   });
 }
 
-/** A patient's visits, newest first (`GET /encounters?patientId=`), read at each opening as the record is. The first page is all the front desk needs. */
+/** A patient's visits, newest first (`GET /encounters?patientId=`), read at each opening as the record is. The first page is all the desks need. Asked for offline, it fails and says so. */
 export function usePatientVisits(patientId: string) {
   return useQuery({
     queryKey: visitsKey(patientId),
     queryFn: async () => (await unwrap(api.GET("/encounters", { params: { query: { patientId } } }))).encounters,
+    networkMode: "always",
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
   });
