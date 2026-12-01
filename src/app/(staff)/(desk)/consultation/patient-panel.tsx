@@ -61,6 +61,8 @@ export interface Sent {
   name: string;
   kind: "lab" | "wait" | "pharmacy" | "finish";
   prescription: string | null;
+  /** Whether they come back with a result, though nothing on the screen was still to come. */
+  comesBack: boolean;
   savedAt: string;
 }
 
@@ -270,6 +272,7 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
           name,
           kind: send.kind === "lab" || send.kind === "to_lab" ? "lab" : send.kind,
           prescription: ended.prescription,
+          comesBack: ended.comesBack && (send.kind === "pharmacy" || send.kind === "finish"),
           savedAt: clockTime(ended.finished.finished.endedAt ? new Date(ended.finished.finished.endedAt) : apiNow()),
         });
       }

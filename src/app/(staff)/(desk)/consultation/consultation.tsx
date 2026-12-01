@@ -338,7 +338,7 @@ function SentPanel({ sent, next, onCalled }: { sent: Sent; next: QueueEntry | nu
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
         <Alert variant="done">
           <AlertTitle>{words.sent[sent.kind](sent.name)}</AlertTitle>
-          <AlertDescription>{[sent.prescription ? words.prescriptionNumber(sent.prescription) : null, en.triage.savedAt(sent.savedAt)].filter(Boolean).join(" ")}</AlertDescription>
+          <AlertDescription>{[sent.comesBack ? words.comesBack(sent.name) : null, sent.prescription ? words.prescriptionNumber(sent.prescription) : null, en.triage.savedAt(sent.savedAt)].filter(Boolean).join(" ")}</AlertDescription>
         </Alert>
         <p className="text-secondary-foreground">{next ? en.triage.nextHelp(next.patient.name) : words.nobodyNext}</p>
       </div>

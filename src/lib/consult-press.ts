@@ -7,13 +7,17 @@
  * and not done again, so a press that stopped short is resumed:
  * - the results on the screen are marked read before anything is ordered or
  *   prescribed on them, at every press, as the answer says whether each
- *   still stands: one corrected since stops the press there, to be read
- *   again, so nobody is sent on with a withdrawn value;
+ *   still stands: one corrected since the screen was read stops the press
+ *   there, to be read again. One corrected later in the press, after it was
+ *   asked about, does not: it is as one corrected after the patient left,
+ *   and is a result to review;
  * - then the tests, the procedures and their recording, the prescription,
  *   the note's signing when the patient is not to come back, and the patient
  *   sent on. One who is told they come back is sent with that asked for, so
  *   the API refuses when no result is still to come, and the press stops for
- *   the last ones to be read: nobody waits for what is already out.
+ *   the last ones to be read: nobody waits for what is already out. One told
+ *   nothing of it may come back all the same, for a result corrected
+ *   meanwhile or a test another clinician asked for: the API's answer says so.
  */
 import type { paths } from "@/lib/api/schema";
 import type { MedicineDraft, Note, NoteDraft, Order, PrescriptionBody, Result, Send } from "@/lib/consultation";
@@ -109,7 +113,7 @@ export interface ConsultAnswers {
  * How a press ended: the patient sent on, stopped (an answer is missing, or a step refused), or the results to read again:
  * one on the screen was corrected, or none is still to come for the patient to wait for.
  */
-export type ConsultPressed = { kind: "sent"; finished: Finished; prescription: string | null } | { kind: "stopped" } | { kind: "corrected" } | { kind: "out" };
+export type ConsultPressed = { kind: "sent"; finished: Finished; prescription: string | null; /** Whether the API brings them back, once every result is out. */ comesBack: boolean } | { kind: "stopped" } | { kind: "corrected" } | { kind: "out" };
 
 const refusedAs = (state: WriteState<never, unknown> | WriteState<unknown, unknown>, code: string) =>
   state.kind === "refused" && state.error instanceof ApiError && state.error.refusal.kind === "refused" && state.error.refusal.code === code;
@@ -221,6 +225,6 @@ export async function pressConsult(
   const comesBack = send.kind === "lab" || send.kind === "to_lab" || send.kind === "wait";
   const ended = await steps.finish.press(steps.finish.waiting ?? { entryId, comeBack: comesBack ? true : draft.noNeedToComeBack ? false : null });
   if (ended.kind === "done")
-    return { kind: "sent", finished: ended.result, prescription: prescribed?.number ?? null };
+    return { kind: "sent", finished: ended.result, prescription: prescribed?.number ?? null, comesBack: ended.result.finished.comeBackWithResults };
   return refusedAs(ended, "nothing_to_come_back_for") ? { kind: "out" } : stopped;
 }

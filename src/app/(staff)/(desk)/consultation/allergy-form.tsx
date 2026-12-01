@@ -70,7 +70,7 @@ export function AllergyForm({ patientId, encounterId, allergy, onChange, onDone,
       return;
     const allergy = ended.result;
     // A standing "none known" gives way to the allergy found, as the API records it.
-    changeConsultation(queryClient, encounterId, known => ({ ...known, allergies: [...known.allergies.filter(standing => standing.category !== "none_known"), allergy] }));
+    changeConsultation(queryClient, encounterId, known => ({ ...known, allergies: [...known.allergies.filter(standing => standing.category !== "none_known" && standing.id !== allergy.id), allergy] }));
     void queryClient.invalidateQueries({ queryKey: allergiesKey(patientId) });
     onDone();
   }

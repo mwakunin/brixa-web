@@ -38,8 +38,11 @@ class Visit {
   /** Whether the API brings the patient back once every result is out, decided as they are sent on. */
   comesBack = false;
   readonly broken: string[] = [];
-  /** The results the last screen showed, for what was done on a withdrawn one to be noticed. */
+  /** The results the last screen showed, and those of them this press asked about since, which stood then. */
   onScreen: string[] = [];
+  stood = new Set<string>();
+  /** What the lab does as each write is on its way. */
+  meanwhile: () => void = () => {};
   outcome: () => Outcome = () => "ok";
   private readonly answers = new Map<string, unknown>();
   private readonly states = new Map<string, WriteState<unknown, unknown>>();
@@ -65,11 +68,11 @@ class Visit {
     }
   }
 
-  /** Something done on what the screen showed: never on a result withdrawn before the press. */
+  /** Something done on what the screen showed: only once the press asked about each result on it, and each stood. */
   acted(what: string) {
-    const stale = this.onScreen.filter(id => this.withdrawn.has(id));
-    if (stale.length > 0)
-      this.broken.push(`${what} with ${stale.join(", ")} withdrawn, and not read again`);
+    const unasked = this.onScreen.filter(id => !this.stood.has(id));
+    if (unasked.length > 0)
+      this.broken.push(`${what} with ${unasked.join(", ")} not read, or withdrawn and not read again`);
     if (this.finished)
       this.broken.push(`${what} after the patient was sent on`);
   }
@@ -77,6 +80,7 @@ class Visit {
   async send<Body, Done>(name: string, body: Body, write: (body: Body) => Done): Promise<WriteState<Body, Done>> {
     const action = toSend(waitingIn(this.states.get(name) ?? READY) as Action<Body> | null, body);
     const outcome = this.outcome();
+    this.meanwhile();
     let state: WriteState<Body, Done>;
     try {
       if (outcome === "dropped")
@@ -139,6 +143,7 @@ class Desk {
   async press() {
     const { visit } = this;
     visit.onScreen = this.shown.map(shown => shown.id);
+    visit.stood.clear();
     const send = this.send();
     const told = ["lab", "to_lab", "wait"].includes(send.kind);
     const step = <Body, Done>(name: string, write: (body: Body) => Done) => ({ waiting: visit.waiting<Body>(name), press: (body: Body) => visit.send(name, body, write) });
@@ -147,6 +152,7 @@ class Desk {
       read: step("read", ({ resultId }: { resultId: string }) => {
         if (visit.withdrawn.has(resultId))
           throw refusal("not_reviewable");
+        visit.stood.add(resultId);
         if (visit.read.has(resultId))
           throw refusal("already_reviewed");
         visit.read.set(resultId, 1);
@@ -193,7 +199,7 @@ class Desk {
           visit.broken.push(`told to come back (${send.kind}), and nobody brings them back`);
         if (!told && this.draft.noNeedToComeBack && visit.comesBack)
           visit.broken.push("brought back, with no need to come back");
-        return { finished: { endedAt: null } } as never;
+        return { finished: { endedAt: null, comeBackWithResults: visit.comesBack } } as never;
       }),
     };
     const put = (placed: Order) => {
@@ -212,6 +218,8 @@ class Desk {
     });
     if (ended.kind === "corrected" || ended.kind === "out")
       this.corrected = true;
+    if (ended.kind === "sent" && (told || ended.comesBack) !== visit.comesBack)
+      visit.broken.push(`comes back: ${visit.comesBack}, and the doctor was told ${told || ended.comesBack}`);
     return ended;
   }
 }
@@ -233,6 +241,30 @@ describe("whatever answers are lost, dropped or refused, in whatever order", () 
       const desk = new Desk(visit);
       const trail: string[] = [];
       let versions = 0;
+      const comes = () => {
+        const waiting = labWaiting(visit.orders, visit.results)[0];
+        if (waiting)
+          visit.results.push(result(`r-new-${++versions}`, waiting.id));
+      };
+      const takesBack = () => {
+        const old = visit.results[0];
+        if (old) {
+          visit.withdrawn.add(old.id);
+          visit.results = visit.results.slice(1);
+        }
+      };
+      const corrects = () => {
+        const old = visit.results[0];
+        if (old) {
+          takesBack();
+          visit.results = [...visit.results, result(`r-corrected-${++versions}`, old.orderItemId)];
+        }
+      };
+      // The lab works on as a press's writes are on their way: one result out, corrected, or being corrected.
+      visit.meanwhile = () => {
+        if (chance(0.1))
+          [comes, corrects, takesBack][Math.floor(next() * 3)]!();
+      };
       visit.outcome = () => (chance(0.5) ? "ok" : chance(0.5) ? "lost" : chance(0.5) ? "dropped" : "failed");
 
       for (let turn = 0; turn < 12 && !visit.finished; turn++) {
@@ -248,17 +280,10 @@ describe("whatever answers are lost, dropped or refused, in whatever order", () 
             if (!visit.held())
               desk.readAgain();
           }],
-          ["a result comes", () => {
-            const waiting = labWaiting(visit.orders, visit.results)[0];
-            if (waiting)
-              visit.results.push(result(`r-new-${++versions}`, waiting.id));
-          }],
+          ["a result comes", comes],
           ["a result is corrected", () => {
-            const old = visit.results[0];
-            if (old && chance(0.5)) {
-              visit.withdrawn.add(old.id);
-              visit.results = [...visit.results.slice(1), result(`r-corrected-${++versions}`, old.orderItemId)];
-            }
+            if (chance(0.5))
+              (chance(0.5) ? corrects : takesBack)();
           }],
           ["the lab takes the tests", () => visit.orders.forEach(order => order.items.forEach((item) => {
             if (item.kind === "lab")
@@ -271,6 +296,7 @@ describe("whatever answers are lost, dropped or refused, in whatever order", () 
 
       // The connection is back: reading again what was corrected, and pressing, must send the patient on.
       visit.outcome = () => "ok";
+      visit.meanwhile = () => {};
       for (let turn = 0; turn < 8 && !visit.finished; turn++) {
         trail.push("finish");
         if (desk.corrected)
@@ -302,6 +328,30 @@ describe("the doctor's one button, with results on the screen", () => {
     desk.free({ medicines: [medicine()] });
     expect(await desk.press()).toMatchObject({ kind: "sent", prescription: "RX-1" });
     expect([[...visit.read.keys()], visit.note, visit.finished]).toEqual([["r-0", "r-1"], "signed", { entryId: "q-1", comeBack: null }]);
+    // Each was read before anything was done, the prescription included.
+    expect(visit.broken).toEqual([]);
+  });
+
+  it("says the patient comes back when a result is withdrawn after it was read, as they are sent on", async () => {
+    for (const [noNeed, comesBack] of [[false, true], [true, false]] as const) {
+      const { visit, desk } = back(["r-0"]);
+      desk.free({ medicines: [medicine()], noNeedToComeBack: noNeed });
+      let writes = 0;
+      // Read, then prescribed on: the lab takes it back as the note is signed.
+      visit.meanwhile = () => {
+        if (++writes === 3) {
+          visit.withdrawn.add("r-0");
+          visit.results = [];
+        }
+      };
+      expect(await desk.press()).toMatchObject({ kind: "sent", comesBack });
+      expect([noNeed, visit.comesBack, visit.broken]).toEqual([noNeed, comesBack, []]);
+    }
+  });
+
+  it("says nothing more of one nobody brings back", async () => {
+    const { desk } = back(["r-0"]);
+    expect(await desk.press()).toMatchObject({ kind: "sent", comesBack: false });
   });
 
   it("stops before anything is prescribed when a result was corrected since, until it is read again", async () => {

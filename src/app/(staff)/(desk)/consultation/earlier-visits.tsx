@@ -25,7 +25,7 @@ const words = en.consultation;
  */
 export function EarlierVisits({ patientId, current, onBack }: { patientId: string; current: string; onBack: () => void }) {
   const [opened, setOpened] = useState<{ id: string; line: string } | null>(null);
-  const visits = usePatientVisits(patientId);
+  const visits = usePatientVisits(patientId, { failsOffline: true });
   const listed = visits.data ? earlierVisits(visits.data, current, businessDate(apiNow())) : null;
   return (
     <>
@@ -33,18 +33,11 @@ export function EarlierVisits({ patientId, current, onBack }: { patientId: strin
         <h2 className="text-lg font-semibold">{opened ? opened.line : words.earlier.title}</h2>
         {opened
           ? <EarlierVisit encounterId={opened.id} />
-          : listed === null
-            ? visits.isError
-              ? (
-                  <Alert variant="problem">
-                    <AlertDescription>{words.earlier.failed(failureText(visits.error))}</AlertDescription>
-                    <Button variant="link" className="self-start" onClick={() => void visits.refetch()}>{en.errors.tryAgain}</Button>
-                  </Alert>
-                )
-              : <p role="status" className="text-muted-foreground">{words.earlier.reading}</p>
-            : listed.length === 0
-              ? <p className="text-secondary-foreground">{words.earlier.none}</p>
-              : (
+          : (
+              <>
+                <Reading read={visits} />
+                {listed?.length === 0 && <p className="text-secondary-foreground">{words.earlier.none}</p>}
+                {listed && listed.length > 0 && (
                   <ul className="flex max-w-[760px] flex-col gap-2">
                     {listed.map(visit => (
                       <li key={visit.id} className="flex items-center justify-between gap-3 rounded-lg border border-border px-3.5 py-2">
@@ -54,6 +47,8 @@ export function EarlierVisits({ patientId, current, onBack }: { patientId: strin
                     ))}
                   </ul>
                 )}
+              </>
+            )}
       </div>
       <div className="flex flex-none flex-wrap gap-3 border-t border-border bg-card px-6 py-3.5 shadow-[0_-6px_16px_rgba(15,23,42,0.06)]">
         {opened && <Button variant="second" onClick={() => setOpened(null)}>{words.earlier.all}</Button>}
@@ -63,19 +58,27 @@ export function EarlierVisits({ patientId, current, onBack }: { patientId: strin
   );
 }
 
+/** Where a read stands. One that failed says so, with a way to ask again, beside what an earlier one read. */
+function Reading({ read }: { read: { data?: unknown; isError: boolean; error: unknown; refetch: () => unknown } }) {
+  if (read.isError) {
+    return (
+      <Alert variant="problem">
+        <AlertDescription>{[words.earlier.failed(failureText(read.error)), read.data ? words.earlier.readBefore : null].filter(Boolean).join(" ")}</AlertDescription>
+        <Button variant="link" className="self-start" onClick={() => void read.refetch()}>{en.errors.tryAgain}</Button>
+      </Alert>
+    );
+  }
+  return read.data ? null : <p role="status" className="text-muted-foreground">{words.earlier.reading}</p>;
+}
+
 function EarlierVisit({ encounterId }: { encounterId: string }) {
   const read = useConsultation(encounterId);
-  if (!read.data) {
-    return read.isError
-      ? (
-          <Alert variant="problem">
-            <AlertDescription>{words.earlier.failed(failureText(read.error))}</AlertDescription>
-            <Button variant="link" className="self-start" onClick={() => void read.refetch()}>{en.errors.tryAgain}</Button>
-          </Alert>
-        )
-      : <p role="status" className="text-muted-foreground">{words.earlier.reading}</p>;
-  }
-  return <EarlierRecord visit={read.data} />;
+  return (
+    <>
+      <Reading read={read} />
+      {read.data && <EarlierRecord visit={read.data} />}
+    </>
+  );
 }
 
 function EarlierRecord({ visit }: { visit: Consultation }) {

@@ -2813,6 +2813,36 @@ const resultsFlow: Flow = {
       await results.getByRole("status").filter({ hasText: /^Read again at/ }).waitFor();
     });
 
+    await step("what the doctor records while the results are being read again stays, though they were read before it", async () => {
+      const readCall = (url: URL) => /^\/encounters\/[\w-]+\/consultation$/.test(url.pathname);
+      let wasRead!: () => void;
+      let come!: () => void;
+      const readMade = new Promise<void>((resolve) => {
+        wasRead = resolve;
+      });
+      const held = new Promise<void>((resolve) => {
+        come = resolve;
+      });
+      await page.route(readCall, async (route) => {
+        if (route.request().method() !== "GET")
+          return route.continue();
+        const response = await route.fetch();
+        wasRead();
+        await held;
+        await route.fulfill({ response });
+      });
+      await results.getByRole("button", { name: "Check for results" }).click();
+      await readMade;
+      await page.getByLabel("Diagnosis", { exact: true }).fill("malaria");
+      await page.getByRole("list", { name: "Diagnoses found" }).getByRole("button", { name: "Malaria due to Plasmodium falciparum, unspecified" }).click();
+      const recorded = page.getByText("Main diagnosis · not confirmed yet");
+      await recorded.waitFor();
+      come();
+      await results.getByRole("status").filter({ hasText: /^Read again at/ }).waitFor();
+      expect("the diagnosis, as the answer comes", await recorded.count(), 1);
+      await page.unroute(readCall);
+    });
+
     await step("an earlier visit opens to read only, from a list read when asked, and today's is as it was behind it", async () => {
       await page.getByLabel("Plan", { exact: true }).fill("Flows: treat for malaria");
       await page.getByText(/^Draft, saved at/).waitFor();
@@ -2824,7 +2854,7 @@ const resultsFlow: Flow = {
       await context.setOffline(false);
       const before = reads.length;
       await page.getByRole("button", { name: "Try again" }).click();
-      const visit = page.getByRole("button", { name: /^Open the visit: Today · outpatient/ });
+      const visit = page.getByRole("button", { name: /^Open the visit: .+ · outpatient/ });
       await visit.waitFor();
       expect("the visits listed, and today's button, meanwhile", [await visit.count(), await page.getByRole("button", { name: /Sign the note/ }).isVisible()], [1, false]);
       expect("records opened before one is chosen", reads.slice(before), ["/encounters"]);
@@ -2833,6 +2863,19 @@ const resultsFlow: Flow = {
       expect("records opened", reads.slice(before), ["/encounters", "/encounters/{id}/consultation"]);
       await page.getByRole("button", { name: "All earlier visits" }).click();
       await visit.waitFor();
+      // Opened again offline, what was read before shows, and that it could not be read again.
+      await page.getByRole("button", { name: "Back to today's visit" }).click();
+      await context.setOffline(true);
+      await page.getByRole("button", { name: "Earlier visits" }).click();
+      const stale = page.getByRole("alert").filter({ hasText: "No connection. Check the network and try again. What is below was read before." });
+      await stale.waitFor();
+      await visit.click();
+      await page.getByText("Plan: Flows: rest and fluids").waitFor();
+      await stale.waitFor();
+      await context.setOffline(false);
+      await page.getByRole("button", { name: "Try again" }).click();
+      await stale.waitFor({ state: "detached" });
+      await page.getByText("Plan: Flows: rest and fluids").waitFor();
       await page.getByRole("button", { name: "Back to today's visit" }).click();
       expect("the note, as typed before", await page.getByLabel("Plan", { exact: true }).inputValue(), "Flows: treat for malaria");
     });
@@ -2871,7 +2914,7 @@ const resultsFlow: Flow = {
       expect("the note", (await consultationOf(today()[0]!)).notes.map(note => note.status), ["signed"]);
     });
 
-    await step("a result the lab corrects after the doctor opened it stops the button before anything is prescribed, is read again and says so, and the next press goes on", async () => {
+    await step("a result the lab corrects after the doctor opened it stops the button before anything is prescribed, is read again and says so, and the next press goes on; one taken back as the patient is sent on brings them back, and the Done says so", async () => {
       await queue.getByRole("button", { name: `Call in ${second}` }).click();
       await heading(page).filter({ hasText: second }).waitFor();
       await results.getByText("13.2 g/dL", { exact: true }).waitFor();
@@ -2889,9 +2932,20 @@ const resultsFlow: Flow = {
       const meanwhile = await consultationOf(today()[1]!);
       expect("prescribed and signed on the withdrawn value", [meanwhile.orders.filter(order => order.prescription).length, meanwhile.notes.map(note => note.status)], [0, ["draft"]]);
       expect("the medicine, as typed", await page.getByLabel("Tablets each time").inputValue(), "1");
+      // The lab takes the malaria test back once everything but the finish is done.
+      const finishCall = (url: URL) => /^\/queue-entries\/[\w-]+\/finish$/.test(url.pathname);
+      let correction = "";
+      await page.route(finishCall, async (route) => {
+        if (route.request().method() === "POST" && !correction)
+          correction = (await ok("correcting a result", lab.post(`${API_URL}/specimens/${taken[1]!.specimen}/results`, { headers: as(), data: { orderItemId: taken[1]!.malaria, values: [{ analyteId: analytes.malaria, value: "Positive" }], correctionReason: "Flows: read too soon" } }), 201) as { id: string }).id;
+        await route.continue();
+      });
       await send.click();
-      await page.getByRole("status").filter({ hasText: `${second} is on the way to the pharmacy.` }).waitFor();
+      await page.getByRole("status").filter({ hasText: `${second} is on the way to the pharmacy.` }).filter({ hasText: `${second} comes back to you once it is out. Ask the patient to wait.` }).waitFor();
+      await page.unroute(finishCall);
       expect("results to review", (await toReview()).filter(one => one.encounterId === today()[1]).length, 0);
+      await ok("releasing it", lab.post(`${API_URL}/lab-results/${correction}/release`, { headers: as(), data: { reason: "Alone on duty" } }));
+      await queue.getByRole("listitem").filter({ hasText: second }).getByText("back with results").waitFor({ timeout: 45_000 });
     });
 
     await step("a patient seen before every result is out is sent to wait, the note a draft, unless the doctor says there is no need to come back", async () => {

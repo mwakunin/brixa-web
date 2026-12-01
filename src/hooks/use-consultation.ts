@@ -5,10 +5,14 @@ import { type QueryClient, useQuery } from "@tanstack/react-query";
 import type { Consultation } from "@/lib/consultation";
 
 import { api } from "@/lib/api/client";
+import { keptChanges } from "@/lib/api/kept-changes";
 import { unwrap } from "@/lib/api/refusal";
 import { SEARCH_FROM } from "@/lib/consultation";
 
 export const consultationKey = (encounterId: string) => ["encounters", encounterId, "consultation"] as const;
+
+/** What the doctor's writes changed while a read was under way, such as a check for results. */
+const kept = keptChanges<Consultation>();
 
 /**
  * The patient in front of the doctor, in one read
@@ -22,7 +26,7 @@ export const consultationKey = (encounterId: string) => ["encounters", encounter
 export function useConsultation(encounterId: string) {
   return useQuery({
     queryKey: consultationKey(encounterId),
-    queryFn: async () => unwrap(api.GET("/encounters/{id}/consultation", { params: { path: { id: encounterId } } })),
+    queryFn: () => kept.read(encounterId, async () => unwrap(api.GET("/encounters/{id}/consultation", { params: { path: { id: encounterId } } }))),
     networkMode: "always",
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
@@ -30,8 +34,12 @@ export function useConsultation(encounterId: string) {
   });
 }
 
-/** Puts what a write gave back into the consultation already read, so the screen shows it without another audited read. */
+/**
+ * Puts what a write gave back into the consultation already read, so the screen shows it without another audited read,
+ * and into one being read, which may not have it yet. Made twice, a change must do no more than once.
+ */
 export function changeConsultation(queryClient: QueryClient, encounterId: string, change: (known: Consultation) => Consultation): void {
+  kept.changed(encounterId, change);
   queryClient.setQueryData<Consultation>(consultationKey(encounterId), known => (known ? change(known) : known));
 }
 
