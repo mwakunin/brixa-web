@@ -35,7 +35,7 @@ describe("the price", () => {
 
   it("is asked for nothing while something is to be put right, or all of it is left out", () => {
     expect(work({}, { drafts: { a: { quantity: "" } } }).body).toBeNull();
-    expect(work({}, { drafts: { a: { stockItemId: null } } }).body).toBeNull();
+    expect(work({}, { drafts: { a: { notNow: true } } }).body).toBeNull();
     expect(work({}, { prescription: null }).body).toBeNull();
   });
 
@@ -80,7 +80,7 @@ describe("the main button", () => {
 
   it("points at what must be put right", () => {
     expect(work({}, { drafts: { a: { quantity: "two" } } }).button).toBe("problems");
-    expect(work({}, { drafts: { a: { stockItemId: null } } }).button).toBe("problems");
+    expect(work({}, { drafts: { a: { notNow: true } } }).button).toBe("problems");
   });
 
   it("is not there when nothing can be prepared, whoever looks", () => {
@@ -89,6 +89,10 @@ describe("the main button", () => {
     expect(work({}, { prescription: prescription(medicine("a", { products: [] })) }).button).toBe("none");
     expect(work({}, { prescription: prescription(medicine("a", { products: [{ ...medicine("a").products[0], onHand: 0 }] })) }).button).toBe("none");
     expect(work({}, { prescription: null }).button).toBe("none");
+  });
+
+  it("is not there once every medicine was dealt with here, though the read that would say so failed", () => {
+    expect(work({}, { prescription: prescription() }).button).toBe("none");
   });
 
   it("sends again what waits for its answer, as it was sent, whatever a read since says", () => {

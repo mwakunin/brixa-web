@@ -9,7 +9,7 @@ import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { formatKes } from "@/lib/money";
-import { batchLine, batchOf, canGive, countedAlike, directions, givable, NOT_SUPPLIED_REASONS, productChosen, productsShown, quantityShown, toGiveLabel, toGiveWords, unitName, unitsOf } from "@/lib/pharmacy";
+import { batchLine, batchOf, canGive, choosing, countedAlike, directions, givable, NOT_SUPPLIED_REASONS, productChosen, productsShown, quantityShown, spansBatches, toGiveLabel, toGiveWords, unitName, unitsOf } from "@/lib/pharmacy";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
@@ -40,6 +40,8 @@ export function MedicineSection({ medicine, draft, several, problems, price, pri
 }) {
   const id = useId();
   const standing = givable(medicine);
+  // Opened or closed from here, the keyboard goes with the form: the button that had it is gone.
+  const [turned, setTurned] = useState(false);
   const product = standing === "give" ? productChosen(medicine, draft) : null;
   return (
     <section aria-labelledby={id} className="flex flex-col gap-3.5 border-t border-secondary pt-[22px] first:border-t-0 first:pt-0">
@@ -82,11 +84,24 @@ export function MedicineSection({ medicine, draft, several, problems, price, pri
               medicine={medicine.description}
               onChange={notSupplied => onChange({ notSupplied })}
               onMark={onMark}
-              onClose={() => onChange({ notSupplied: null })}
+              autoFocus={turned}
+              onClose={() => {
+                setTurned(true);
+                onChange({ notSupplied: null });
+              }}
             />
           )
         : (
-            <Button variant="link" disabled={held} className="self-start" onClick={() => onChange({ notSupplied: { reason: null, note: "" } })}>
+            <Button
+              variant="link"
+              disabled={held}
+              autoFocus={turned}
+              className="self-start"
+              onClick={() => {
+                setTurned(true);
+                onChange({ notSupplied: { reason: null, note: "" } });
+              }}
+            >
               {medicine.given > 0 || medicine.givenOtherUnits ? words.cannotSupplyRest : words.cannotSupply}
               <span className="sr-only">{`: ${medicine.description}`}</span>
             </Button>
@@ -119,14 +134,13 @@ function Products({ medicine, draft, several, problem, held, onChange }: {
             product={product}
             pressed={chosen?.stockItemId === product.stockItemId}
             describedBy={describedBy}
-            // Another product is counted, and held, apart: nothing typed for the first is carried to it.
-            onPress={() => chosen?.stockItemId !== product.stockItemId && onChange({ stockItemId: product.stockItemId, quantity: undefined, batchId: null, finishes: undefined })}
+            onPress={() => onChange(choosing(medicine, draft, product))}
           />
         ))}
       </div>
       {!possible && <p className="font-semibold">{words.noneLeft}</p>}
       {possible && several && (
-        <span><Pressed pressed={draft.stockItemId === null} describedBy={describedBy} onClick={() => onChange({ stockItemId: null })}>{words.notNow}</Pressed></span>
+        <span><Pressed pressed={draft.notNow === true} describedBy={describedBy} onClick={() => onChange({ notNow: true })}>{words.notNow}</Pressed></span>
       )}
       {problem && <p id={problemId} data-problem className="text-sm font-semibold text-problem-foreground">{problem}</p>}
     </fieldset>
@@ -166,7 +180,12 @@ function Giving({ medicine, product, draft, problems, price, pricing, held, onCh
   onChange: (change: Partial<MedicineDraft>) => void;
 }) {
   const id = useId();
-  const [choosing, setChoosing] = useState(false);
+  const [choosingBatch, setChoosingBatch] = useState(false);
+  const [turned, setTurned] = useState(false);
+  function showBatches(shown: boolean) {
+    setTurned(true);
+    setChoosingBatch(shown);
+  }
   // What is typed is of this product, though it was chosen by itself: should another be the only one left, it is not carried to it.
   const type = (change: Partial<MedicineDraft>) => onChange({ stockItemId: product.stockItemId, ...change });
   const batch = batchOf(product, draft);
@@ -180,7 +199,6 @@ function Giving({ medicine, product, draft, problems, price, pricing, held, onCh
           value={quantityShown(medicine, product, draft)}
           problem={problems.quantity}
           inputMode="numeric"
-          maxLength={9}
           autoComplete="off"
           disabled={held}
           onChange={event => type({ quantity: event.target.value })}
@@ -190,7 +208,8 @@ function Giving({ medicine, product, draft, problems, price, pricing, held, onCh
         <div className="flex min-w-0 flex-[1_1_240px] flex-col gap-0.5">
           <span className="font-semibold">{batch ? words.batchChosen : words.batchFirst}</span>
           {first && <span>{batchLine(batch ?? first)}</span>}
-          {product.batches.length > 1 && !choosing && <Button variant="link" disabled={held} className="self-start" onClick={() => setChoosing(true)}>{words.useAnother}</Button>}
+          {first && spansBatches(product, draft, quantityShown(medicine, product, draft)) && <span className="text-secondary-foreground">{words.batchSpans(first.onHand)}</span>}
+          {product.batches.length > 1 && !choosingBatch && <Button variant="link" disabled={held} autoFocus={turned} className="self-start" onClick={() => showBatches(true)}>{words.useAnother}</Button>}
         </div>
         <div aria-live="polite" className="flex min-w-0 flex-[1_1_160px] flex-col gap-0.5">
           {price
@@ -209,18 +228,18 @@ function Giving({ medicine, product, draft, problems, price, pricing, held, onCh
             )}
         </div>
       </div>
-      {choosing && product.batches.length > 1 && (
+      {choosingBatch && product.batches.length > 1 && (
         <fieldset disabled={held} className="flex flex-col gap-2">
           <legend className="sr-only">{words.useAnother}</legend>
           <div className="flex flex-wrap gap-2">
-            <Pressed pressed={batch === null} onClick={() => type({ batchId: null })}>{words.earliestFirst}</Pressed>
+            <Pressed pressed={batch === null} autoFocus onClick={() => type({ batchId: null })}>{words.earliestFirst}</Pressed>
             {product.batches.map(one => (
               <Pressed key={one.batchId} pressed={batch?.batchId === one.batchId} onClick={() => type({ batchId: one.batchId })}>
                 {[batchLine(one), words.onShelf(one.onHand)].join(" · ")}
               </Pressed>
             ))}
           </div>
-          <Button variant="link" className="self-start" onClick={() => setChoosing(false)}>{words.closeBatches}</Button>
+          <Button variant="link" className="self-start" onClick={() => showBatches(false)}>{words.closeBatches}</Button>
         </fieldset>
       )}
       {!countedAlike(medicine, product) && (
@@ -238,13 +257,14 @@ function Giving({ medicine, product, draft, problems, price, pricing, held, onCh
 }
 
 /** Why a medicine, or the rest of it, is not supplied: it ends there, with no charge for what was not given. */
-function NotSuppliedForm({ draft, rest, problems, held, marking, medicine, onChange, onMark, onClose }: {
+function NotSuppliedForm({ draft, rest, problems, held, marking, medicine, autoFocus, onChange, onMark, onClose }: {
   draft: NotSuppliedDraft;
   rest: boolean;
   problems: { reason?: string; note?: string };
   held: boolean;
   marking: boolean;
   medicine: string;
+  autoFocus: boolean;
   onChange: (draft: NotSuppliedDraft) => void;
   onMark: () => void;
   onClose: () => void;
@@ -264,8 +284,8 @@ function NotSuppliedForm({ draft, rest, problems, held, marking, medicine, onCha
           <span className="sr-only">{` ${medicine}`}</span>
         </legend>
         <div className="flex flex-wrap gap-2">
-          {NOT_SUPPLIED_REASONS.map(reason => (
-            <Pressed key={reason} pressed={draft.reason === reason} describedBy={problems.reason ? problemId : undefined} onClick={() => onChange({ ...draft, reason })}>{words.reasons[reason]}</Pressed>
+          {NOT_SUPPLIED_REASONS.map((reason, at) => (
+            <Pressed key={reason} pressed={draft.reason === reason} autoFocus={autoFocus && at === 0} describedBy={problems.reason ? problemId : undefined} onClick={() => onChange({ ...draft, reason })}>{words.reasons[reason]}</Pressed>
           ))}
         </div>
         {problems.reason && <p id={problemId} data-problem className="text-sm font-semibold text-problem-foreground">{problems.reason}</p>}

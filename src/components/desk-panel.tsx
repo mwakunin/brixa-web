@@ -23,11 +23,18 @@ export function Shell({ children }: { children: React.ReactNode }) {
 }
 
 /** The panel's head, which stays put: the patient's name and details, then what the panel adds. */
-export function PatientHead({ patient, more, children }: { patient: PanelPatient; /** What the desk adds to their details, such as a weight. */ more?: string | null; children?: React.ReactNode }) {
+export function PatientHead({ patient, more, headingRef, children }: {
+  patient: PanelPatient;
+  /** What the desk adds to their details, such as a weight. */
+  more?: string | null;
+  /** For the panel to take the keyboard to whom it shows, once the button that opened it is gone. */
+  headingRef?: React.Ref<HTMLHeadingElement>;
+  children?: React.ReactNode;
+}) {
   return (
     <div className="flex flex-none flex-col gap-1.5 border-b border-secondary px-6 py-3.5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h1 className="text-name font-bold">{patient.name}</h1>
+        <h1 ref={headingRef} tabIndex={headingRef ? -1 : undefined} className="text-name font-bold">{patient.name}</h1>
         <span className="text-lg text-secondary-foreground">{[patientDetails(patient), more].filter(Boolean).join(" · ")}</span>
       </div>
       {children}
@@ -50,13 +57,14 @@ export function Foot({ children }: { children: React.ReactNode }) {
 }
 
 /** A choice pressed like a button, one of a few. */
-export function Pressed({ pressed, onClick, disabled, describedBy, children, tall = false }: { pressed: boolean; onClick: () => void; disabled?: boolean; /** What must be put right, read out with the button. */ describedBy?: string; children: React.ReactNode; tall?: boolean }) {
+export function Pressed({ pressed, onClick, disabled, describedBy, autoFocus, children, tall = false }: { pressed: boolean; onClick: () => void; disabled?: boolean; /** What must be put right, read out with the button. */ describedBy?: string; /** Whether the keyboard goes to it as it appears. */ autoFocus?: boolean; children: React.ReactNode; tall?: boolean }) {
   return (
     <button
       type="button"
       aria-pressed={pressed}
       aria-describedby={describedBy}
       disabled={disabled}
+      autoFocus={autoFocus}
       onClick={onClick}
       className={cn(
         "rounded-lg border px-[22px] disabled:cursor-not-allowed disabled:opacity-60",

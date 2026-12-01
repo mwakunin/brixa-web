@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import type { Dispense, Medicine, MedicineDraft, Prescription, Product, Waiting, Worklist } from "./pharmacy";
+import type { Dispense, Drafts, Medicine, MedicineDraft, Prescription, Product, Waiting, Worklist } from "./pharmacy";
 
 import { ApiError } from "./api/refusal";
-import { batchLine, directions, emptyMedicine, flagged, givable, handedOverWords, nextToFill, notSuppliedBody, owedOf, pharmacyRefusal, productChosen, productsShown, quantityShown, reasonTyped, refusedAt, restWords, shownEarly, toFill, toGiveLabel, toGiveWords, toPrepare, unitsOf, whenWords } from "./pharmacy";
+import { batchLine, choosing, directions, draftsAfter, emptyMedicine, flagged, givable, handedOverWords, nextToFill, notSuppliedBody, owedOf, pharmacyRefusal, productChosen, productsShown, quantityShown, reasonTyped, refusedAt, restWords, shownEarly, spansBatches, stillToGive, toFill, toGiveLabel, toGiveWords, toPrepare, unitsOf, whenWords, withoutEnded } from "./pharmacy";
 
 const product = (code: string, onHand = 100, over: Partial<Product> = {}): Product => ({ stockItemId: `s-${code}`, code, name: code, baseUnit: "tablet", unitPriceCents: 250, onHand, batches: onHand > 0 ? [{ batchId: `b-${code}`, batchNumber: `B-${code}`, expiresOn: "2027-08-31", onHand }] : [], ...over });
 const medicine = (over: Partial<Medicine> = {}): Medicine => ({
@@ -121,8 +121,68 @@ describe("the products to choose from", () => {
   it("stay as chosen, or as left out, until the product is gone from the list", () => {
     const products = [product("A"), product("B")];
     expect(productChosen(medicine({ products }), draft({ stockItemId: "s-B" }))?.code).toBe("B");
-    expect(productChosen(medicine({ products: [product("A")] }), draft({ stockItemId: null }))).toBeNull();
+    expect(productChosen(medicine({ products: [product("A")] }), draft({ notNow: true }))).toBeNull();
+    expect(productChosen(medicine({ products }), draft({ notNow: true, stockItemId: "s-B" }))).toBeNull();
     expect(productChosen(medicine({ products: [product("A")] }), draft({ stockItemId: "s-B" }))).toBeNull();
+  });
+});
+
+describe("choosing a product", () => {
+  const two = medicine({ products: [product("A"), product("B")] });
+
+  it("begins again with another, as nothing typed for the first is of the second", () => {
+    expect(choosing(two, draft({ stockItemId: "s-A", quantity: "10", batchId: "b-A", finishes: true }), two.products[1]!)).toEqual({ stockItemId: "s-B", notNow: false, quantity: undefined, batchId: null, finishes: undefined });
+  });
+
+  it("keeps what was typed for it, chosen again after Not now", () => {
+    expect(choosing(two, draft({ stockItemId: "s-A", quantity: "10", notNow: true }), two.products[0]!)).toEqual({ stockItemId: "s-A", notNow: false });
+    // Chosen by itself, as the only one, it is the same product.
+    const one = medicine();
+    expect(choosing(one, draft({ quantity: "10", notNow: true }), one.products[0]!)).toEqual({ stockItemId: "s-A", notNow: false });
+  });
+});
+
+describe("what is typed, once some of it is prepared", () => {
+  const typed: Drafts = { "m-1": { quantity: "10", stockItemId: "s-A" }, "m-2": { quantity: "6", stockItemId: "s-X", batchId: "b-X", notNow: true }, "m-3": { notSupplied: { reason: "other", note: "Given at" } } };
+
+  it("is forgotten for what was prepared alone, and what was left for then is no longer", () => {
+    expect(draftsAfter(typed, { lines: [{ orderItemId: "m-1" }] as Dispense["lines"] })).toEqual({
+      "m-2": { quantity: "6", stockItemId: "s-X", batchId: "b-X", notNow: false },
+      "m-3": { notSupplied: { reason: "other", note: "Given at" } },
+    });
+  });
+});
+
+describe("what is dealt with here", () => {
+  const ended = { dispenses: new Set(["d-1"]), medicines: new Set(["m-1"]) };
+
+  it("is off the list at once, whatever a read that failed, or was sent before, still has", () => {
+    const list = { waiting: [{ orderId: "o-1" }], prepared: [{ id: "d-1" }, { id: "d-2" }], stockIn: null } as unknown as Worklist;
+    expect(withoutEnded(list, ended)).toEqual({ ...list, prepared: [{ id: "d-2" }] });
+    expect(withoutEnded(undefined, ended)).toBeUndefined();
+  });
+
+  it("is off the prescription at once, however many are left", () => {
+    const of = prescription(medicine(), medicine({ orderItemId: "m-2" }));
+    expect(stillToGive(of, ended).medicines.map(one => one.orderItemId)).toEqual(["m-2"]);
+    expect(stillToGive(prescription(medicine()), ended).medicines).toEqual([]);
+  });
+});
+
+describe("the batch that expires first", () => {
+  const batch = (batchNumber: string, onHand: number) => ({ batchId: `b-${batchNumber}`, batchNumber, expiresOn: "2027-08-31", onHand });
+  const of = (...batches: ReturnType<typeof batch>[]) => product("A", batches.reduce((sum, one) => sum + one.onHand, 0), { batches });
+
+  it("says when it does not hold what is to be given: the rest comes from the next", () => {
+    expect(spansBatches(of(batch("ONE", 6), batch("TWO", 90)), draft(), "24")).toBe(true);
+    expect(spansBatches(of(batch("ONE", 24), batch("TWO", 90)), draft(), "24")).toBe(false);
+  });
+
+  it("says nothing of a batch chosen, of the only one, or of a quantity not yet one", () => {
+    expect(spansBatches(of(batch("ONE", 6), batch("TWO", 90)), draft({ batchId: "b-TWO" }), "24")).toBe(false);
+    expect(spansBatches(of(batch("ONE", 6)), draft(), "24")).toBe(false);
+    expect(spansBatches(of(batch("ONE", 6), batch("TWO", 90)), draft(), "")).toBe(false);
+    expect(spansBatches(of(), draft(), "24")).toBe(false);
   });
 });
 
@@ -163,7 +223,7 @@ describe("what a press prepares", () => {
       medicine({ orderItemId: "c", needsPharmacist: true }),
       medicine({ orderItemId: "n", products: [] }),
       medicine({ orderItemId: "a" }),
-    ), { a: draft({ stockItemId: null }) });
+    ), { a: draft({ notNow: true, quantity: "two" }) });
     expect(of).toEqual({ lines: [], said: [], problems: {}, ready: false });
   });
 
@@ -172,7 +232,7 @@ describe("what a press prepares", () => {
     const of = toPrepare(several, {});
     expect([of.lines, of.ready, of.problems]).toEqual([[], false, { "m-2": { product: "Choose what to give it from, or Not now." } }]);
     expect(toPrepare(several, { "m-2": draft({ stockItemId: "s-X" }) }).lines.map(line => line.stockItemId)).toEqual(["s-A", "s-X"]);
-    expect(toPrepare(several, { "m-2": draft({ stockItemId: null }) }).lines.map(line => line.stockItemId)).toEqual(["s-A"]);
+    expect(toPrepare(several, { "m-2": draft({ notNow: true }) }).lines.map(line => line.stockItemId)).toEqual(["s-A"]);
     // Alone on its prescription, it cannot be left for now.
     expect(toPrepare(prescription(medicine({ products: [product("X"), product("Y")] })), {}).problems).toEqual({ "m-1": { product: "Choose what to give it from." } });
   });
@@ -187,7 +247,7 @@ describe("what a press prepares", () => {
   });
 
   it("asks again for a quantity that is not a whole number, is none, or is more than is owed, and sends nothing", () => {
-    for (const typed of ["", "0", "-3", "2.5", "1,000", "two", "1e3", "١٢", "9999999", "25"]) {
+    for (const typed of ["", "0", "-3", "2.5", "1,000", "two", "1e3", "١٢", "9999999", "25", "100001", "1".repeat(30)]) {
       const of = toPrepare(one, { "m-1": draft({ quantity: typed }) });
       expect([typed, of.lines, of.ready, typeof of.problems["m-1"]?.quantity]).toEqual([typed, [], false, "string"]);
     }
@@ -205,6 +265,9 @@ describe("what a press prepares", () => {
     expect(toPrepare(bottle, { "m-1": draft({ quantity: "1" }) }).problems["m-1"]).toEqual({ finishes: expect.any(String) });
     expect(toPrepare(bottle, { "m-1": draft({ quantity: "1", finishes: false }) })).toMatchObject({ lines: [{ orderItemId: "m-1", stockItemId: "s-A", quantity: 1, complete: false }], said: [{ quantity: "1 bottle" }], ready: true });
     expect(toPrepare(bottle, { "m-1": draft({ quantity: "200", finishes: true }) }).lines).toMatchObject([{ quantity: 200, complete: true }]);
+    // No more than the API takes on one line.
+    expect(toPrepare(bottle, { "m-1": draft({ quantity: "100000", finishes: true }) }).ready).toBe(true);
+    expect(toPrepare(bottle, { "m-1": draft({ quantity: "100001", finishes: true }) }).problems["m-1"]).toEqual({ quantity: expect.any(String) });
     // Where it can, it is not asked, and nothing left over from another product is sent.
     expect(toPrepare(one, { "m-1": draft({ finishes: false }) }).lines).toEqual([{ orderItemId: "m-1", stockItemId: "s-A", quantity: 24 }]);
   });

@@ -1,9 +1,9 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { Dispense, Drafts, MedicineDraft, Waiting, Worklist } from "@/lib/pharmacy";
+import type { Dispense, Drafts, Ended, MedicineDraft, Waiting, Worklist } from "@/lib/pharmacy";
 
 import { PatientHead, Shell, Work } from "@/components/desk-panel";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -13,7 +13,7 @@ import { pharmacyWorklistKey, usePharmacyWorklist } from "@/hooks/use-pharmacy";
 import { useAwaitedAmong } from "@/hooks/use-repeat-safe";
 import { apiNow } from "@/lib/api/clock";
 import { failureText } from "@/lib/api/refusal";
-import { handedOverWords, nextToFill, restWords, toFill } from "@/lib/pharmacy";
+import { draftsAfter, handedOverWords, nextToFill, nothingEnded, restWords, toFill, withoutEnded } from "@/lib/pharmacy";
 import { waitingWords } from "@/lib/triage";
 import { en } from "@/strings/en";
 
@@ -54,7 +54,9 @@ function actionsOf(work: Pressable): string[] {
 export function PharmacyDesk() {
   const queryClient = useQueryClient();
   const worklist = usePharmacyWorklist();
-  const list = worklist.data;
+  // What was dealt with from here: ids alone, off the list and the prescription from the answer on.
+  const [ended, setEnded] = useState<Ended>(nothingEnded);
+  const list = useMemo(() => withoutEnded(worklist.data, ended), [worklist.data, ended]);
   const [chosen, setChosen] = useState<Chosen | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Drafts>>({});
   // Why a preparation is cancelled, as typed, by dispense.
@@ -101,12 +103,22 @@ export function PharmacyDesk() {
     setPressedWork(known => ({ ...known, [keyOf(work)]: work }));
   }
 
+  /**
+   * A press on this work ended, and the list is read again. Done, it need not be kept within reach. Refused, it is: its
+   * refusal may have come while the pharmacy was with another patient, and is kept only while the work is watched here.
+   */
+  function ending(at: string, done: boolean) {
+    if (done)
+      setPressedWork(known => Object.fromEntries(Object.entries(known).filter(([key]) => key !== at)));
+    readAgain();
+  }
+
   function setDraft(orderId: string, orderItemId: string, change: Partial<MedicineDraft>) {
     setDrafts(known => ({ ...known, [orderId]: { ...known[orderId], [orderItemId]: { ...known[orderId]?.[orderItemId], ...change } } }));
   }
 
   function prepared(opened: Opened, dispense: Dispense) {
-    setDrafts(known => ({ ...known, [opened.orderId]: {} }));
+    setDrafts(known => ({ ...known, [opened.orderId]: draftsAfter(known[opened.orderId] ?? {}, dispense) }));
     // Answered after the pharmacy turned to another: it is in Ready to hand over, and what is shown stays.
     if (chosenNow.current === fillKey(opened)) {
       choose({ kind: "dispense", dispense });
@@ -116,11 +128,13 @@ export function PharmacyDesk() {
 
   function notSupplied(opened: Opened, medicine: string, orderItemId: string) {
     setDraft(opened.orderId, orderItemId, { notSupplied: null });
+    setEnded(known => ({ ...known, medicines: new Set([...known.medicines, orderItemId]) }));
     setMarked(known => ({ ...known, [opened.orderId]: [...known[opened.orderId] ?? [], medicine] }));
   }
 
   function done(kind: "handed_over" | "cancelled", dispense: Dispense) {
     setReasons(known => ({ ...known, [dispense.id]: null }));
+    setEnded(known => ({ ...known, dispenses: new Set([...known.dispenses, dispense.id]) }));
     if (chosenNow.current === dispenseKey(dispense))
       choose({ kind, dispense });
   }
@@ -154,11 +168,12 @@ export function PharmacyDesk() {
               <FillPanel
                 key={key}
                 opened={chosen.opened}
+                ended={ended}
                 drafts={drafts[chosen.opened.orderId] ?? {}}
                 setDraft={(orderItemId, change) => setDraft(chosen.opened.orderId, orderItemId, change)}
                 marked={marked[chosen.opened.orderId] ?? []}
                 onPress={() => pressed(chosen)}
-                onPressed={readAgain}
+                onPressed={done => ending(fillKey(chosen.opened), done)}
                 onPrepared={dispense => prepared(chosen.opened, dispense)}
                 onMarked={(medicine, orderItemId) => notSupplied(chosen.opened, medicine, orderItemId)}
                 next={nextToFill(list, chosen.opened.orderId)}
@@ -171,11 +186,11 @@ export function PharmacyDesk() {
                   key={key}
                   dispense={shown}
                   justPrepared={justPrepared === shown.id}
-                  gone={listedOnce.has(shown.id) && list !== undefined && !list.prepared.some(dispense => dispense.id === shown.id)}
+                  gone={ended.dispenses.has(shown.id) || listedOnce.has(shown.id) && list !== undefined && !list.prepared.some(dispense => dispense.id === shown.id)}
                   reason={reasons[shown.id] ?? null}
                   setReason={reason => setReasons(known => ({ ...known, [shown.id]: reason }))}
                   onPress={() => pressed({ kind: "dispense", dispense: shown })}
-                  onPressed={readAgain}
+                  onPressed={done => ending(dispenseKey(shown), done)}
                   onHandedOver={dispense => done("handed_over", dispense)}
                   onCancelled={dispense => done("cancelled", dispense)}
                   next={nextToFill(list, shown.orderId)}
@@ -189,6 +204,8 @@ export function PharmacyDesk() {
 
 /** What was just handed over, or cancelled, and the way on. */
 function DonePanel({ chosen, next, onOpen }: { chosen: Chosen; next: Waiting | null; onOpen: (opened: Opened) => void }) {
+  const head = useRef<HTMLHeadingElement>(null);
+  useEffect(() => head.current?.focus(), []);
   if (chosen.kind !== "handed_over" && chosen.kind !== "cancelled")
     return null;
   const { dispense } = chosen;
@@ -197,7 +214,7 @@ function DonePanel({ chosen, next, onOpen }: { chosen: Chosen; next: Waiting | n
   const rest = handedOver ? restWords(dispense) : null;
   return (
     <Shell>
-      <PatientHead patient={dispense.patient} />
+      <PatientHead patient={dispense.patient} headingRef={head} />
       <Work>
         <Alert variant="done">
           <AlertTitle>{handedOver ? words.handedOver(name) : words.cancelledFor(name)}</AlertTitle>

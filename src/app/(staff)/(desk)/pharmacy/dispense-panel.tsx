@@ -48,7 +48,8 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
   reason: string | null;
   setReason: (reason: string | null) => void;
   onPress: () => void;
-  onPressed: () => void;
+  /** A press ended: done, or refused, or with no answer. */
+  onPressed: (done: boolean) => void;
   onHandedOver: (dispense: Dispense) => void;
   onCancelled: (dispense: Dispense) => void;
   /** The prescription to prepare next. */
@@ -60,6 +61,13 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
   const queryClient = useQueryClient();
   const read = usePrescription(dispense.orderId);
   const main = useRef<HTMLButtonElement>(null);
+  const head = useRef<HTMLHeadingElement>(null);
+  // Opened or closed from here, the keyboard goes with the form: the button that had it is gone.
+  const [turned, setTurned] = useState(false);
+  function turn(reason: string | null) {
+    setTurned(true);
+    setReason(reason);
+  }
   const work = useRef<HTMLDivElement>(null);
   const [pointed, setPointed] = useState(0);
   const params = { path: { id: dispense.id } };
@@ -82,6 +90,7 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
   // over cannot be undone: Prepare pressed twice would hand it over as well.
   const apart = justPrepared && !held && handOver.state.kind === "ready" && cancel.state.kind === "ready";
 
+  useEffect(() => head.current?.focus(), []);
   useEffect(() => {
     if (noAnswer)
       main.current?.focus();
@@ -94,23 +103,27 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
 
   async function pressHandOver() {
     onPress();
-    const ended = await handOver.press(null);
-    if (ended.kind === "done") {
+    const answer = await handOver.press(null);
+    if (answer.kind === "sending")
+      return;
+    if (answer.kind === "done") {
       forgetPrescription(queryClient, dispense.orderId);
-      onHandedOver(ended.result);
+      onHandedOver(answer.result);
     }
-    onPressed();
+    onPressed(answer.kind === "done");
   }
 
   async function pressCancel(sent: { reason: string }) {
     onPress();
     setPointed(0);
-    const ended = await cancel.press(sent);
-    if (ended.kind === "done") {
+    const answer = await cancel.press(sent);
+    if (answer.kind === "sending")
+      return;
+    if (answer.kind === "done") {
       forgetPrescription(queryClient, dispense.orderId);
-      onCancelled(ended.result);
+      onCancelled(answer.result);
     }
-    onPressed();
+    onPressed(answer.kind === "done");
   }
 
   function cancelNow() {
@@ -123,7 +136,7 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
 
   return (
     <Shell>
-      <PatientHead patient={dispense.patient} more={read.data?.weight ? words.weight(read.data.weight.value, read.data.weight.unit) : null}>
+      <PatientHead patient={dispense.patient} headingRef={head} more={read.data?.weight ? words.weight(read.data.weight.value, read.data.weight.unit) : null}>
         <p className="text-secondary-foreground">
           {`${words.prescription} `}
           <strong className="text-foreground">{dispense.number}</strong>
@@ -152,6 +165,7 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
             <p className="text-secondary-foreground">{words.noLongerWaitingHelp}</p>
           </div>
         )}
+        {read.isPending && !noLonger && <p role="status" className="text-muted-foreground">{words.howTakenReading}</p>}
         {read.error !== null && !noLonger && !held && (
           <Problem>
             <p>{words.howTakenFailed(failureText(read.error))}</p>
@@ -166,7 +180,7 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
         {cancelling && noAnswer
           ? <AsSent title={words.sentToCancel(cancelling.body.reason)} lines={[]} />
           : !noLonger && (reason === null
-            ? <Button variant="link" disabled={held} className="self-start" onClick={() => setReason("")}>{words.cancelPreparation}</Button>
+            ? <Button variant="link" disabled={held} autoFocus={turned} className="self-start" onClick={() => turn("")}>{words.cancelPreparation}</Button>
             : (
                 <div className="flex flex-col gap-3 rounded-lg border border-border p-4">
                   <TextField
@@ -176,11 +190,12 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
                     problem={pointed > 0 && reasonTyped(reason) === null ? words.problems.note : undefined}
                     maxLength={200}
                     disabled={held}
+                    autoFocus={turned}
                     onChange={event => setReason(event.target.value)}
                   />
                   <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
                     <Button variant="second" disabled={held} className="max-w-full shrink" onClick={cancelNow}>{cancel.state.kind === "sending" ? words.cancelling : words.cancelNow}</Button>
-                    <Button variant="link" disabled={held} onClick={() => setReason(null)}>{words.keepIt}</Button>
+                    <Button variant="link" disabled={held} onClick={() => turn(null)}>{words.keepIt}</Button>
                   </div>
                 </div>
               ))}

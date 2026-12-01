@@ -31,8 +31,10 @@ export const NOT_SUPPLIED_REASONS = ["out_of_stock", "patient_declined", "buying
 
 /** What is chosen and typed for one medicine, kept while the pharmacy works on others. */
 export interface MedicineDraft {
-  /** The product chosen; null when the medicine is left out, for now. Nothing once chosen: the one that can be given, if there is just one. */
-  stockItemId?: string | null;
+  /** The product chosen, which what is typed is of. Nothing chosen yet: the one that can be given, if there is just one. */
+  stockItemId?: string;
+  /** Whether it is left out, for now. What was chosen and typed stays. */
+  notNow?: boolean;
   /** How many, as typed. Nothing typed yet: what is owed, where that is known. */
   quantity?: string;
   /** The batch chosen, instead of the one that expires first. */
@@ -150,17 +152,35 @@ export function productsShown(products: readonly Product[]): Product[] {
   return [...products].sort((a, b) => rank(a) - rank(b));
 }
 
-/** The product to give: the one chosen, else the only one that can be given. Null when the medicine is left out, or none is chosen yet. */
-export function productChosen(medicine: Medicine, draft: MedicineDraft): Product | null {
+/** The product what is typed is of: the one chosen, else the only one that can be given. */
+function productTyped(medicine: Pick<Medicine, "products">, draft: MedicineDraft): Product | null {
   if (draft.stockItemId !== undefined)
     return medicine.products.find(product => product.stockItemId === draft.stockItemId) ?? null;
   const possible = medicine.products.filter(canGive);
   return possible.length === 1 ? possible[0] : null;
 }
 
+/** The product to give. Null when the medicine is left out for now, or none is chosen yet. */
+export function productChosen(medicine: Pick<Medicine, "products">, draft: MedicineDraft): Product | null {
+  return draft.notNow ? null : productTyped(medicine, draft);
+}
+
+/** What choosing a product changes. Another is counted, and held, apart: nothing typed for the first is carried to it. */
+export function choosing(medicine: Pick<Medicine, "products">, draft: MedicineDraft, product: Product): Partial<MedicineDraft> {
+  const chosen = { stockItemId: product.stockItemId, notNow: false };
+  return productTyped(medicine, draft)?.stockItemId === product.stockItemId ? chosen : { ...chosen, quantity: undefined, batchId: null, finishes: undefined };
+}
+
 /** The batch chosen of a product, while it still has it. */
 export function batchOf(product: Product, draft: MedicineDraft): Batch | null {
   return product.batches.find(batch => batch.batchId === draft.batchId) ?? null;
+}
+
+/** Whether the batch that expires first, with none chosen, does not hold all of a quantity: the API takes the rest from the next to expire. */
+export function spansBatches(product: Pick<Product, "batches">, draft: MedicineDraft, typed: string): boolean {
+  const [first, next] = product.batches;
+  const chosen = product.batches.some(batch => batch.batchId === draft.batchId);
+  return !chosen && next !== undefined && (wholeNumber(typed) ?? 0) > first.onHand;
 }
 
 /** Whether a product is counted as the prescription is, so what is owed is known. Not once some went out in another unit. */
@@ -180,13 +200,16 @@ export function quantityShown(medicine: Medicine, product: Product, draft: Medic
   return countedAlike(medicine, product) ? String(Math.min(owedOf(medicine), batchOf(product, draft)?.onHand ?? product.onHand)) : "";
 }
 
-/** A quantity as typed: a whole number of one or more, or nothing, which is asked for again. */
+/** The most the API takes on one line. */
+const MOST = 100_000;
+
+/** A quantity as typed: a whole number from one to the most a line takes, or nothing, which is asked for again. */
 function wholeNumber(typed: string): number | null {
   const text = typed.trim();
   if (!/^\d+$/.test(text) || mayBeThousands(text) || tooManyDigits(text))
     return null;
   const quantity = Number(text);
-  return quantity > 0 ? quantity : null;
+  return quantity > 0 && quantity <= MOST ? quantity : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -219,7 +242,7 @@ export function toPrepare(prescription: Pick<Prescription, "medicines">, drafts:
   const several = severalToGive(prescription);
   for (const medicine of prescription.medicines) {
     const draft = drafts[medicine.orderItemId] ?? emptyMedicine;
-    if (givable(medicine) !== "give" || draft.notSupplied || draft.stockItemId === null)
+    if (givable(medicine) !== "give" || draft.notSupplied || draft.notNow)
       continue;
     const product = productChosen(medicine, draft);
     if (!product) {
@@ -254,6 +277,14 @@ export function toPrepare(prescription: Pick<Prescription, "medicines">, drafts:
   return ready ? { lines, said, problems, ready } : { lines: [], said: [], problems, ready };
 }
 
+/** What is typed of a prescription once some of it is prepared: the rest stays, and what was left for then is left no longer. */
+export function draftsAfter(drafts: Drafts, dispense: Pick<Dispense, "lines">): Drafts {
+  const prepared = new Set(dispense.lines.map(line => line.orderItemId));
+  return Object.fromEntries(Object.entries(drafts)
+    .filter(([orderItemId]) => !prepared.has(orderItemId))
+    .map(([orderItemId, draft]) => [orderItemId, draft.notNow ? { ...draft, notNow: false } : draft]));
+}
+
 /** Whether a problem is worth showing before the press: with what was typed, not with what nobody has filled in yet. */
 export function shownEarly(problems: MedicineProblems | undefined, draft: MedicineDraft): MedicineProblems {
   return problems?.quantity && draft.quantity?.trim() ? { quantity: problems.quantity } : {};
@@ -280,6 +311,26 @@ export function reasonTyped(typed: string): string | null {
 // ---------------------------------------------------------------------------
 // The list
 // ---------------------------------------------------------------------------
+
+/**
+ * What was dealt with from here: preparations handed over or cancelled, and
+ * medicines marked not supplied. None can be undone, so each is off what is
+ * shown from its answer on, whatever a read that failed, or was sent before
+ * it, still has.
+ */
+export interface Ended { dispenses: ReadonlySet<string>; medicines: ReadonlySet<string> }
+
+export const nothingEnded: Ended = { dispenses: new Set(), medicines: new Set() };
+
+/** The list, without what was handed over or cancelled from here. */
+export function withoutEnded(list: Worklist | undefined, ended: Ended): Worklist | undefined {
+  return list && { ...list, prepared: list.prepared.filter(dispense => !ended.dispenses.has(dispense.id)) };
+}
+
+/** A prescription, without what was marked not supplied from here. */
+export function stillToGive<One extends Pick<Prescription, "medicines">>(prescription: One, ended: Ended): One {
+  return { ...prescription, medicines: prescription.medicines.filter(medicine => !ended.medicines.has(medicine.orderItemId)) };
+}
 
 /** Whether a prescription has a medicine not yet prepared. One wholly prepared waits to be handed over, and is listed there. */
 export function toFill(waiting: Pick<Waiting, "medicines">): boolean {

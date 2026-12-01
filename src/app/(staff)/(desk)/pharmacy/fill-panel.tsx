@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { Dispense, Drafts, Medicine, MedicineDraft, MedicineProblems, PrepareBody, Prescription, Waiting } from "@/lib/pharmacy";
+import type { Dispense, Drafts, Ended, Medicine, MedicineDraft, MedicineProblems, PrepareBody, Prescription, Waiting } from "@/lib/pharmacy";
 import type { NotSuppliedSent, PrepareSent } from "@/lib/pharmacy-press";
 
 import { Foot, HowItWorks, PatientHead, Shell, showFirstProblem, Work } from "@/components/desk-panel";
@@ -18,7 +18,7 @@ import { ApiError, failureText, unwrap, unwrapDone } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
 import { businessDate } from "@/lib/dates";
 import { formatKes } from "@/lib/money";
-import { emptyMedicine, notSuppliedBody, pharmacyRefusal, refusedAt, severalToGive, shownEarly, whenWords } from "@/lib/pharmacy";
+import { emptyMedicine, notSuppliedBody, pharmacyRefusal, refusedAt, severalToGive, shownEarly, stillToGive, whenWords } from "@/lib/pharmacy";
 import { fillWork } from "@/lib/pharmacy-press";
 import { en } from "@/strings/en";
 
@@ -45,14 +45,17 @@ export type Opened = Pick<Waiting, "orderId" | "number" | "patient">;
  * (`POST /order-items/{id}/not-supplied`). What the panel may do at any
  * moment is in `lib/pharmacy-press.ts`.
  */
-export function FillPanel({ opened, drafts, setDraft, marked, onPress, onPressed, onPrepared, onMarked, next, onNext }: {
+export function FillPanel({ opened, ended, drafts, setDraft, marked, onPress, onPressed, onPrepared, onMarked, next, onNext }: {
   opened: Opened;
+  /** What was dealt with from here, which a read may not have yet. */
+  ended: Ended;
   drafts: Drafts;
   setDraft: (orderItemId: string, change: Partial<MedicineDraft>) => void;
   /** The medicines marked not supplied from here, latest last. */
   marked: string[];
   onPress: () => void;
-  onPressed: () => void;
+  /** A press ended: done, or refused, or with no answer. */
+  onPressed: (done: boolean) => void;
   onPrepared: (dispense: Dispense) => void;
   onMarked: (medicine: string, orderItemId: string) => void;
   /** The prescription to prepare next, once nothing is left of this one. */
@@ -62,10 +65,12 @@ export function FillPanel({ opened, drafts, setDraft, marked, onPress, onPressed
   const { orderId } = opened;
   const queryClient = useQueryClient();
   const main = useRef<HTMLButtonElement>(null);
+  const head = useRef<HTMLHeadingElement>(null);
   const work = useRef<HTMLDivElement>(null);
   const read = usePrescription(orderId);
-  const gone = read.error instanceof ApiError && read.error.refusal.kind === "not_found";
-  const prescription = gone ? null : read.data ?? null;
+  const notFound = read.error instanceof ApiError && read.error.refusal.kind === "not_found";
+  const prescription = notFound || !read.data ? null : stillToGive(read.data, ended);
+  const gone = notFound || prescription?.medicines.length === 0;
 
   const prepare = useRepeatSafe<PrepareSent, Dispense>(prepareAction(orderId), async ({ key, body }, signal) =>
     unwrap(api.POST("/dispenses", { body: body.body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
@@ -98,6 +103,8 @@ export function FillPanel({ opened, drafts, setDraft, marked, onPress, onPressed
   const [pointed, setPointed] = useState(0);
   const [markProblems, setMarkProblems] = useState<Record<string, { reason?: string; note?: string }>>({});
 
+  // The button that opened the panel is gone: the keyboard goes to whom it shows, or to what must be tried again.
+  useEffect(() => head.current?.focus(), []);
   useEffect(() => {
     if (noAnswer)
       main.current?.focus();
@@ -137,17 +144,20 @@ export function FillPanel({ opened, drafts, setDraft, marked, onPress, onPressed
     setPointed(0);
     setAgain(waiting.prepare !== null);
     setPressing(true);
-    const ended = await prepare.press(sent);
-    if (ended.kind === "done") {
+    const answer = await prepare.press(sent);
+    // Pressed twice before the first was shown: it is the first one's.
+    if (answer.kind === "sending")
+      return;
+    if (answer.kind === "done") {
       forgetPrescription(queryClient, orderId);
-      onPrepared(ended.result);
+      onPrepared(answer.result);
     }
     else {
-      if (ended.kind === "refused")
+      if (answer.kind === "refused")
         readAgain();
       setPressing(false);
     }
-    onPressed();
+    onPressed(answer.kind === "done");
   }
 
   async function pressNotSupplied(sent: NotSuppliedSent) {
@@ -155,13 +165,17 @@ export function FillPanel({ opened, drafts, setDraft, marked, onPress, onPressed
     setChanged(false);
     setAgain(waiting.notSupplied !== null);
     setPressing(true);
-    const ended = await notSupplied.press(sent);
-    if (ended.kind === "done")
+    const answer = await notSupplied.press(sent);
+    if (answer.kind === "sending")
+      return;
+    if (answer.kind === "done") {
       onMarked(sent.medicine, sent.orderItemId);
-    if (ended.kind === "done" || ended.kind === "refused")
+      head.current?.focus();
+    }
+    if (answer.kind === "done" || answer.kind === "refused")
       readAgain();
     setPressing(false);
-    onPressed();
+    onPressed(answer.kind === "done");
   }
 
   function mark(medicine: Medicine) {
@@ -198,7 +212,7 @@ export function FillPanel({ opened, drafts, setDraft, marked, onPress, onPressed
 
   return (
     <Shell>
-      <PatientHead patient={opened.patient} more={prescription?.weight ? words.weight(prescription.weight.value, prescription.weight.unit) : null}>
+      <PatientHead patient={opened.patient} headingRef={head} more={prescription?.weight ? words.weight(prescription.weight.value, prescription.weight.unit) : null}>
         <PrescriptionLine opened={opened} prescription={prescription} />
       </PatientHead>
       <Work workRef={work}>
@@ -236,13 +250,13 @@ export function FillPanel({ opened, drafts, setDraft, marked, onPress, onPressed
                     ))}
                   </div>
                 )}
-                {prescription && <HowItWorks lines={[words.howPrepare, words.howPay, words.howCancel, words.howAnother]} />}
+                {prescription && !gone && <HowItWorks lines={[words.howPrepare, words.howPay, words.howCancel, words.howAnother]} />}
               </>
             )}
       </Work>
-      <FootOf show={noAnswer || now.button !== "none" || (!gone && read.error !== null) || prepareRefused !== null || markRefused !== null || (gone && next !== null)}>
+      <FootOf show={noAnswer || now.button !== "none" || (!notFound && read.error !== null) || prepareRefused !== null || markRefused !== null || (gone && next !== null)}>
         {noAnswer && <NoAnswer />}
-        {!gone && read.error !== null && !asSent && (
+        {!notFound && read.error !== null && !asSent && (
           <Problem>
             <p>{prescription ? words.readAgainFailed(failureText(read.error)) : words.openFailed(failureText(read.error))}</p>
             <Button variant="link" className="self-start" onClick={() => void read.refetch()}>{en.errors.tryAgain}</Button>
