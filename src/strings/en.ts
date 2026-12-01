@@ -602,6 +602,7 @@ export const en = {
       noNeed: (name: string) => `${name} need not come back for the results still to come`,
       underWait: (name: string) => `${name} comes back to you once every result is out. Your note stays a draft.`,
       underRead: "This also marks the results above as read by you.",
+      changed: "The results changed",
       since: {
         corrected: "The lab corrected a result after you opened it.",
         out: "No result is still to come: the last came out, or its test was cancelled, meanwhile.",

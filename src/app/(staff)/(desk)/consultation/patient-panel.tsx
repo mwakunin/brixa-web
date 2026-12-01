@@ -142,8 +142,13 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
   const mine = myDraft(consultation.notes, facility.membershipId);
   const start = draftFrom(null, complaint);
   const note = draft.note ?? draftFrom(mine, complaint);
-  // Once a press has signed the note, nothing more is saved or signed until the patient is sent on.
-  const saving = useNoteDraft({ encounterId, saved: mine, start, draft: progress.signed ? start : note });
+  const sign = useRepeatSafe<{ noteId: string }, Note>(`sign:${encounterId}`, async ({ key, body }, signal) =>
+    unwrap(api.POST("/notes/{id}/sign", { params: { path: { id: body.noteId } }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Note>);
+  // Once a press has signed the note, or sent it to be signed, nothing more is saved until the patient is sent on: the
+  // words were saved first. A signature with no answer may have gone through, and a read then has no draft of theirs, so
+  // the words typed would make another note.
+  const signing = waitingIn(sign.state) !== null;
+  const saving = useNoteDraft({ encounterId, saved: mine, start, draft: progress.signed || signing ? draftFrom(mine, complaint) : note });
   const notSent = labNotSent(consultation.orders);
   const noteToSign = hasWords(note) && !progress.signed;
   const waiting = labWaiting(consultation.orders, consultation.results);
@@ -174,8 +179,6 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
     unwrap(api.POST("/order-items/{id}/done", { params: { path: { id: body.itemId } }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Order>);
   const prescribe = useRepeatSafe<PrescriptionBody, Order>(`prescribe:${encounterId}`, async ({ key, body }, signal) =>
     unwrap(api.POST("/encounters/{id}/prescriptions", { params: { path: { id: encounterId } }, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Order>);
-  const sign = useRepeatSafe<{ noteId: string }, Note>(`sign:${encounterId}`, async ({ key, body }, signal) =>
-    unwrap(api.POST("/notes/{id}/sign", { params: { path: { id: body.noteId } }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Note>);
   const finish = useRepeatSafe<FinishSent, Finished>(`finish:${entry.entryId}`, async ({ key, body }, signal) =>
     unwrap(api.POST("/queue-entries/{id}/finish", { params: { path: { id: body.entryId } }, body: body.comeBack === null ? {} : { comeBackWithResults: body.comeBack }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
   const read = useRepeatSafe<{ resultId: string }, unknown>(`read:${encounterId}`, async ({ key, body }, signal) =>
@@ -426,9 +429,9 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
         </div>
       </div>
       <div className={cn("flex-none flex-col gap-2 border-t border-border bg-card px-6 py-3.5 shadow-[0_-6px_16px_rgba(15,23,42,0.06)]", earlier ? "hidden" : "flex")}>
-        {toRead && !problem && (
+        {toRead && (
           <Alert variant="problem">
-            <AlertTitle>{words.notSent(name)}</AlertTitle>
+            <AlertTitle>{problem ? words.results.changed : words.notSent(name)}</AlertTitle>
             <AlertDescription>{[words.results.since[toRead.why], toRead.read ? words.results.readAgain : words.results.notReadAgain, ...doneSoFar].join(" ")}</AlertDescription>
           </Alert>
         )}

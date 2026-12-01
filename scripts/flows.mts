@@ -2917,19 +2917,28 @@ const resultsFlow: Flow = {
       expect("the note", (await consultationOf(today()[0]!)).notes.map(note => note.status), ["signed"]);
     });
 
-    await step("a result the lab corrects after the doctor opened it stops the button before anything is prescribed, is read again and says so, and the next press goes on; one taken back as the patient is sent on brings them back, and the Done says so", async () => {
+    await step("a result the lab corrects after the doctor opened it stops the button before anything is prescribed, is read again and says so, whatever was refused before, and the next press goes on; one taken back as the patient is sent on brings them back, and the Done says so", async () => {
       await queue.getByRole("button", { name: `Call in ${second}` }).click();
       await heading(page).filter({ hasText: second }).waitFor();
       await results.getByText("13.2 g/dL", { exact: true }).waitFor();
-      await resulted(taken[1]!.specimen, taken[1]!.count, count(analytes.count, 8.4), false, "Flows: read from the wrong tube");
       await page.getByLabel("Find a medicine").fill("paracetamol 500 tablet");
       await page.getByRole("list", { name: "Medicines found" }).getByRole("button", { name: "Paracetamol 500 mg, tablet", exact: true }).click();
       await page.getByLabel("Tablets each time").fill("1");
       await page.getByLabel("How often").selectOption("tds");
       await page.getByLabel("For days").fill("3");
       const send = page.getByRole("button", { name: `Sign the note, prescribe and send ${second} to the pharmacy` });
+      // The prescription is refused, and stays so on the screen: what stops the next press is said beside it, not hidden by it.
+      const prescribeCall = (url: URL) => /^\/encounters\/[\w-]+\/prescriptions$/.test(url.pathname);
+      const cors = { "access-control-allow-origin": new URL(page.url()).origin, "access-control-allow-credentials": "true" };
+      await page.route(prescribeCall, route => (route.request().method() === "POST" ? route.fulfill({ status: 409, headers: cors, json: { message: "Flows: refused, as made up", code: "flows_refused" } }) : route.continue()));
       await send.click();
-      await page.getByRole("alert").filter({ hasText: "The lab corrected a result after you opened it." }).waitFor();
+      const refused = page.getByRole("alert").filter({ hasText: "Flows: refused, as made up" });
+      await refused.waitFor();
+      await page.unroute(prescribeCall);
+      await resulted(taken[1]!.specimen, taken[1]!.count, count(analytes.count, 8.4), false, "Flows: read from the wrong tube");
+      await send.click();
+      await page.getByRole("alert").filter({ hasText: "The results changed" }).filter({ hasText: "The lab corrected a result after you opened it." }).waitFor();
+      expect("the refusal, beside it", await refused.count(), 1);
       await results.getByText("8.4 g/dL", { exact: true }).waitFor();
       await results.getByText("Corrected by the lab: Flows: read from the wrong tube.").waitFor();
       const meanwhile = await consultationOf(today()[1]!);
@@ -3025,8 +3034,30 @@ const resultsFlow: Flow = {
     });
 
     await step("a patient who need not come back is finished with, the note signed, and stays away when the last result comes out, which waits to be reviewed", async () => {
+      await page.getByText("Your note", { exact: true }).first().click();
+      await page.getByLabel("Plan", { exact: true }).fill("Flows: rest, and fluids");
+      await page.getByText(/^Draft, saved at/).waitFor();
       await page.getByLabel(`${fifth} need not come back for the results still to come`).check();
+      // The signature goes through and its answer is lost. Turning to another patient and back reads the visit again, with
+      // the note signed: the words typed are that note's, and no other is made of them, by the screen or by the press.
+      const signCall = (url: URL) => /^\/notes\/[\w-]+\/sign$/.test(url.pathname);
+      await page.route(signCall, async (route) => {
+        if (route.request().method() !== "POST")
+          return route.continue();
+        await route.fetch();
+        await route.abort("connectionreset");
+      });
       await page.getByRole("button", { name: `Sign the note and finish with ${fifth}` }).click();
+      await page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
+      await page.unroute(signCall);
+      await queue.getByRole("button", { name: new RegExp(`^${second}`) }).click();
+      await heading(page).filter({ hasText: second }).waitFor();
+      await queue.getByRole("button", { name: new RegExp(`^${fifth}`) }).click();
+      await heading(page).filter({ hasText: fifth }).waitFor();
+      // Longer than the typing's pause before a save.
+      await page.waitForTimeout(3_000);
+      expect("the notes, shown again", (await consultationOf(today()[4]!)).notes.map(note => note.status), ["signed"]);
+      await page.getByRole("button", { name: `Try again: sign the note and finish with ${fifth}` }).click();
       await page.getByRole("status").filter({ hasText: `Finished with ${fifth}.` }).waitFor();
       expect("the note", (await consultationOf(today()[4]!)).notes.map(note => note.status), ["signed"]);
       await resulted(taken[4]!.specimen, taken[4]!.count, count(analytes.count, 12.8), false);

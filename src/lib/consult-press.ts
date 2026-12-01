@@ -180,8 +180,8 @@ export async function pressConsult(
   };
 
   // What is typed is saved first: the patient's panel goes once they are sent on, and a note not saved is not signed.
-  // Once they have been sent on, with an answer or not, there is nothing left to save: the form is held.
-  if (!steps.finish.waiting && !progress.signed && keepsNote && !(await steps.save()))
+  // Once it was sent to be signed, or they were sent on, there is nothing left to save: it was saved first, and is held.
+  if (!steps.finish.waiting && !steps.sign.waiting && !progress.signed && keepsNote && !(await steps.save()))
     return stopped;
 
   // Whether a result still stands, from the answer to marking it read; null with no answer, or another refusal.

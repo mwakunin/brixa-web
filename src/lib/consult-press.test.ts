@@ -150,8 +150,10 @@ class Desk {
     const step = <Body, Done>(name: string, write: (body: Body) => Done) => ({ waiting: visit.waiting<Body>(name), press: (body: Body) => visit.send(name, body, write) });
     const steps: ConsultSteps = {
       save: async () => {
-        if (visit.waiting("finish"))
-          visit.broken.push("saved the note, with no answer yet to sending the patient on");
+        for (const step of ["sign", "finish"]) {
+          if (visit.waiting(step))
+            visit.broken.push(`saved the note, with no answer yet to ${step}`);
+        }
         return visit.outcome() === "ok";
       },
       read: step("read", ({ resultId }: { resultId: string }) => {
