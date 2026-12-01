@@ -337,6 +337,42 @@ export function withoutEnded(list: Worklist | undefined, ended: Ended): Worklist
   return list && { ...list, prepared: list.prepared.filter(dispense => !ended.dispenses.has(dispense.id)) };
 }
 
+/** What was answered here, and when the list had last been read then. */
+export interface Answered { answer: Dispense; since: number }
+
+/** The answers the list has not been read since: it is read again after each, and has them once that read is in. */
+export function answersSince(answers: readonly Answered[], readAt: number): Dispense[] {
+  return answers.filter(one => one.since === readAt).map(one => one.answer);
+}
+
+/** The list with one answer in it. */
+function withAnswer(list: Worklist, answer: Dispense): Worklist {
+  const lineOf = new Map(answer.lines.map(line => [line.orderItemId, line]));
+  const rest = list.prepared.filter(dispense => dispense.id !== answer.id);
+  return {
+    ...list,
+    prepared: answer.status === "prepared" ? [...rest, list.prepared.find(dispense => dispense.id === answer.id) ?? answer] : rest,
+    waiting: list.waiting.map((waiting) => {
+      if (waiting.orderId !== answer.orderId)
+        return waiting;
+      const medicines = waiting.medicines
+        .filter(medicine => !(answer.status === "handed_over" && lineOf.get(medicine.orderItemId)?.completes))
+        .map(medicine => (lineOf.has(medicine.orderItemId) ? { ...medicine, prepared: answer.status === "prepared", stockFlag: null } : medicine));
+      return { ...waiting, medicines };
+    }).filter(waiting => waiting.medicines.length > 0),
+  };
+}
+
+/**
+ * The list with what was answered here since it was read, in turn, so that
+ * what was prepared, handed over or cancelled is where it now belongs, though
+ * the read that would say so fails: whoever pressed it may be with another
+ * patient by then, with no other way to it.
+ */
+export function withAnswers(list: Worklist | undefined, answers: readonly Dispense[]): Worklist | undefined {
+  return list && answers.reduce(withAnswer, list);
+}
+
 /** A prescription, without what was marked not supplied from here. */
 export function stillToGive<One extends Pick<Prescription, "medicines">>(prescription: One, ended: Ended): One {
   return { ...prescription, medicines: prescription.medicines.filter(medicine => !ended.medicines.has(medicine.orderItemId)) };

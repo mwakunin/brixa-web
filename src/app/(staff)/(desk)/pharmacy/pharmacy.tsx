@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import type { Dispense, Drafts, Ended, MedicineDraft, Waiting, Worklist } from "@/lib/pharmacy";
+import type { Answered, Dispense, Drafts, Ended, MedicineDraft, Waiting, Worklist } from "@/lib/pharmacy";
 
 import { PatientHead, Shell, Work } from "@/components/desk-panel";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -13,7 +13,7 @@ import { pharmacyWorklistKey, usePharmacyWorklist } from "@/hooks/use-pharmacy";
 import { useAwaitedAmong } from "@/hooks/use-repeat-safe";
 import { apiNow } from "@/lib/api/clock";
 import { failureText } from "@/lib/api/refusal";
-import { draftsAfter, handedOverWords, nextToFill, nothingEnded, restWords, toFill, withoutEnded } from "@/lib/pharmacy";
+import { answersSince, draftsAfter, handedOverWords, nextToFill, nothingEnded, restWords, toFill, withAnswers, withoutEnded } from "@/lib/pharmacy";
 import { pressEnded, pressing, type PressedWork, pressSeen } from "@/lib/pharmacy-press";
 import { waitingWords } from "@/lib/triage";
 import { en } from "@/strings/en";
@@ -57,7 +57,12 @@ export function PharmacyDesk() {
   const worklist = usePharmacyWorklist();
   // What was dealt with from here: ids alone, off the list and the prescription from the answer on.
   const [ended, setEnded] = useState<Ended>(nothingEnded);
-  const list = useMemo(() => withoutEnded(worklist.data, ended), [worklist.data, ended]);
+  // What was answered here, in the list until it is read again.
+  const [answers, setAnswers] = useState<Answered[]>([]);
+  const list = useMemo(
+    () => withAnswers(withoutEnded(worklist.data, ended), answersSince(answers, worklist.dataUpdatedAt)),
+    [worklist.data, worklist.dataUpdatedAt, ended, answers],
+  );
   const [chosen, setChosen] = useState<Chosen | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Drafts>>({});
   // Why a preparation is cancelled, as typed, by dispense.
@@ -121,7 +126,13 @@ export function PharmacyDesk() {
     setDrafts(known => ({ ...known, [orderId]: { ...known[orderId], [orderItemId]: { ...known[orderId]?.[orderItemId], ...change } } }));
   }
 
+  function answered(answer: Dispense) {
+    const since = queryClient.getQueryState(pharmacyWorklistKey)?.dataUpdatedAt ?? 0;
+    setAnswers(known => [...known.filter(one => one.since === since), { answer, since }]);
+  }
+
   function prepared(opened: Opened, dispense: Dispense) {
+    answered(dispense);
     setDrafts(known => ({ ...known, [opened.orderId]: draftsAfter(known[opened.orderId] ?? {}, dispense) }));
     // Answered after the pharmacy turned to another: it is in Ready to hand over, and what is shown stays.
     if (chosenNow.current === fillKey(opened)) {
@@ -139,6 +150,7 @@ export function PharmacyDesk() {
   function done(kind: "handed_over" | "cancelled", dispense: Dispense) {
     setReasons(known => ({ ...known, [dispense.id]: null }));
     setEnded(known => ({ ...known, dispenses: new Set([...known.dispenses, dispense.id]) }));
+    answered(dispense);
     if (chosenNow.current === dispenseKey(dispense))
       choose({ kind, dispense });
   }

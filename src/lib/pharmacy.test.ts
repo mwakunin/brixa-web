@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Dispense, Drafts, Medicine, MedicineDraft, Prescription, Product, Waiting, Worklist } from "./pharmacy";
 
 import { ApiError } from "./api/refusal";
-import { batchGone, batchLine, choosing, directions, draftsAfter, emptyMedicine, flagged, givable, handedOverWords, nextToFill, notSuppliedBody, owedOf, pharmacyRefusal, productChosen, productsShown, quantityShown, reasonTyped, refusedAt, restWords, shownEarly, spansBatches, stillToGive, toFill, toGiveLabel, toGiveWords, toPrepare, unitsOf, whenWords, withoutEnded } from "./pharmacy";
+import { answersSince, batchGone, batchLine, choosing, directions, draftsAfter, emptyMedicine, flagged, givable, handedOverWords, nextToFill, notSuppliedBody, owedOf, pharmacyRefusal, productChosen, productsShown, quantityShown, reasonTyped, refusedAt, restWords, shownEarly, spansBatches, stillToGive, toFill, toGiveLabel, toGiveWords, toPrepare, unitsOf, whenWords, withAnswers, withoutEnded } from "./pharmacy";
 
 const product = (code: string, onHand = 100, over: Partial<Product> = {}): Product => ({ stockItemId: `s-${code}`, code, name: code, baseUnit: "tablet", unitPriceCents: 250, onHand, batches: onHand > 0 ? [{ batchId: `b-${code}`, batchNumber: `B-${code}`, expiresOn: "2027-08-31", onHand }] : [], ...over });
 const medicine = (over: Partial<Medicine> = {}): Medicine => ({
@@ -166,6 +166,56 @@ describe("what is dealt with here", () => {
     const of = prescription(medicine(), medicine({ orderItemId: "m-2" }));
     expect(stillToGive(of, ended).medicines.map(one => one.orderItemId)).toEqual(["m-2"]);
     expect(stillToGive(prescription(medicine()), ended).medicines).toEqual([]);
+  });
+});
+
+describe("what was answered here since the list was read", () => {
+  const waiting = (orderId: string, ...medicines: Partial<Medicine>[]) => ({ orderId, medicines: medicines.map(one => medicine(one)) });
+  const list = (of: unknown[], ...prepared: string[]) => ({ waiting: of, prepared: prepared.map(id => ({ id })), stockIn: null }) as unknown as Worklist;
+  const answer = (status: Dispense["status"], ...lines: { orderItemId: string; completes?: boolean }[]) => ({ id: "d-1", status, orderId: "o-1", lines: lines.map(line => ({ completes: true, ...line })) }) as unknown as Dispense;
+  const preparedOf = (found: Worklist | undefined) => found?.prepared.map(dispense => dispense.id);
+  const medicinesOf = (found: Worklist | undefined) => found?.waiting.map(one => [one.orderId, one.medicines.map(known => [known.orderItemId, known.prepared])]);
+  const two = waiting("o-1", { orderItemId: "a", stockFlag: "low" }, { orderItemId: "b" });
+  const other = waiting("o-2", { orderItemId: "c" });
+
+  it("has what was prepared ready to hand over, and no longer to prepare, once", () => {
+    const found = withAnswers(list([two, other]), [answer("prepared", { orderItemId: "a" })]);
+    expect(preparedOf(found)).toEqual(["d-1"]);
+    expect(medicinesOf(found)).toEqual([["o-1", [["a", true], ["b", false]]], ["o-2", [["c", false]]]]);
+    expect(found?.waiting[0].medicines[0].stockFlag).toBeNull();
+    // A read that has it already has it as it is.
+    expect(preparedOf(withAnswers(list([two], "d-1"), [answer("prepared", { orderItemId: "a" })]))).toEqual(["d-1"]);
+  });
+
+  it("has what was cancelled to prepare again, and no longer to hand over", () => {
+    const found = withAnswers(list([waiting("o-1", { orderItemId: "a", prepared: true }, { orderItemId: "b", prepared: true })], "d-1", "d-2"), [answer("cancelled", { orderItemId: "a" })]);
+    expect([preparedOf(found), medicinesOf(found)]).toEqual([["d-2"], [["o-1", [["a", false], ["b", true]]]]]);
+  });
+
+  it("has the rest of what was handed over to prepare, and what it finished on no list", () => {
+    const both = waiting("o-1", { orderItemId: "a", prepared: true }, { orderItemId: "b", prepared: true });
+    const part = withAnswers(list([both, other], "d-1"), [answer("handed_over", { orderItemId: "a" }, { orderItemId: "b", completes: false })]);
+    expect([preparedOf(part), medicinesOf(part)]).toEqual([[], [["o-1", [["b", false]]], ["o-2", [["c", false]]]]]);
+    const all = withAnswers(list([both, other], "d-1"), [answer("handed_over", { orderItemId: "a" }, { orderItemId: "b" })]);
+    expect(medicinesOf(all)).toEqual([["o-2", [["c", false]]]]);
+  });
+
+  it("takes each answer in turn", () => {
+    const answers = [answer("prepared", { orderItemId: "a" }), answer("cancelled", { orderItemId: "a" })];
+    expect([preparedOf(withAnswers(list([two]), answers)), medicinesOf(withAnswers(list([two]), answers))]).toEqual([[], [["o-1", [["a", false], ["b", false]]]]]);
+  });
+
+  it("changes nothing of a list with none, or not read yet", () => {
+    const known = list([two], "d-2");
+    expect(withAnswers(known, [])).toEqual(known);
+    expect(withAnswers(undefined, [answer("prepared", { orderItemId: "a" })])).toBeUndefined();
+  });
+
+  it("keeps an answer only until the list is read again", () => {
+    const first = { answer: answer("prepared", { orderItemId: "a" }), since: 100 };
+    const second = { answer: answer("cancelled", { orderItemId: "a" }), since: 200 };
+    expect(answersSince([first, second], 200)).toEqual([second.answer]);
+    expect(answersSince([first], 101)).toEqual([]);
   });
 });
 

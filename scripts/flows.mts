@@ -3210,6 +3210,9 @@ const pharmacyFlow: Flow = {
     });
     const oneKeyTwice = (keys: string[]) => [keys.length, keys[0] !== "" && keys[0] === keys[1]];
 
+    /** The writes sent on from here: one still under way when a step fails may yet be done, so the clean-up waits for it. */
+    const underWay: Promise<unknown>[] = [];
+
     /** Loses the answer to the next write to `pattern`, which the API does: gives the function that ends it. */
     async function loseAnswer(pattern: RegExp): Promise<() => Promise<void>> {
       const call = (url: URL) => pattern.test(url.pathname);
@@ -3218,7 +3221,9 @@ const pharmacyFlow: Flow = {
         if (route.request().method() !== "POST" || lost)
           return route.continue();
         lost = true;
-        const answered = await route.fetch();
+        const fetched = route.fetch();
+        underWay.push(fetched);
+        const answered = await fetched;
         if (!answered.ok())
           return route.fulfill({ response: answered });
         await route.abort("connectionreset");
@@ -3603,6 +3608,7 @@ const pharmacyFlow: Flow = {
       await done(`Handed over to ${fifth}`).waitFor();
       await unread.waitFor();
       expect("a way to hand it over again", await handOver.count(), 0);
+      await work.getByRole("listitem").filter({ hasText: fifth }).filter({ hasText: "2 medicines" }).waitFor();
       await page.unroute(listCall);
       await work.getByRole("button", { name: "Try again", exact: true }).click();
       await unread.waitFor({ state: "detached" });
@@ -3622,6 +3628,7 @@ const pharmacyFlow: Flow = {
       await done(`Cancelled: what was prepared for ${fifth}`).waitFor();
       await unread.waitFor();
       expect("a way to hand over what was cancelled", await handOver.count(), 0);
+      await work.getByRole("listitem").filter({ hasText: fifth }).filter({ hasText: "2 medicines" }).waitFor();
       await page.unroute(listCall);
       await work.getByRole("button", { name: "Try again", exact: true }).click();
       await unread.waitFor({ state: "detached" });
@@ -3696,10 +3703,19 @@ const pharmacyFlow: Flow = {
       await panel.getByRole("button", { name: "Prepare 6 tablets" }).click();
       await openFourth();
       const read = opened.length;
+      // The list cannot be read again: what was prepared is ready to hand over all the same.
+      const listCall = (url: URL) => url.pathname === "/pharmacy/worklist";
+      await page.route(listCall, route => route.abort("connectionfailed"));
       await release();
-      await work.getByRole("button", { name: `Hand over to ${third}`, exact: true }).waitFor();
+      const handOver = work.getByRole("button", { name: `Hand over to ${third}`, exact: true });
+      await handOver.waitFor();
+      await page.getByRole("alert").filter({ hasText: "The pharmacy's work could not be read" }).waitFor();
       expect("who is shown", await heading(page).textContent(), fourth);
       expect("prescriptions read since", opened.length - read, 0);
+      expect("a way to prepare it again", await work.getByRole("button", { name: `Open the prescription for ${third}` }).count(), 0);
+      await handOver.click();
+      await showsBatches((await preparedNow(2))[0]!);
+      await page.unroute(listCall);
       for (const dispense of await preparedNow(2))
         await ok("cancelling it at another desk", context.request.post(`${API_URL}/dispenses/${dispense.id}/cancel`, { headers: as(), data: { reason: "Prepared by pnpm flows" } }));
       // Prepared, it is begun again from nothing.
@@ -3877,6 +3893,7 @@ const pharmacyFlow: Flow = {
 
     // What is left, each part by those who can clear it, so one that cannot sign in, or one that fails, stops no other.
     await step("what is still prepared is cancelled", async () => {
+      await Promise.allSettled(underWay);
       await each(pharmacistIn ? orders.keys() : [], async (index) => {
         await each(await preparedNow(index), dispense =>
           ok("cancelling what is prepared", context.request.post(`${API_URL}/dispenses/${dispense.id}/cancel`, { headers: as(), data: { reason: "Prepared by pnpm flows" } })));
