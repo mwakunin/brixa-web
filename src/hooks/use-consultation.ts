@@ -36,7 +36,7 @@ export function useConsultation(encounterId: string) {
 
 /**
  * Puts what a write gave back into the consultation already read, so the screen shows it without another audited read,
- * and into one being read, which may not have it yet. Made twice, a change must do no more than once.
+ * and into one being read, which may not have it yet, or may be newer: `change` is one of `consult-answers.ts`.
  */
 export function changeConsultation(queryClient: QueryClient, encounterId: string, change: (known: Consultation) => Consultation): void {
   kept.changed(encounterId, change);

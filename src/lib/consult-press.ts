@@ -103,7 +103,7 @@ export interface ConsultSteps {
 /** What a write answered, for the consultation on the screen to show without another audited read. */
 export interface ConsultAnswers {
   placed: (order: Order) => void;
-  recorded: (order: Order) => void;
+  recorded: (order: Order, itemId: string) => void;
   signed: (note: Note) => void;
   /** The doctor's own draft as the API has it now. */
   draftNote: () => Note | null;
@@ -199,7 +199,7 @@ export async function pressConsult(
     const ended = await steps.record.press({ itemId });
     if (ended.kind !== "done")
       return stopped;
-    answers.recorded(ended.result);
+    answers.recorded(ended.result, itemId);
     advance(known => ({ toRecord: known.toRecord.filter(id => id !== itemId), recorded: known.recorded + 1 }));
   }
   if (prescription) {

@@ -169,6 +169,7 @@ class Desk {
         return structuredClone(visit.order("service", body.items.length));
       }),
       record: step("record", ({ itemId }: { itemId: string }) => {
+        visit.acted("recorded a procedure");
         const order = visit.orders.find(placed => placed.items.some(item => item.id === itemId))!;
         const item = order.items.find(item => item.id === itemId)!;
         if (item.status !== "ordered")
@@ -184,6 +185,7 @@ class Desk {
         return placed;
       }),
       sign: step("sign", ({ noteId }: { noteId: string }) => {
+        visit.acted("signed the note");
         if (visit.note === "signed" || noteId !== "n")
           visit.broken.push(`signed ${noteId}, with the note ${visit.note}`);
         visit.note = "signed";
@@ -225,7 +227,7 @@ class Desk {
 }
 
 describe("whatever answers are lost, dropped or refused, in whatever order", () => {
-  it("a patient can always be sent on, once, with each thing done once, and nothing done before each result on the screen was asked about and stood", async () => {
+  it("a patient can always be sent on, once, with each thing done once, and nothing ordered, recorded, prescribed or signed, nor they sent on, before each result on the screen was asked about and stood", async () => {
     for (let seed = 1; seed <= 3_000; seed++) {
       const next = numbers(seed);
       const chance = (of: number) => next() < of;

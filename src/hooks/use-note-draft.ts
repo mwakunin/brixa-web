@@ -9,6 +9,7 @@ import { changeConsultation } from "@/hooks/use-consultation";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { ANSWER_WAIT_MS, IDEMPOTENCY_HEADER, inTurn, noAnswer, toSend } from "@/lib/api/repeat-safe";
+import { withNote } from "@/lib/consult-answers";
 import { draftFrom, hasWords, noteBody, sameNote } from "@/lib/consultation";
 
 /** How long after the typing pauses the draft is saved, and how soon a save with no answer is tried again. */
@@ -45,10 +46,6 @@ export type NoteSaving
   = | { kind: "saved"; at: string | null }
     | { kind: "saving" }
     | { kind: "unsaved"; why: string; noAnswer: boolean };
-
-function upsert(notes: readonly Note[], note: Note): Note[] {
-  return notes.some(known => known.id === note.id) ? notes.map(known => (known.id === note.id ? note : known)) : [...notes, note];
-}
 
 /**
  * Saves the doctor's draft note as they type: the first save makes the draft
@@ -106,7 +103,7 @@ export function useNoteDraft({ encounterId, saved, start, draft }: {
           pendingCreates.delete(encounterId);
           const made = note;
           savedNow.current = made;
-          changeConsultation(queryClient, encounterId, known => ({ ...known, notes: upsert(known.notes, made) }));
+          changeConsultation(queryClient, encounterId, known => withNote(known, made));
         }
         // A replacement still awaiting its answer goes first, as it was sent; then the words typed now, if they differ.
         for (let round = 0; round < 2; round++) {
@@ -127,7 +124,7 @@ export function useNoteDraft({ encounterId, saved, start, draft }: {
           pendingReplacements.delete(id);
           const replaced = note;
           savedNow.current = replaced;
-          changeConsultation(queryClient, encounterId, known => ({ ...known, notes: upsert(known.notes, replaced) }));
+          changeConsultation(queryClient, encounterId, known => withNote(known, replaced));
         }
         setStatus({ kind: "saved", at: note.updatedAt });
         return { note, saved: true };

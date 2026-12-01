@@ -2826,12 +2826,15 @@ const resultsFlow: Flow = {
       await page.route(readCall, async (route) => {
         if (route.request().method() !== "GET")
           return route.continue();
-        const response = await route.fetch();
-        wasRead();
+        const response = await route.fetch().finally(wasRead);
         await held;
         await route.fulfill({ response });
       });
-      await results.getByRole("button", { name: "Check for results" }).click();
+      // Bounded, so a check that reads nothing fails here, and the clean-up runs.
+      await Promise.all([
+        page.waitForRequest(made => made.method() === "GET" && readCall(new URL(made.url())), { timeout: 15_000 }),
+        results.getByRole("button", { name: "Check for results" }).click(),
+      ]);
       await readMade;
       await page.getByLabel("Diagnosis", { exact: true }).fill("malaria");
       await page.getByRole("list", { name: "Diagnoses found" }).getByRole("button", { name: "Malaria due to Plasmodium falciparum, unspecified" }).click();

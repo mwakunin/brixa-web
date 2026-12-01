@@ -16,6 +16,7 @@ import { changeConsultation } from "@/hooks/use-consultation";
 import { useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { allergiesKey } from "@/hooks/use-triage";
 import { api } from "@/lib/api/client";
+import { withAllergy } from "@/lib/consult-answers";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
 import { cn } from "@/lib/utils";
@@ -69,8 +70,7 @@ export function AllergyForm({ patientId, encounterId, allergy, onChange, onDone,
     if (ended.kind !== "done")
       return;
     const allergy = ended.result;
-    // A standing "none known" gives way to the allergy found, as the API records it.
-    changeConsultation(queryClient, encounterId, known => ({ ...known, allergies: [...known.allergies.filter(standing => standing.category !== "none_known" && standing.id !== allergy.id), allergy] }));
+    changeConsultation(queryClient, encounterId, known => withAllergy(known, allergy));
     void queryClient.invalidateQueries({ queryKey: allergiesKey(patientId) });
     onDone();
   }

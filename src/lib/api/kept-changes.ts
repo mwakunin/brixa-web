@@ -2,8 +2,9 @@
  * Keeps what writes changed in place while a read of the same record was
  * under way. The read may have been made before them, so its answer alone
  * would take them off the screen: an order just placed, which the doctor
- * would place again. Each change is made again on the answer, so a change
- * must do nothing to a record that has it already.
+ * would place again. Each change is made again on the answer, which may
+ * have been made after it: so a change must do nothing to a record that has
+ * it already, and undo nothing newer (`consult-answers.ts`).
  */
 export function keptChanges<Read>() {
   type Change = (known: Read) => Read;

@@ -20,6 +20,7 @@ import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { apiNow } from "@/lib/api/clock";
 import { IDEMPOTENCY_HEADER, READY, sentIn, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
+import { withDiagnosis, withMain, withNewDiagnosis, withOrder, withRecorded, withSigned } from "@/lib/consult-answers";
 import { finishShown, pressConsult, readShown, type Step } from "@/lib/consult-press";
 import {
   allergicCodes,
@@ -254,9 +255,9 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
         { send, draft, shown: consultation.results, prescription, entryId: entry.entryId, keepsNote: hasWords(note) || mine !== null, noteToSign },
         { save: async () => (await saving.flush()) !== null, read: step(read), order: step(order), procedures: step(procedures), record: step(record), prescribe: step(prescribe), sign: step(sign), finish: step(finish) },
         {
-          placed: placed => changeConsultation(queryClient, encounterId, known => ({ ...known, orders: withOrder(known.orders, placed) })),
-          recorded: done => changeConsultation(queryClient, encounterId, known => ({ ...known, orders: known.orders.map(placed => (placed.id === done.id ? done : placed)) })),
-          signed: signed => changeConsultation(queryClient, encounterId, known => ({ ...known, notes: known.notes.map(known => (known.id === signed.id ? signed : known)) })),
+          placed: placed => changeConsultation(queryClient, encounterId, known => withOrder(known, placed)),
+          recorded: (answered, itemId) => changeConsultation(queryClient, encounterId, known => withRecorded(known, answered, itemId)),
+          signed: signed => changeConsultation(queryClient, encounterId, known => withSigned(known, signed)),
           draftNote: () => myDraft(queryClient.getQueryData<Consultation>(consultationKey(encounterId))?.notes ?? [], facility.membershipId),
         },
         setDraft,
@@ -545,37 +546,19 @@ function Diagnoses({ encounterId, diagnoses }: { encounterId: string; diagnoses:
   // row is gone, so the change's Try again, or its refusal, shows here instead, and the other rows are never held for good.
   const mainRowGone = mainFor !== null && !standing.some(diagnosis => diagnosis.id === mainFor);
 
-  /**
-   * Shows a diagnosis as the API answered. Only adding one or making one the main one changes which is main: a
-   * confirmation or a ruling out answers with the rank it found, which a main change sent meanwhile may have changed.
-   */
-  function put(diagnosis: Diagnosis, ranks: boolean) {
-    changeConsultation(queryClient, encounterId, known => {
-      const cached = known.diagnoses.find(shown => shown.id === diagnosis.id);
-      // A main change's answer moves the rank alone: one replayed after no answer predates what the screen shows since,
-      // a ruling out included, and one for a diagnosis since ruled out demotes nothing, as the read that showed it ruled
-      // out showed the main one too. Any other answer is the diagnosis as it now stands, at the rank shown.
-      const current = !cached ? diagnosis : ranks ? { ...cached, rank: diagnosis.rank } : { ...diagnosis, rank: cached.rank };
-      return {
-        ...known,
-        diagnoses: [
-          ...known.diagnoses.filter(known => known.id !== diagnosis.id).map(known => (ranks && current.rank === "principal" && current.endedAt === null && known.rank === "principal" ? { ...known, rank: "secondary" as const } : known)),
-          current,
-        ].sort((a, b) => Number(a.endedAt !== null) - Number(b.endedAt !== null) || Number(a.rank !== "principal") - Number(b.rank !== "principal")),
-      };
-    });
-  }
+  /** Shows a diagnosis as the API answered. */
+  const put = (change: (known: Consultation) => Consultation) => changeConsultation(queryClient, encounterId, change);
 
   async function makeMain(diagnosisId: string) {
     const ended = await principal.press({ diagnosisId });
     if (ended.kind === "done")
-      put(ended.result, true);
+      put(known => withMain(known, ended.result));
   }
 
   async function pick(code: string) {
     const ended = await add.press(waiting?.body ?? { code, certainty: "provisional", ...(standing.length === 0 ? { principal: true } : {}) });
     if (ended.kind === "done") {
-      put(ended.result, true);
+      put(known => withNewDiagnosis(known, ended.result));
       setFind("");
     }
   }
@@ -615,7 +598,7 @@ function Diagnoses({ encounterId, diagnoses }: { encounterId: string; diagnoses:
           main={mainFor === diagnosis.id ? principal.state : READY}
           mainHeld={principal.state.kind === "sending" || (changing !== null && changing.body.diagnosisId !== diagnosis.id)}
           onMakeMain={() => void makeMain(diagnosis.id)}
-          onChanged={changed => put(changed, false)}
+          onChanged={changed => put(known => withDiagnosis(known, changed))}
         />
       ))}
       {ended.length > 0 && <p className="text-sm text-muted-foreground">{words.ruledOut(ended.map(diagnosis => diagnosis.title).join(", "))}</p>}
@@ -670,15 +653,6 @@ function DiagnosisRow({ diagnosis, main, mainHeld, onMakeMain, onChanged }: {
   );
 }
 
-/**
- * The visit's orders with one a write answered. One already there came with a read since, its answer replayed after
- * none came, and the read is the newer: it stays as read, and is never shown twice.
- */
-function withOrder(orders: Order[], placed: Order): Order[] {
-  return orders.some(known => known.id === placed.id) ? orders : [...orders, placed];
-}
-
-/** A test or a procedure picked, with its price, until the main button sends it. */
 function Picked({ one, onRemove }: { one: Orderable; onRemove: () => void }) {
   return (
     <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3.5 py-1">

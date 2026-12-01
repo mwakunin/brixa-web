@@ -15,7 +15,7 @@ import { api } from "@/lib/api/client";
 import { apiNow, apiTime } from "@/lib/api/clock";
 import { unwrap } from "@/lib/api/refusal";
 import { type WriteState } from "@/lib/api/repeat-safe";
-import { businessDate, clockTime } from "@/lib/dates";
+import { clockTime } from "@/lib/dates";
 import { documentFailureText, documentTab, openDocument } from "@/lib/documents";
 import { callDayShown, labRefusalText, valueWords, withDay } from "@/lib/lab";
 import { ageWords } from "@/lib/triage";
