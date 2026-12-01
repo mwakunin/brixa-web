@@ -14,6 +14,7 @@ import { useAwaitedAmong } from "@/hooks/use-repeat-safe";
 import { apiNow } from "@/lib/api/clock";
 import { failureText } from "@/lib/api/refusal";
 import { draftsAfter, handedOverWords, nextToFill, nothingEnded, restWords, toFill, withoutEnded } from "@/lib/pharmacy";
+import { pressEnded, pressing, type PressedWork, pressSeen } from "@/lib/pharmacy-press";
 import { waitingWords } from "@/lib/triage";
 import { en } from "@/strings/en";
 
@@ -61,12 +62,12 @@ export function PharmacyDesk() {
   const [drafts, setDrafts] = useState<Record<string, Drafts>>({});
   // Why a preparation is cancelled, as typed, by dispense.
   const [reasons, setReasons] = useState<Record<string, string | null>>({});
-  // What was marked not supplied from here, by prescription, until the pharmacy turns to another.
+  // What was marked not supplied from here, by prescription, until it was seen: once the pharmacy turns from it to another.
   const [marked, setMarked] = useState<Record<string, string[]>>({});
   const [justPrepared, setJustPrepared] = useState<string | null>(null);
-  // The work pressed here: while an answer is missing it stays within reach, though the list may no longer have it.
-  const [pressedWork, setPressedWork] = useState<Record<string, Pressable>>({});
-  const awaited = useAwaitedAmong(Object.values(pressedWork).flatMap(actionsOf));
+  // The work pressed here, within reach until what came of it was seen (`lib/pharmacy-press.ts`).
+  const [pressedWork, setPressedWork] = useState<PressedWork<Pressable>>({});
+  const awaited = useAwaitedAmong(Object.values(pressedWork).flatMap(({ work }) => actionsOf(work)));
   // What is chosen now, for an answer that comes after the pharmacy turned to another.
   const key = chosen ? keyOf(chosen) : null;
   const chosenNow = useRef<string | null>(null);
@@ -86,7 +87,8 @@ export function PharmacyDesk() {
   }
 
   function choose(next: Chosen) {
-    setMarked({});
+    if (chosen?.kind === "fill")
+      setMarked(known => ({ ...known, [chosen.opened.orderId]: [] }));
     setJustPrepared(null);
     show(next);
   }
@@ -100,16 +102,18 @@ export function PharmacyDesk() {
   }
 
   function pressed(work: Pressable) {
-    setPressedWork(known => ({ ...known, [keyOf(work)]: work }));
+    setPressedWork(known => pressing(known, keyOf(work), work));
   }
 
-  /**
-   * A press on this work ended, and the list is read again. Done, it need not be kept within reach. Refused, it is: its
-   * refusal may have come while the pharmacy was with another patient, and is kept only while the work is watched here.
-   */
-  function ending(at: string, done: boolean) {
-    if (done)
-      setPressedWork(known => Object.fromEntries(Object.entries(known).filter(([key]) => key !== at)));
+  /** The panel of this work is shown, and watches it itself from now on: a refusal on it is seen there. */
+  function seen(at: string) {
+    setPressedWork(known => pressSeen(known, at));
+  }
+
+  /** A press on this work ended, and the list is read again, whatever came of it. */
+  function ending(at: string, outcome: "done" | "refused" | "no_answer") {
+    const looking = chosenNow.current === at;
+    setPressedWork(known => pressEnded(known, at, outcome, looking));
     readAgain();
   }
 
@@ -140,7 +144,8 @@ export function PharmacyDesk() {
   }
 
   const listed = new Set([...(list?.waiting.filter(toFill).map(fillKey) ?? []), ...(list?.prepared.map(dispenseKey) ?? [])]);
-  const unanswered = Object.entries(pressedWork).filter(([at, work]) => !listed.has(at) && actionsOf(work).some(name => awaited.includes(name)));
+  const unanswered = Object.entries(pressedWork).flatMap(([at, { work }]): [string, Pressable][] => (!listed.has(at) && actionsOf(work).some(name => awaited.includes(name)) ? [[at, work]] : []));
+  const notDone = Object.entries(pressedWork).flatMap(([at, { work, refused }]): [string, Pressable][] => (refused ? [[at, work]] : []));
   const shown = chosen?.kind === "dispense" ? list?.prepared.find(dispense => dispense.id === chosen.dispense.id) ?? chosen.dispense : null;
 
   return (
@@ -153,6 +158,7 @@ export function PharmacyDesk() {
         onOpen={open}
         onChoose={choose}
         unanswered={unanswered}
+        notDone={notDone}
       />
       {chosen === null
         ? (
@@ -172,8 +178,9 @@ export function PharmacyDesk() {
                 drafts={drafts[chosen.opened.orderId] ?? {}}
                 setDraft={(orderItemId, change) => setDraft(chosen.opened.orderId, orderItemId, change)}
                 marked={marked[chosen.opened.orderId] ?? []}
+                onShown={() => seen(fillKey(chosen.opened))}
                 onPress={() => pressed(chosen)}
-                onPressed={done => ending(fillKey(chosen.opened), done)}
+                onPressed={outcome => ending(fillKey(chosen.opened), outcome)}
                 onPrepared={dispense => prepared(chosen.opened, dispense)}
                 onMarked={(medicine, orderItemId) => notSupplied(chosen.opened, medicine, orderItemId)}
                 next={nextToFill(list, chosen.opened.orderId)}
@@ -189,8 +196,9 @@ export function PharmacyDesk() {
                   gone={ended.dispenses.has(shown.id) || listedOnce.has(shown.id) && list !== undefined && !list.prepared.some(dispense => dispense.id === shown.id)}
                   reason={reasons[shown.id] ?? null}
                   setReason={reason => setReasons(known => ({ ...known, [shown.id]: reason }))}
+                  onShown={() => seen(dispenseKey(shown))}
                   onPress={() => pressed({ kind: "dispense", dispense: shown })}
-                  onPressed={done => ending(dispenseKey(shown), done)}
+                  onPressed={outcome => ending(dispenseKey(shown), outcome)}
                   onHandedOver={dispense => done("handed_over", dispense)}
                   onCancelled={dispense => done("cancelled", dispense)}
                   next={nextToFill(list, shown.orderId)}
@@ -232,7 +240,7 @@ function DonePanel({ chosen, next, onOpen }: { chosen: Chosen; next: Waiting | n
 }
 
 /** The pharmacy's work: to prepare, and ready to hand over, each row opening its work on the right. */
-function PharmacyWork({ list, chosenKey, failure, onRetry, onOpen, onChoose, unanswered }: {
+function PharmacyWork({ list, chosenKey, failure, onRetry, onOpen, onChoose, unanswered, notDone }: {
   list: Worklist | undefined;
   chosenKey: string | null;
   failure: unknown;
@@ -240,6 +248,8 @@ function PharmacyWork({ list, chosenKey, failure, onRetry, onOpen, onChoose, una
   onOpen: (opened: Opened) => void;
   onChoose: (chosen: Chosen) => void;
   unanswered: [string, Pressable][];
+  /** Refused while the pharmacy was with another patient, and not seen yet. */
+  notDone: [string, Pressable][];
 }) {
   const now = apiNow();
   const toPrepare = list?.waiting.filter(toFill) ?? [];
@@ -248,24 +258,8 @@ function PharmacyWork({ list, chosenKey, failure, onRetry, onOpen, onChoose, una
       {list
         ? (
             <>
-              {unanswered.length > 0 && (
-                <Part title={words.noAnswerYet} count={unanswered.length}>
-                  {unanswered.map(([key, work]) => {
-                    const { number, patient } = work.kind === "fill" ? work.opened : work.dispense;
-                    return (
-                      <Row
-                        key={key}
-                        chosen={chosenKey === key}
-                        name={patient.name}
-                        line={number}
-                        action={words.open}
-                        actionLabel={words.openWaiting(patient.name)}
-                        onChoose={() => onChoose(work)}
-                      />
-                    );
-                  })}
-                </Part>
-              )}
+              <Kept title={words.notDone} kept={notDone} chosenKey={chosenKey} actionLabel={words.openNotDone} onChoose={onChoose} />
+              <Kept title={words.noAnswerYet} kept={unanswered} chosenKey={chosenKey} actionLabel={words.openWaiting} onChoose={onChoose} />
               <Part title={words.toPrepare} count={toPrepare.length}>
                 {toPrepare.map(waiting => (
                   <Row
@@ -304,5 +298,35 @@ function PharmacyWork({ list, chosenKey, failure, onRetry, onOpen, onChoose, una
         </Alert>
       )}
     </section>
+  );
+}
+
+/** Work kept within reach for what came of its press, when there is any. */
+function Kept({ title, kept, chosenKey, actionLabel, onChoose }: {
+  title: string;
+  kept: [string, Pressable][];
+  chosenKey: string | null;
+  actionLabel: (name: string) => string;
+  onChoose: (chosen: Chosen) => void;
+}) {
+  if (kept.length === 0)
+    return null;
+  return (
+    <Part title={title} count={kept.length}>
+      {kept.map(([key, work]) => {
+        const { number, patient } = work.kind === "fill" ? work.opened : work.dispense;
+        return (
+          <Row
+            key={key}
+            chosen={chosenKey === key}
+            name={patient.name}
+            line={number}
+            action={words.open}
+            actionLabel={actionLabel(patient.name)}
+            onChoose={() => onChoose(work)}
+          />
+        );
+      })}
+    </Part>
   );
 }

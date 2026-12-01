@@ -47,9 +47,20 @@ export function usePrescription(orderId: string) {
   });
 }
 
-/** Drops a prescription as it was read, once a press has changed it: opened again, it is never shown as it was before. */
-export function forgetPrescription(queryClient: QueryClient, orderId: string): void {
-  queryClient.removeQueries({ queryKey: prescriptionKey(orderId) });
+/**
+ * Drops a prescription as it was read, once a press has changed it: opened
+ * again, it is never shown as it was before. `leaving`: the panel that shows
+ * it pressed it, and gives way to another. Otherwise it was left before the
+ * answer came: a panel that shows it again since keeps it, and reads it again.
+ */
+export function forgetPrescription(queryClient: QueryClient, orderId: string, leaving: boolean): void {
+  const queryKey = prescriptionKey(orderId);
+  if (leaving) {
+    queryClient.removeQueries({ queryKey });
+    return;
+  }
+  queryClient.removeQueries({ queryKey, type: "inactive" });
+  void queryClient.refetchQueries({ queryKey, type: "active" });
 }
 
 /**

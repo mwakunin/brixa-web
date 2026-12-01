@@ -176,6 +176,11 @@ export function batchOf(product: Product, draft: MedicineDraft): Batch | null {
   return product.batches.find(batch => batch.batchId === draft.batchId) ?? null;
 }
 
+/** Whether the batch chosen is one the product no longer has: what was not chosen is never taken for it, so it is asked about again. */
+export function batchGone(product: Product, draft: MedicineDraft): boolean {
+  return Boolean(draft.batchId) && batchOf(product, draft) === null;
+}
+
 /** Whether the batch that expires first, with none chosen, does not hold all of a quantity: the API takes the rest from the next to expire. */
 export function spansBatches(product: Pick<Product, "batches">, draft: MedicineDraft, typed: string): boolean {
   const [first, next] = product.batches;
@@ -216,7 +221,7 @@ function wholeNumber(typed: string): number | null {
 // What a press prepares
 // ---------------------------------------------------------------------------
 
-export interface MedicineProblems { product?: string; quantity?: string; finishes?: string }
+export interface MedicineProblems { product?: string; quantity?: string; batch?: string; finishes?: string }
 
 /** One medicine as it is sent to be prepared, in words: shown while there is no answer, whatever the form says since. */
 export interface SaidLine { medicine: string; product: string; quantity: string }
@@ -258,6 +263,8 @@ export function toPrepare(prescription: Pick<Prescription, "medicines">, drafts:
       found.quantity = words.problems.quantity;
     else if (alike && quantity > owedOf(medicine))
       found.quantity = words.problems.more(unitsOf(owedOf(medicine), product.baseUnit));
+    if (batchGone(product, draft))
+      found.batch = words.problems.batch;
     if (!alike && draft.finishes === undefined)
       found.finishes = words.problems.finishes;
     if (quantity === null || Object.keys(found).length > 0) {
@@ -285,9 +292,12 @@ export function draftsAfter(drafts: Drafts, dispense: Pick<Dispense, "lines">): 
     .map(([orderItemId, draft]) => [orderItemId, draft.notNow ? { ...draft, notNow: false } : draft]));
 }
 
-/** Whether a problem is worth showing before the press: with what was typed, not with what nobody has filled in yet. */
+/** The problems worth showing before the press: with what was typed or chosen, not with what nobody has filled in yet. */
 export function shownEarly(problems: MedicineProblems | undefined, draft: MedicineDraft): MedicineProblems {
-  return problems?.quantity && draft.quantity?.trim() ? { quantity: problems.quantity } : {};
+  return {
+    ...(problems?.quantity && draft.quantity?.trim() ? { quantity: problems.quantity } : {}),
+    ...(problems?.batch ? { batch: problems.batch } : {}),
+  };
 }
 
 export type NotSupplied = { ok: true; body: NotSuppliedBody } | { ok: false; problems: { reason?: string; note?: string } };

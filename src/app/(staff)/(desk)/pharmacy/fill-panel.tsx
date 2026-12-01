@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import type { Dispense, Drafts, Ended, Medicine, MedicineDraft, MedicineProblems, PrepareBody, Prescription, Waiting } from "@/lib/pharmacy";
 import type { NotSuppliedSent, PrepareSent } from "@/lib/pharmacy-press";
@@ -45,7 +45,7 @@ export type Opened = Pick<Waiting, "orderId" | "number" | "patient">;
  * (`POST /order-items/{id}/not-supplied`). What the panel may do at any
  * moment is in `lib/pharmacy-press.ts`.
  */
-export function FillPanel({ opened, ended, drafts, setDraft, marked, onPress, onPressed, onPrepared, onMarked, next, onNext }: {
+export function FillPanel({ opened, ended, drafts, setDraft, marked, onShown, onPress, onPressed, onPrepared, onMarked, next, onNext }: {
   opened: Opened;
   /** What was dealt with from here, which a read may not have yet. */
   ended: Ended;
@@ -53,9 +53,10 @@ export function FillPanel({ opened, ended, drafts, setDraft, marked, onPress, on
   setDraft: (orderItemId: string, change: Partial<MedicineDraft>) => void;
   /** The medicines marked not supplied from here, latest last. */
   marked: string[];
+  /** The panel is on the screen, and watches its work. */
+  onShown: () => void;
   onPress: () => void;
-  /** A press ended: done, or refused, or with no answer. */
-  onPressed: (done: boolean) => void;
+  onPressed: (outcome: "done" | "refused" | "no_answer") => void;
   onPrepared: (dispense: Dispense) => void;
   onMarked: (medicine: string, orderItemId: string) => void;
   /** The prescription to prepare next, once nothing is left of this one. */
@@ -98,13 +99,18 @@ export function FillPanel({ opened, ended, drafts, setDraft, marked, onPress, on
   });
   const asSent = now.sent !== null && (noAnswer || again) ? now.sent : null;
 
-  // What a press was refused stays until something on the form is changed, or another press: the form may have moved by itself since.
-  const [changed, setChanged] = useState(false);
+  // What a press was refused stays until something on the form is changed, or that button is pressed again: the form may
+  // have moved by itself since. Pressing the other button does not bring it back.
+  const [changed, setChanged] = useState({ prepare: false, mark: false });
   const [pointed, setPointed] = useState(0);
   const [markProblems, setMarkProblems] = useState<Record<string, { reason?: string; note?: string }>>({});
 
   // The button that opened the panel is gone: the keyboard goes to whom it shows, or to what must be tried again.
-  useEffect(() => head.current?.focus(), []);
+  const shown = useEffectEvent(onShown);
+  useEffect(() => {
+    head.current?.focus();
+    shown();
+  }, []);
   useEffect(() => {
     if (noAnswer)
       main.current?.focus();
@@ -116,7 +122,7 @@ export function FillPanel({ opened, ended, drafts, setDraft, marked, onPress, on
   }, [pointed]);
 
   function change(orderItemId: string, draft: Partial<MedicineDraft>) {
-    setChanged(true);
+    setChanged({ prepare: true, mark: true });
     setMarkProblems(known => ({ ...known, [orderItemId]: {} }));
     setDraft(orderItemId, draft);
   }
@@ -135,21 +141,21 @@ export function FillPanel({ opened, ended, drafts, setDraft, marked, onPress, on
     if (looking.current)
       void read.refetch();
     else
-      forgetPrescription(queryClient, orderId);
+      forgetPrescription(queryClient, orderId, false);
   }
 
   async function pressPrepare(sent: PrepareSent) {
     onPress();
-    setChanged(false);
+    setChanged(known => ({ ...known, prepare: false }));
     setPointed(0);
     setAgain(waiting.prepare !== null);
     setPressing(true);
     const answer = await prepare.press(sent);
     // Pressed twice before the first was shown: it is the first one's.
-    if (answer.kind === "sending")
+    if (answer.kind === "sending" || answer.kind === "ready")
       return;
     if (answer.kind === "done") {
-      forgetPrescription(queryClient, orderId);
+      forgetPrescription(queryClient, orderId, looking.current);
       onPrepared(answer.result);
     }
     else {
@@ -157,16 +163,16 @@ export function FillPanel({ opened, ended, drafts, setDraft, marked, onPress, on
         readAgain();
       setPressing(false);
     }
-    onPressed(answer.kind === "done");
+    onPressed(answer.kind);
   }
 
   async function pressNotSupplied(sent: NotSuppliedSent) {
     onPress();
-    setChanged(false);
+    setChanged(known => ({ ...known, mark: false }));
     setAgain(waiting.notSupplied !== null);
     setPressing(true);
     const answer = await notSupplied.press(sent);
-    if (answer.kind === "sending")
+    if (answer.kind === "sending" || answer.kind === "ready")
       return;
     if (answer.kind === "done") {
       onMarked(sent.medicine, sent.orderItemId);
@@ -175,7 +181,7 @@ export function FillPanel({ opened, ended, drafts, setDraft, marked, onPress, on
     if (answer.kind === "done" || answer.kind === "refused")
       readAgain();
     setPressing(false);
-    onPressed(answer.kind === "done");
+    onPressed(answer.kind);
   }
 
   function mark(medicine: Medicine) {
@@ -204,8 +210,8 @@ export function FillPanel({ opened, ended, drafts, setDraft, marked, onPress, on
   const named = (orderItemId: string | null | undefined) => prescription?.medicines.find(medicine => medicine.orderItemId === orderItemId)?.description ?? null;
   const several = prescription !== null && severalToGive(prescription);
   const { said } = now.of;
-  const prepareRefused = !changed && prepare.state.kind === "refused" ? prepareRefusal(prepare.state.error, prepare.state.action.body) : null;
-  const markRefused = !changed && notSupplied.state.kind === "refused" ? notSupplied.state : null;
+  const prepareRefused = !changed.prepare && prepare.state.kind === "refused" ? prepareRefusal(prepare.state.error, prepare.state.action.body) : null;
+  const markRefused = !changed.mark && notSupplied.state.kind === "refused" ? notSupplied.state : null;
   // What the price is refused is said as well, unless it is what the press was refused: one never hides the other.
   const priceRefused = !asSent && now.priceRefused && !(prepareRefused && prepareRefused.orderItemId === now.priceRefused.orderItemId && prepareRefused.text === now.priceRefused.text) ? now.priceRefused : null;
   const nothingChosen = now.button === "problems" && Object.keys(now.of.problems).length === 0;

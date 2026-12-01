@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Dispense, Drafts, Medicine, MedicineDraft, Prescription, Product, Waiting, Worklist } from "./pharmacy";
 
 import { ApiError } from "./api/refusal";
-import { batchLine, choosing, directions, draftsAfter, emptyMedicine, flagged, givable, handedOverWords, nextToFill, notSuppliedBody, owedOf, pharmacyRefusal, productChosen, productsShown, quantityShown, reasonTyped, refusedAt, restWords, shownEarly, spansBatches, stillToGive, toFill, toGiveLabel, toGiveWords, toPrepare, unitsOf, whenWords, withoutEnded } from "./pharmacy";
+import { batchGone, batchLine, choosing, directions, draftsAfter, emptyMedicine, flagged, givable, handedOverWords, nextToFill, notSuppliedBody, owedOf, pharmacyRefusal, productChosen, productsShown, quantityShown, reasonTyped, refusedAt, restWords, shownEarly, spansBatches, stillToGive, toFill, toGiveLabel, toGiveWords, toPrepare, unitsOf, whenWords, withoutEnded } from "./pharmacy";
 
 const product = (code: string, onHand = 100, over: Partial<Product> = {}): Product => ({ stockItemId: `s-${code}`, code, name: code, baseUnit: "tablet", unitPriceCents: 250, onHand, batches: onHand > 0 ? [{ batchId: `b-${code}`, batchNumber: `B-${code}`, expiresOn: "2027-08-31", onHand }] : [], ...over });
 const medicine = (over: Partial<Medicine> = {}): Medicine => ({
@@ -285,10 +285,24 @@ describe("what a press prepares", () => {
     expect(shownEarly(wrong, draft({ quantity: " " }))).toEqual({});
     expect(shownEarly(wrong, draft())).toEqual({});
     expect(shownEarly(undefined, draft({ quantity: "2" }))).toEqual({});
+    // A batch that is gone was chosen: that it is gone is said at once.
+    expect(shownEarly({ batch: "gone", finishes: "say" }, draft())).toEqual({ batch: "gone" });
+    expect(shownEarly({ batch: "gone", quantity: "no" }, draft({ quantity: "2.5" }))).toEqual({ batch: "gone", quantity: "no" });
   });
 
-  it("forgets a batch the product no longer has, or of another product", () => {
-    expect(toPrepare(one, { "m-1": draft({ batchId: "b-gone" }) }).lines).toEqual([{ orderItemId: "m-1", stockItemId: "s-A", quantity: 24 }]);
+  it("asks again about a batch the product no longer has, or of another: what was not chosen is never taken for it", () => {
+    const gone = toPrepare(one, { "m-1": draft({ batchId: "b-gone", quantity: "5" }) });
+    expect([gone.lines, gone.ready, gone.problems]).toEqual([[], false, { "m-1": { batch: "That batch is no longer on the shelf. Choose again." } }]);
+    // Chosen again: another, or those that expire first.
+    expect(toPrepare(one, { "m-1": draft({ batchId: "b-A", quantity: "5" }) }).ready).toBe(true);
+    expect(toPrepare(one, { "m-1": draft({ batchId: null, quantity: "5" }) }).lines).toEqual([{ orderItemId: "m-1", stockItemId: "s-A", quantity: 5 }]);
+    expect(toPrepare(one, { "m-1": draft({ batchId: "b-gone", notNow: true }) }).problems).toEqual({});
+  });
+
+  it("gives no quantity by itself from a batch that is gone", () => {
+    expect(quantityShown(medicine(), product("A"), draft({ batchId: "b-gone" }))).toBe("24");
+    expect(batchGone(product("A"), draft({ batchId: "b-gone" }))).toBe(true);
+    expect([batchGone(product("A"), draft()), batchGone(product("A"), draft({ batchId: null })), batchGone(product("A"), draft({ batchId: "b-A" }))]).toEqual([false, false, false]);
   });
 });
 

@@ -9,7 +9,7 @@ import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { formatKes } from "@/lib/money";
-import { batchLine, batchOf, canGive, choosing, countedAlike, directions, givable, NOT_SUPPLIED_REASONS, productChosen, productsShown, quantityShown, spansBatches, toGiveLabel, toGiveWords, unitName, unitsOf } from "@/lib/pharmacy";
+import { batchGone, batchLine, batchOf, canGive, choosing, countedAlike, directions, givable, NOT_SUPPLIED_REASONS, productChosen, productsShown, quantityShown, spansBatches, toGiveLabel, toGiveWords, unitName, unitsOf } from "@/lib/pharmacy";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
@@ -189,13 +189,25 @@ function Giving({ medicine, product, draft, problems, price, pricing, held, onCh
   // What is typed is of this product, though it was chosen by itself: should another be the only one left, it is not carried to it.
   const type = (change: Partial<MedicineDraft>) => onChange({ stockItemId: product.stockItemId, ...change });
   const batch = batchOf(product, draft);
+  // A batch that is gone is asked about where it was chosen, whatever is left to choose from.
+  const asking = batchGone(product, draft);
+  const quantity = useRef<HTMLInputElement>(null);
+  function choose(batchId: string | null) {
+    type({ batchId });
+    // Asked about and answered, the batches close: the keyboard goes on to how many.
+    if (asking && !choosingBatch)
+      quantity.current?.focus();
+  }
+  const choices = (choosingBatch && product.batches.length > 1) || asking;
   const first = product.batches.at(0);
+  const batchProblemId = `${id}-batch`;
   const problemId = `${id}-finishes`;
   return (
     <>
       <div className="flex flex-wrap items-start gap-x-6 gap-y-4">
         <TextField
           label={toGiveLabel(product.baseUnit)}
+          ref={quantity}
           value={quantityShown(medicine, product, draft)}
           problem={problems.quantity}
           inputMode="numeric"
@@ -206,10 +218,11 @@ function Giving({ medicine, product, draft, problems, price, pricing, held, onCh
           inputClassName="h-[52px] text-title font-semibold"
         />
         <div className="flex min-w-0 flex-[1_1_240px] flex-col gap-0.5">
-          <span className="font-semibold">{batch ? words.batchChosen : words.batchFirst}</span>
-          {first && <span>{batchLine(batch ?? first)}</span>}
-          {first && spansBatches(product, draft, quantityShown(medicine, product, draft)) && <span className="text-secondary-foreground">{words.batchSpans(first.onHand)}</span>}
-          {product.batches.length > 1 && !choosingBatch && <Button variant="link" disabled={held} autoFocus={turned} className="self-start" onClick={() => showBatches(true)}>{words.useAnother}</Button>}
+          <span className="font-semibold">{batch || asking ? words.batchChosen : words.batchFirst}</span>
+          {problems.batch && <p id={batchProblemId} data-problem className="text-sm font-semibold text-problem-foreground">{problems.batch}</p>}
+          {first && !asking && <span>{batchLine(batch ?? first)}</span>}
+          {first && !asking && spansBatches(product, draft, quantityShown(medicine, product, draft)) && <span className="text-secondary-foreground">{words.batchSpans(first.onHand)}</span>}
+          {product.batches.length > 1 && !choices && <Button variant="link" disabled={held} autoFocus={turned} className="self-start" onClick={() => showBatches(true)}>{words.useAnother}</Button>}
         </div>
         <div aria-live="polite" className="flex min-w-0 flex-[1_1_160px] flex-col gap-0.5">
           {price
@@ -228,18 +241,18 @@ function Giving({ medicine, product, draft, problems, price, pricing, held, onCh
             )}
         </div>
       </div>
-      {choosingBatch && product.batches.length > 1 && (
+      {choices && (
         <fieldset disabled={held} className="flex flex-col gap-2">
           <legend className="sr-only">{words.useAnother}</legend>
           <div className="flex flex-wrap gap-2">
-            <Pressed pressed={batch === null} autoFocus onClick={() => type({ batchId: null })}>{words.earliestFirst}</Pressed>
+            <Pressed pressed={batch === null && !asking} autoFocus={choosingBatch} describedBy={asking ? batchProblemId : undefined} onClick={() => choose(null)}>{words.earliestFirst}</Pressed>
             {product.batches.map(one => (
-              <Pressed key={one.batchId} pressed={batch?.batchId === one.batchId} onClick={() => type({ batchId: one.batchId })}>
+              <Pressed key={one.batchId} pressed={batch?.batchId === one.batchId} describedBy={asking ? batchProblemId : undefined} onClick={() => choose(one.batchId)}>
                 {[batchLine(one), words.onShelf(one.onHand)].join(" · ")}
               </Pressed>
             ))}
           </div>
-          <Button variant="link" className="self-start" onClick={() => showBatches(false)}>{words.closeBatches}</Button>
+          {!asking && <Button variant="link" className="self-start" onClick={() => showBatches(false)}>{words.closeBatches}</Button>}
         </fieldset>
       )}
       {!countedAlike(medicine, product) && (

@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 
 import type { Dispense, Waiting } from "@/lib/pharmacy";
 
@@ -38,7 +38,7 @@ export const cancelAction = (dispenseId: string) => `cancel-dispense:${dispenseI
  * How each medicine is taken, to tell the patient, and their allergies come
  * with the prescription, read as the panel is opened.
  */
-export function DispensePanel({ dispense, justPrepared, gone, reason, setReason, onPress, onPressed, onHandedOver, onCancelled, next, onNext }: {
+export function DispensePanel({ dispense, justPrepared, gone, reason, setReason, onShown, onPress, onPressed, onHandedOver, onCancelled, next, onNext }: {
   dispense: Dispense;
   /** Whether it was prepared from here just now. */
   justPrepared: boolean;
@@ -47,9 +47,10 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
   /** Why it is cancelled, as typed, once that is being said. */
   reason: string | null;
   setReason: (reason: string | null) => void;
+  /** The panel is on the screen, and watches its work. */
+  onShown: () => void;
   onPress: () => void;
-  /** A press ended: done, or refused, or with no answer. */
-  onPressed: (done: boolean) => void;
+  onPressed: (outcome: "done" | "refused" | "no_answer") => void;
   onHandedOver: (dispense: Dispense) => void;
   onCancelled: (dispense: Dispense) => void;
   /** The prescription to prepare next. */
@@ -90,7 +91,19 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
   // over cannot be undone: Prepare pressed twice would hand it over as well.
   const apart = justPrepared && !held && handOver.state.kind === "ready" && cancel.state.kind === "ready";
 
-  useEffect(() => head.current?.focus(), []);
+  const shown = useEffectEvent(onShown);
+  useEffect(() => {
+    head.current?.focus();
+    shown();
+  }, []);
+  // A press may be answered after the pharmacy turned to another patient.
+  const looking = useRef(true);
+  useEffect(() => {
+    looking.current = true;
+    return () => {
+      looking.current = false;
+    };
+  }, []);
   useEffect(() => {
     if (noAnswer)
       main.current?.focus();
@@ -104,26 +117,26 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
   async function pressHandOver() {
     onPress();
     const answer = await handOver.press(null);
-    if (answer.kind === "sending")
+    if (answer.kind === "sending" || answer.kind === "ready")
       return;
     if (answer.kind === "done") {
-      forgetPrescription(queryClient, dispense.orderId);
+      forgetPrescription(queryClient, dispense.orderId, looking.current);
       onHandedOver(answer.result);
     }
-    onPressed(answer.kind === "done");
+    onPressed(answer.kind);
   }
 
   async function pressCancel(sent: { reason: string }) {
     onPress();
     setPointed(0);
     const answer = await cancel.press(sent);
-    if (answer.kind === "sending")
+    if (answer.kind === "sending" || answer.kind === "ready")
       return;
     if (answer.kind === "done") {
-      forgetPrescription(queryClient, dispense.orderId);
+      forgetPrescription(queryClient, dispense.orderId, looking.current);
       onCancelled(answer.result);
     }
-    onPressed(answer.kind === "done");
+    onPressed(answer.kind);
   }
 
   function cancelNow() {
@@ -133,6 +146,15 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
     else
       setPointed(known => known + 1);
   }
+
+  const refused = handOver.state.kind === "refused" || cancel.state.kind === "refused";
+  // Said also once it no longer waits here: why the press did nothing.
+  const refusals = (
+    <>
+      {handOver.state.kind === "refused" && <Problem title={words.notHandedOver(name)}>{pharmacyRefusal(handOver.state.error)}</Problem>}
+      {cancel.state.kind === "refused" && <Problem title={words.notCancelled}>{pharmacyRefusal(cancel.state.error)}</Problem>}
+    </>
+  );
 
   return (
     <Shell>
@@ -201,11 +223,11 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
               ))}
         <HowItWorks lines={[words.howPay, words.howCancel]} />
       </Work>
+      {noLonger && refused && <Foot>{refusals}</Foot>}
       {!noLonger && !apart && (
         <Foot>
           {noAnswer && <NoAnswer />}
-          {handOver.state.kind === "refused" && <Problem title={words.notHandedOver(name)}>{pharmacyRefusal(handOver.state.error)}</Problem>}
-          {cancel.state.kind === "refused" && <Problem title={words.notCancelled}>{pharmacyRefusal(cancel.state.error)}</Problem>}
+          {refusals}
           <p className="flex flex-wrap items-center gap-2 text-secondary-foreground">
             <PaidBadge unpaid={dispense.unpaid} />
             {dispense.unpaid && words.unpaidHelp(name)}

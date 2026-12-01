@@ -230,9 +230,16 @@ const sessions = new Map<string, Awaited<ReturnType<APIRequestContext["storageSt
 async function elsewhereAs(desk: string): Promise<APIRequestContext> {
   const known = sessions.get(seeded(desk));
   const api = await request.newContext(known ? { storageState: known } : {});
-  if (!known)
+  if (known)
+    return api;
+  try {
     await apiSignIn(api, seeded(desk), SEED_PASSWORD);
-  return api;
+    return api;
+  }
+  catch (error) {
+    await api.dispose();
+    throw error;
+  }
 }
 
 /**
@@ -3219,9 +3226,44 @@ const pharmacyFlow: Flow = {
       return () => page.unroute(call);
     }
 
+    /** Holds the next write to `pattern` before it is sent, until the function it gives is called. */
+    async function hold(pattern: RegExp): Promise<() => Promise<void>> {
+      const call = (url: URL) => pattern.test(url.pathname);
+      let go = () => {};
+      const released = new Promise<void>((resolve) => {
+        go = resolve;
+      });
+      await page.route(call, async (route) => {
+        if (route.request().method() === "POST")
+          await released;
+        await route.continue().catch(() => {});
+      });
+      return async () => {
+        const answered = page.waitForResponse(response => response.request().method() === "POST" && pattern.test(new URL(response.url()).pathname));
+        go();
+        await answered;
+        await page.unroute(call);
+        // What the page does with the answer, it does at once.
+        await page.waitForTimeout(500);
+      };
+    }
+
+    /** Refuses writes to `pattern` as the API would, with nothing done, until the function it gives is called. */
+    async function refuse(pattern: RegExp, refusal: { code: string; message: string; line?: number }, until: Promise<void> = Promise.resolve()): Promise<() => Promise<void>> {
+      const call = (url: URL) => pattern.test(url.pathname);
+      await page.route(call, async (route) => {
+        if (route.request().method() !== "POST")
+          return route.continue();
+        await until;
+        await route.fulfill({ status: 409, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" }, json: refusal });
+      });
+      return () => page.unroute(call);
+    }
+    const emptied = { message: "Line 1: The store does not hold that much of it in date", code: "not_enough_stock", line: 1 };
+
     interface Medicine { orderItemId: string; description: string; prepared: boolean; products: { stockItemId: string; code: string; name: string; onHand: number }[] }
     const prescriptionOf = async (index: number) => (await (await ok("reading the prescription", context.request.get(`${API_URL}/pharmacy/prescriptions/${orders[index]}`, { headers: as() }))).json() as { medicines: Medicine[] }).medicines;
-    interface Prepared { id: string; orderId: string; status: string; lines: { id: string; name: string; quantity: number }[] }
+    interface Prepared { id: string; orderId: string; status: string; lines: { id: string; name: string; quantity: number; batches: { batchNumber: string; quantity: number }[] }[] }
     const preparedNow = async (index: number) => (await (await context.request.get(`${API_URL}/pharmacy/worklist`, { headers: as() })).json() as { prepared: Prepared[] }).prepared.filter(dispense => dispense.orderId === orders[index]);
     /** What was handed over from here, for the clean-up to take back. */
     const handedOver: { id: string; quantity: number }[] = [];
@@ -3233,6 +3275,16 @@ const pharmacyFlow: Flow = {
     const open = async (name: string) => {
       await page.getByRole("button", { name: `Open the prescription for ${name}` }).first().click();
       await heading(page).filter({ hasText: name }).waitFor();
+    };
+    /** Opens the patient whose prescription nothing is done with here, read and shown: what is read after is not its. */
+    const openFourth = async () => {
+      await open(fourth);
+      await section(/^Morphine/).waitFor();
+    };
+    /** The panel lists the batches the API took each medicine from, and how many from each. */
+    const showsBatches = async (dispense: Prepared) => {
+      for (const batch of dispense.lines.flatMap(line => line.batches))
+        await panel.getByText(new RegExp(`^${batch.batchNumber} · expires .+: ${batch.quantity} tablets?$`)).waitFor();
     };
     const AL = /^Artemether/;
     const PCM = /^Paracetamol 500 mg/;
@@ -3381,7 +3433,7 @@ const pharmacyFlow: Flow = {
       const prepared = await preparedNow(0);
       expect("prepared once", prepared.map(dispense => dispense.lines.map(line => [line.name, line.quantity]).sort()), [[["Lumartem 20/120 mg tablets", 10], ["Paracetamol 500 mg tablets", 18]]]);
       await section(AL).getByText("KES 200", { exact: true }).waitFor();
-      await section(AL).getByText(/^LU-1107 · expires .+: 10 tablets$/).waitFor();
+      await showsBatches(prepared[0]!);
       await work.getByRole("listitem").filter({ hasText: first }).getByText("Not paid yet", { exact: true }).waitFor();
     });
 
@@ -3395,7 +3447,7 @@ const pharmacyFlow: Flow = {
       });
       await page.route(readCall, async (route) => {
         await answered;
-        await route.continue();
+        await route.continue().catch(() => {});
       });
       await page.getByRole("button", { name: `Hand over to ${first}`, exact: true }).click();
       expect("the keyboard, at who was opened", await focused(heading(page)), true);
@@ -3502,6 +3554,28 @@ const pharmacyFlow: Flow = {
       await panel.getByRole("heading", { name: "Nothing is left to prepare here" }).waitFor();
     });
 
+    await step("a refusal the pharmacist has gone on from does not come back when another medicine is marked", async () => {
+      await open(fifth);
+      await section(AL).getByRole("button", { name: /^Lumartem/ }).click();
+      await typeInFull("the quantity", section(AL).getByLabel("Tablets to give"), "2");
+      await section(AL).getByText("KES 40", { exact: true }).waitFor();
+      const prepareRefused = page.getByRole("alert").filter({ hasText: /Nothing was prepared: .* was refused/ });
+      const allow = await refuse(/^\/dispenses$/, emptied);
+      await panel.getByRole("button", { name: "Prepare 2 medicines" }).click();
+      await prepareRefused.waitFor();
+      await allow();
+      await section(PCM).getByRole("button", { name: /^We cannot supply this/ }).click();
+      await prepareRefused.waitFor({ state: "detached" });
+      await section(PCM).getByRole("button", { name: "Out of stock" }).click();
+      const allowMark = await refuse(/^\/order-items\/[\w-]+\/not-supplied$/, { message: "That medicine is already prepared and waiting to be handed over", code: "already_prepared" });
+      await section(PCM).getByRole("button", { name: "Mark it not supplied" }).click();
+      await page.getByRole("alert").filter({ hasText: /Paracetamol.* was not marked/ }).waitFor();
+      expect("the refusal gone on from", await prepareRefused.count(), 0);
+      await allowMark();
+      await section(PCM).getByRole("button", { name: "Do not mark it" }).click();
+      await page.reload();
+    });
+
     await step("what was chosen and typed for a medicine left for later stays once the rest is prepared, and the way to it is where it was", async () => {
       await open(fifth);
       await typeInFull("the quantity", section(PCM).getByLabel("Tablets to give"), "6");
@@ -3553,6 +3627,55 @@ const pharmacyFlow: Flow = {
       await unread.waitFor({ state: "detached" });
     });
 
+    await step("answered after the pharmacist left and came back, the prescription stays on the screen while it is read again", async () => {
+      await open(fifth);
+      await section(PCM).getByRole("button", { name: /^We cannot supply this/ }).click();
+      await section(PCM).getByRole("button", { name: "The patient does not want it" }).click();
+      const release = await hold(/^\/order-items\/[\w-]+\/not-supplied$/);
+      await section(PCM).getByRole("button", { name: "Mark it not supplied" }).click();
+      await openFourth();
+      await open(fifth);
+      await panel.getByRole("heading", { name: "Sent to be marked not supplied" }).waitFor();
+      await page.waitForTimeout(500);
+      // From here on, reads are slow: what was read is still there to show.
+      const readCall = (url: URL) => /^\/pharmacy\/prescriptions\//.test(url.pathname);
+      let read = () => {};
+      const slow = new Promise<void>((resolve) => {
+        read = resolve;
+      });
+      await page.route(readCall, async (route) => {
+        await slow;
+        await route.continue().catch(() => {});
+      });
+      const before = opened.length;
+      await release();
+      await done("Marked not supplied: Paracetamol").waitFor();
+      await section(AL).waitFor();
+      expect("the prescription, while it is read again", [await section(AL).count(), await section(PCM).count(), await panel.getByText("Opening the prescription…").count()], [1, 0, 0]);
+      expect("read again", opened.length - before, 1);
+      const again = page.waitForResponse(response => readCall(new URL(response.url())) && response.request().method() === "GET");
+      read();
+      await again;
+      await page.unroute(readCall);
+
+      // Answered while the pharmacist is with another patient, it is said when they come back, and once.
+      await section(AL).getByRole("button", { name: /^We cannot supply the rest/ }).click();
+      await section(AL).getByRole("button", { name: "Out of stock" }).click();
+      const releaseLast = await hold(/^\/order-items\/[\w-]+\/not-supplied$/);
+      await section(AL).getByRole("button", { name: "Mark the rest not supplied" }).click();
+      await openFourth();
+      await page.route((url: URL) => url.pathname === "/pharmacy/worklist", route => route.abort("connectionfailed"));
+      await releaseLast();
+      await open(fifth);
+      await done("Marked not supplied: Artemether").waitFor();
+      await panel.getByRole("heading", { name: "Nothing is left to prepare here" }).waitFor();
+      await openFourth();
+      await open(fifth);
+      await panel.getByRole("heading", { name: "Nothing is left to prepare here" }).waitFor();
+      expect("what was said, said again", await done("Marked not supplied").count(), 0);
+      await page.unrouteAll();
+    });
+
     await step("more than the shelf holds is refused in the API's own words, naming the medicine, before anything is pressed", async () => {
       await open(third);
       const [medicine] = await prescriptionOf(2);
@@ -3568,32 +3691,10 @@ const pharmacyFlow: Flow = {
       await section(AL).getByText("KES 120", { exact: true }).waitFor();
     });
 
-    /** Holds the next write to `pattern` before it is sent, until the function it gives is called. */
-    async function hold(pattern: RegExp): Promise<() => Promise<void>> {
-      const call = (url: URL) => pattern.test(url.pathname);
-      let go = () => {};
-      const released = new Promise<void>((resolve) => {
-        go = resolve;
-      });
-      await page.route(call, async (route) => {
-        if (route.request().method() === "POST")
-          await released;
-        await route.continue();
-      });
-      return async () => {
-        const answered = page.waitForResponse(response => response.request().method() === "POST" && pattern.test(new URL(response.url()).pathname));
-        go();
-        await answered;
-        await page.unroute(call);
-        // What the page does with the answer, it does at once.
-        await page.waitForTimeout(500);
-      };
-    }
-
     await step("answered after the pharmacist turned to another patient, a preparation is ready to hand over, what is shown stays, and nobody's prescription is read", async () => {
       const release = await hold(/^\/dispenses$/);
       await panel.getByRole("button", { name: "Prepare 6 tablets" }).click();
-      await open(fourth);
+      await openFourth();
       const read = opened.length;
       await release();
       await work.getByRole("button", { name: `Hand over to ${third}`, exact: true }).waitFor();
@@ -3609,31 +3710,39 @@ const pharmacyFlow: Flow = {
       await section(AL).getByText("KES 120", { exact: true }).waitFor();
     });
 
-    await step("refused while the pharmacist is with another patient, nothing is read, and it is said when they come back, until something is changed", async () => {
-      const prepareCall = (url: URL) => url.pathname === "/dispenses";
+    await step("refused while the pharmacist is with another patient, nothing is read, the list says it was not done, and why when it is opened, once", async () => {
       let go = () => {};
       const released = new Promise<void>((resolve) => {
         go = resolve;
       });
-      // As the API would answer, had the shelf been emptied meanwhile.
-      await page.route(prepareCall, async (route) => {
-        if (route.request().method() !== "POST")
-          return route.continue();
-        await released;
-        await route.fulfill({ status: 409, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" }, json: { message: "Line 1: The store does not hold that much of it in date", code: "not_enough_stock", line: 1 } });
-      });
+      const allow = await refuse(/^\/dispenses$/, emptied, released);
       await panel.getByRole("button", { name: "Prepare 6 tablets" }).click();
-      await open(fourth);
+      await openFourth();
       const read = opened.length;
       const answered = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/dispenses");
       go();
       await answered;
-      await page.waitForTimeout(500);
-      await page.unroute(prepareCall);
+      // Nothing was prepared, and nobody saw it: the list says so until it is opened.
+      await work.getByRole("heading", { name: "Not done 1" }).waitFor();
+      await allow();
       expect("prescriptions read since", opened.length - read, 0);
-      await open(third);
+      await page.getByRole("button", { name: `Open what was not done for ${third}` }).click();
+      await heading(page).filter({ hasText: third }).waitFor();
       const refused = page.getByRole("alert").filter({ hasText: /Nothing was prepared: Artemether.* was refused/ }).filter({ hasText: "The store does not hold that much of it in date" });
       await refused.waitFor();
+      await work.getByRole("heading", { name: /^Not done/ }).waitFor({ state: "detached" });
+      // Seen, it is not said again when the pharmacist leaves and comes back.
+      await openFourth();
+      await open(third);
+      await section(AL).waitFor();
+      expect("what was seen, said again", await refused.count(), 0);
+      // Refused with the pharmacist looking, it is not in the list, and goes once something is changed.
+      const allowAgain = await refuse(/^\/dispenses$/, emptied);
+      await section(AL).getByText("KES 120", { exact: true }).waitFor();
+      await panel.getByRole("button", { name: "Prepare 6 tablets" }).click();
+      await refused.waitFor();
+      await allowAgain();
+      expect("what was seen, in the list", await work.getByRole("heading", { name: /^Not done/ }).count(), 0);
       await typeInFull("the quantity", section(AL).getByLabel("Tablets to give"), "5");
       await refused.waitFor({ state: "detached" });
       await typeInFull("the quantity", section(AL).getByLabel("Tablets to give"), "6");
@@ -3651,12 +3760,13 @@ const pharmacyFlow: Flow = {
       await section(AL).getByText("Prepared, and waiting to be handed over.", { exact: true }).waitFor();
       expect("sent once", prepareKeys.length - before, 1);
       await page.getByRole("button", { name: `Hand over to ${third}`, exact: true }).click();
-      await panel.getByText(/^LU-1107 · expires .+: 2 tablets$/).waitFor();
+      await showsBatches(dispense);
       handedOver.push(...dispense.lines);
       await ok("handing over at another desk", context.request.post(`${API_URL}/dispenses/${dispense.id}/hand-over`, { headers: as() }));
       // The list is read again as the pharmacist opens another and comes back, or within half a minute.
       await panel.getByRole("button", { name: `Hand over to ${third}` }).click();
       await panel.getByRole("heading", { name: "No longer waiting to be handed over" }).waitFor();
+      await page.getByRole("alert").filter({ hasText: `Not handed over to ${third}` }).filter({ hasText: "This dispense has been handed over or cancelled" }).waitFor();
       expect("a button that hands over", await panel.getByRole("button", { name: /^Hand over/ }).count(), 0);
     });
 
@@ -3713,6 +3823,22 @@ const pharmacyFlow: Flow = {
       await panel.getByRole("button", { name: "Prepare 1 medicine" }).waitFor();
       const [medicine] = (await prescriptionOf(3)).filter(medicine => /suspension/i.test(medicine.description));
       expect("what is priced last", quoted.at(-1), [{ orderItemId: medicine!.orderItemId, stockItemId: bottles[8]!.stockItemId, batches: [{ batchId: bottles[8]!.batches[1]!.batchId, quantity: 1 }], complete: false }]);
+      // The batch chosen is gone by the time the prescription is read again: nothing is priced or prepared from another.
+      const pricedBefore = quoted.length;
+      bottles[8]!.batches = bottles[8]!.batches.slice(0, 1);
+      await open(third);
+      await section(AL).waitFor();
+      await open(fourth);
+      await bottle.getByText("That batch is no longer on the shelf. Choose again.", { exact: true }).waitFor();
+      await panel.getByRole("button", { name: "Prepare", exact: true }).click();
+      const expiring = bottle.getByRole("button", { name: "The ones that expire first" });
+      expect("the keyboard, at the batches", await focused(expiring), true);
+      await page.waitForTimeout(800);
+      expect("priced from a batch not chosen", quoted.length - pricedBefore, 0);
+      await expiring.click();
+      expect("the keyboard, at the quantity, as the batches are gone", await focused(quantity), true);
+      await panel.getByRole("button", { name: "Prepare 1 medicine" }).waitFor();
+      await bottle.getByText("KES 150", { exact: true }).waitFor();
       await page.unroute(readCall);
       await page.unroute(quoteCall);
     });
@@ -3740,45 +3866,66 @@ const pharmacyFlow: Flow = {
       }
     });
 
-    // What is left, each part by those who can clear it, so one that cannot sign in stops no other.
-    await step("what is still prepared is cancelled, and what was handed over is taken back, so the shelf is as it was", async () => {
-      if (!pharmacistIn)
-        return;
-      for (const index of orders.keys()) {
-        for (const dispense of await preparedNow(index))
-          await ok("cancelling what is prepared", context.request.post(`${API_URL}/dispenses/${dispense.id}/cancel`, { headers: as(), data: { reason: "Prepared by pnpm flows" } }));
-      }
-      for (const line of handedOver) {
-        // Not handed over after all, as a step failed first: it was cancelled.
+    /** Does each, whatever another met, and then fails with all that went wrong. */
+    async function each<One>(all: Iterable<One>, clear: (one: One) => Promise<unknown>): Promise<void> {
+      const failed: string[] = [];
+      for (const one of all)
+        await clear(one).catch((error: unknown) => failed.push(error instanceof Error ? error.message : String(error)));
+      if (failed.length > 0)
+        throw new Error(failed.join("; "));
+    }
+
+    // What is left, each part by those who can clear it, so one that cannot sign in, or one that fails, stops no other.
+    await step("what is still prepared is cancelled", async () => {
+      await each(pharmacistIn ? orders.keys() : [], async (index) => {
+        await each(await preparedNow(index), dispense =>
+          ok("cancelling what is prepared", context.request.post(`${API_URL}/dispenses/${dispense.id}/cancel`, { headers: as(), data: { reason: "Prepared by pnpm flows" } })));
+      });
+    }, { always: true });
+
+    await step("what was handed over is taken back, so the shelf is as it was", async () => {
+      await each(handedOver, async (line) => {
         const back = await context.request.post(`${API_URL}/dispense-lines/${line.id}/returns`, { headers: as(), data: { quantity: line.quantity, reason: "Given by pnpm flows", fitForResale: true } });
         const said = await back.text();
+        // Not handed over after all, as a step failed first: it was cancelled.
         if (back.status() !== 409 || !said.includes("not_handed_over"))
           expect(`taking back what was handed over: ${said}`, back.status(), 201);
-      }
+      });
     }, { always: true });
 
-    await step("no prescription is left to fill: the doctor who wrote them cancels them", async () => {
-      for (const visitId of doctorIn ? visits : []) {
-        const { orders } = await (await doctor.get(`${API_URL}/encounters/${visitId}/consultation`, { headers: as() })).json() as { orders: { id: string; prescription: { voided: boolean } | null; items: { status: string }[] }[] };
-        for (const order of orders.filter(order => order.prescription && !order.prescription.voided && order.items.every(item => item.status === "ordered")))
-          await ok("cancelling the prescription", doctor.post(`${API_URL}/prescriptions/${order.id}/cancel`, { headers: as(), data: { reason: "Written by pnpm flows" } }));
-      }
-      // Given in part, a prescription is no longer its doctor's to cancel: the rest is not supplied.
-      for (const orderId of pharmacistIn ? orders : []) {
+    await step("no prescription is left to fill: the doctor who wrote them cancels those nothing of is finished", async () => {
+      await each(doctorIn ? visits : [], async (visitId) => {
+        const { orders } = await (await ok("reading the visit", doctor.get(`${API_URL}/encounters/${visitId}/consultation`, { headers: as() }))).json() as { orders: { id: string; prescription: { voided: boolean } | null; items: { status: string }[] }[] };
+        await each(orders.filter(order => order.prescription && !order.prescription.voided && order.items.every(item => item.status === "ordered")), order =>
+          ok("cancelling the prescription", doctor.post(`${API_URL}/prescriptions/${order.id}/cancel`, { headers: as(), data: { reason: "Written by pnpm flows" } })));
+      });
+    }, { always: true });
+
+    await step("the pharmacist marks what is left of the others not supplied", async () => {
+      await each(pharmacistIn ? orders : [], async (orderId) => {
         const read = await context.request.get(`${API_URL}/pharmacy/prescriptions/${orderId}`, { headers: as() });
-        const { medicines } = read.ok() ? await read.json() as { medicines: Medicine[] } : { medicines: [] };
-        for (const medicine of medicines)
-          await ok("marking the rest not supplied", context.request.post(`${API_URL}/order-items/${medicine.orderItemId}/not-supplied`, { headers: as(), data: { reason: "other", note: "Written by pnpm flows" } }), 204);
-      }
+        // Nothing is left of it.
+        if (read.status() === 404)
+          return;
+        expect(`reading the prescription${read.ok() ? "" : `: ${await read.text()}`}`, read.status(), 200);
+        await each((await read.json() as { medicines: Medicine[] }).medicines, medicine =>
+          ok("marking the rest not supplied", context.request.post(`${API_URL}/order-items/${medicine.orderItemId}/not-supplied`, { headers: as(), data: { reason: "other", note: "Written by pnpm flows" } }), 204));
+      });
     }, { always: true });
 
-    await step("the fees are cancelled, and the visits closed, so no list keeps a made-up patient", async () => {
+    await step("the fees are cancelled", async () => {
       const finance = await elsewhereAs("finance");
-      for (const visitId of visits) {
-        const { charges } = await (await finance.get(`${API_URL}/encounters/${visitId}/charges`, { headers: { "x-facility-id": facilityId } })).json() as { charges: { id: string; cancelledAt: string | null }[] };
-        for (const charge of charges.filter(standing => standing.cancelledAt === null))
-          await ok("cancelling a charge", finance.post(`${API_URL}/charges/${charge.id}/cancel`, { headers: as(), data: { reason: "Charged by pnpm flows" } }));
-        const visit = await (await clerk.get(`${API_URL}/encounters/${visitId}`, { headers: { "x-facility-id": facilityId } })).json() as { status: string; queue: { entryId: string; status: string; servicePointName: string } | null };
+      await each(visits, async (visitId) => {
+        const { charges } = await (await ok("reading the charges", finance.get(`${API_URL}/encounters/${visitId}/charges`, { headers: as() }))).json() as { charges: { id: string; cancelledAt: string | null }[] };
+        await each(charges.filter(standing => standing.cancelledAt === null), charge =>
+          ok("cancelling a charge", finance.post(`${API_URL}/charges/${charge.id}/cancel`, { headers: as(), data: { reason: "Charged by pnpm flows" } })));
+      });
+      await finance.dispose();
+    }, { always: true });
+
+    await step("the patients are taken out of the queues, and the visits closed, so no list keeps a made-up patient", async () => {
+      await each(visits, async (visitId) => {
+        const visit = await (await ok("reading the visit", clerk.get(`${API_URL}/encounters/${visitId}`, { headers: as() }))).json() as { status: string; queue: { entryId: string; status: string; servicePointName: string } | null };
         if (visit.queue?.status === "serving")
           await ok("finishing with the patient", visit.queue.servicePointName === clinic
             ? doctor.post(`${API_URL}/queue-entries/${visit.queue.entryId}/finish`, { headers: as(), data: { comeBackWithResults: false } })
@@ -3787,8 +3934,7 @@ const pharmacyFlow: Flow = {
           await ok("taking the patient out of the queue", clerk.post(`${API_URL}/queue-entries/${visit.queue.entryId}/remove`, { headers: as(), data: { outcome: "cancelled" } }));
         if (visit.status === "open")
           await ok("closing the visit", clerk.post(`${API_URL}/encounters/${visitId}/close`, { headers: as() }));
-      }
-      await finance.dispose();
+      });
     }, { always: true });
 
     // One that could not sign in was never made.
