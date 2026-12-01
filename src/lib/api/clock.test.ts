@@ -111,12 +111,61 @@ describe("the API's time, on a desk whose own clock may be wrong", () => {
     }
   });
 
+  it("stays unknown, the two agreeing again, when it was an answer under way that found they had moved", () => {
+    const at = desk();
+    at.call(200);
+    at.call(200, () => at.putOn(-3_600_000));
+    at.asleep(3_600_000);
+    expect(at.error()).toBeNull();
+    at.call(200);
+    expect(knows(at, 1_000)).toBe(true);
+  });
+
+  it("is not learned from an answer under way as they were found to have moved, though they agree again by the time it comes", () => {
+    for (const found of ["asked", "a request sent"]) {
+      for (const before of ["known", "not known yet"]) {
+        const at = desk();
+        if (before === "known")
+          at.call(200);
+        at.call(200, () => {
+          at.putOn(-3_600_000);
+          if (found === "asked")
+            at.error();
+          else
+            at.send();
+          at.asleep(3_600_000);
+        });
+        expect([found, before, at.error()]).toEqual([found, before, null]);
+        at.call(200);
+        expect([found, before, knows(at, 1_000)]).toEqual([found, before, true]);
+      }
+    }
+  });
+
+  it("is learned from an answer long after the page opened, however the clock was eased meanwhile", () => {
+    const at = desk();
+    at.pass(86_400_000);
+    at.putOn(8_000);
+    at.call(200);
+    expect(knows(at, 1_000)).toBe(true);
+  });
+
   it("stays known while the clock is eased by less than matters, as a computer keeping time does", () => {
     const at = desk();
     at.call(200);
     at.pass(3_600_000);
     at.putOn(1_800);
     expect(knows(at, 3_000)).toBe(true);
+  });
+
+  it("stays known as the clock is eased a little at a time all day, as each answer says it again", () => {
+    const at = desk();
+    for (let hour = 0; hour < 8; hour++) {
+      at.call(200);
+      at.pass(3_600_000);
+      at.putOn(2_000);
+      expect([hour, knows(at, 3_000)]).toEqual([hour, true]);
+    }
   });
 
   it("is not learned from an answer the clock was put right under, or the computer slept through", () => {

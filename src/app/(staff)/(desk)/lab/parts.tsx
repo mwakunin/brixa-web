@@ -16,7 +16,7 @@ import { unwrap } from "@/lib/api/refusal";
 import { type WriteState } from "@/lib/api/repeat-safe";
 import { businessDate, clockTime } from "@/lib/dates";
 import { documentFailureText, documentTab, openDocument } from "@/lib/documents";
-import { callDay, flagShown, labRefusalText, rangeWords, toldWords, valueWords } from "@/lib/lab";
+import { callDayShown, flagShown, labRefusalText, rangeWords, toldWords, valueWords, withDay } from "@/lib/lab";
 import { ageWords } from "@/lib/triage";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
@@ -161,13 +161,8 @@ export function ToldForm({ told, problems, held, help, results, onChange }: {
   const problemId = (field: ToldField) => (problems[field] ? `${id}-${field}` : undefined);
   const pressedAt = told.when?.kind === "now" ? told.when.at : null;
   // By the API's time alone, as a record's day: not known, it is worked out once it is.
-  const known = apiTime.now();
   const given = told.when?.kind === "at" ? told.when : null;
-  const dayed = (time: string) => {
-    const now = apiTime.now();
-    return { kind: "at" as const, time, date: now && callDay(time, now) };
-  };
-  const yesterday = given !== null && known !== null && (given.date ?? callDay(given.time, known)) !== businessDate(known);
+  const day = given && callDayShown(given, apiTime.now());
   const problem = (field: ToldField) => problems[field] && <p id={problemId(field)} data-problem className="text-sm font-semibold text-problem-foreground">{problems[field]}</p>;
   return (
     <Alert variant="caution" className="flex-col">
@@ -203,13 +198,13 @@ export function ToldForm({ told, problems, held, help, results, onChange }: {
                 <input
                   id={timeId}
                   type="time"
-                  aria-describedby={[yesterday && `${id}-yesterday`, problemId("when")].filter(Boolean).join(" ") || undefined}
+                  aria-describedby={[day && `${id}-day`, problemId("when")].filter(Boolean).join(" ") || undefined}
                   aria-invalid={problems.when ? true : undefined}
                   value={given?.time ?? ""}
-                  onChange={event => onChange({ ...told, when: event.target.value ? dayed(event.target.value) : null })}
+                  onChange={event => onChange(withDay({ ...told, when: event.target.value ? { kind: "at", time: event.target.value, date: null } : null }))}
                   className={cn("h-12 rounded-lg border border-input bg-card px-3.5 text-foreground disabled:bg-muted", problems.when && "border-2 border-problem-foreground")}
                 />
-                {yesterday && <span id={`${id}-yesterday`} className="font-semibold">{words.toldYesterday}</span>}
+                {day && <span id={`${id}-day`} className="font-semibold">{day}</span>}
               </span>
             </div>
             {problem("when")}

@@ -21,7 +21,7 @@ import type { WriteState } from "@/lib/api/repeat-safe";
 import { apiNow } from "@/lib/api/clock";
 import { ApiError } from "@/lib/api/refusal";
 import { clockTime } from "@/lib/dates";
-import { type Acted, type CheckGroup, emptyTold, type EnterBody, type LabResult, type Reason, reasonText, type Specimen, type SpecimenTest, testsTyped, type Told, toldBody, type ToldDraft, type ToldField, type Typed, valuesBody } from "@/lib/lab";
+import { type Acted, type CheckGroup, emptyTold, type EnterBody, type LabResult, type Reason, reasonText, type Specimen, type SpecimenTest, testsTyped, type Told, toldBody, type ToldDraft, type ToldField, type Typed, valuesBody, withDay } from "@/lib/lab";
 import { en } from "@/strings/en";
 
 const words = en.lab;
@@ -314,6 +314,8 @@ export async function pressResults(
   if (waiting.release && !(await release(waiting.release)))
     return stopped();
 
+  // An answer just come may be the first to say the API's time: the day is kept before anything is sent on it.
+  apply(known => ({ ...known, told: withDay(known.told) }));
   const left = work();
   if (replayed && left.typed.length === 0 && (intent === "save" || left.toRelease.length === 0))
     return finish();
@@ -413,6 +415,7 @@ export async function pressCheck(
   apply(known => ({ ...known, refused: "none" }));
   if (waiting && !(await act(waiting)))
     return stopped();
+  apply(known => ({ ...known, told: withDay(known.told) }));
   const left = work();
   if (waiting && left.left.length === 0)
     return finish();

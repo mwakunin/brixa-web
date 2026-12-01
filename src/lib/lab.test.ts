@@ -7,6 +7,7 @@ import {
   askedByWords,
   asListed,
   callDay,
+  callDayShown,
   checkGroups,
   emptyTold,
   enteredByWords,
@@ -20,6 +21,7 @@ import {
   toldWords,
   valuesBody,
   valueWords,
+  withDay,
 } from "./lab";
 
 const me = "m-peter";
@@ -146,14 +148,25 @@ describe("who was told of a critical value", () => {
 
   it("works out the day of a time given while the API's was not known, once it is, never by the desk's clock", () => {
     const given = { ...ready, when: { kind: "at" as const, time: "23:58", date: null } };
-    expect(toldBody(given, new Date("2026-12-01T00:03:00+03:00"))).toMatchObject({ ok: true, told: { at: "2026-11-30T23:58:00+03:00" } });
-    expect(toldBody({ ...given, when: { ...given.when, time: "00:01" } }, new Date("2026-12-01T00:03:00+03:00"))).toMatchObject({ ok: true, told: { at: "2026-12-01T00:01:00+03:00" } });
+    expect(toldBody(withDay(given, new Date("2026-12-01T00:03:00+03:00")))).toMatchObject({ ok: true, told: { at: "2026-11-30T23:58:00+03:00" } });
+    expect(toldBody(withDay({ ...given, when: { ...given.when, time: "00:01" } }, new Date("2026-12-01T00:03:00+03:00")))).toMatchObject({ ok: true, told: { at: "2026-12-01T00:01:00+03:00" } });
     // Not known yet: asked to wait, or to say just now, which needs no time.
-    expect(toldBody(given, null)).toEqual({ ok: false, problems: { when: "The time could not be checked. Press Just now, or press again in a moment." } });
-    expect(toldBody({ ...ready, when: { kind: "now", at: null } }, null)).toMatchObject({ ok: true });
+    expect(toldBody(withDay(given, null))).toEqual({ ok: false, problems: { when: "The time could not be checked. Press Just now, or press again in a moment." } });
+    expect(toldBody({ ...ready, when: { kind: "now", at: null } })).toMatchObject({ ok: true });
     // One given while it was known keeps its day, known or not.
-    expect(toldBody({ ...given, when: { ...given.when, date: "2026-11-29" } }, null)).toMatchObject({ ok: true, told: { at: "2026-11-29T23:58:00+03:00" } });
-    expect(toldBody({ ...given, when: { ...given.when, date: "2026-11-29" } }, new Date("2026-12-01T00:03:00+03:00"))).toMatchObject({ ok: true, told: { at: "2026-11-29T23:58:00+03:00" } });
+    expect(toldBody({ ...given, when: { ...given.when, date: "2026-11-29" } })).toMatchObject({ ok: true, told: { at: "2026-11-29T23:58:00+03:00" } });
+    expect(toldBody(withDay({ ...given, when: { ...given.when, date: "2026-11-29" } }, new Date("2026-12-01T00:03:00+03:00")))).toMatchObject({ ok: true, told: { at: "2026-11-29T23:58:00+03:00" } });
+  });
+
+  it("keeps the day of a time given while the API's was not known, once it is worked out: it is the same call, whenever it is sent again", () => {
+    const given = { ...ready, when: { kind: "at" as const, time: "00:01", date: null } };
+    expect(withDay(given, null)).toBe(given);
+    const dayed = withDay(given, new Date("2026-11-30T23:59:00+03:00"));
+    expect(dayed.when).toEqual({ kind: "at", time: "00:01", date: "2026-11-30" });
+    expect(withDay(dayed, new Date("2026-12-01T00:03:00+03:00"))).toBe(dayed);
+    expect(toldBody(dayed)).toMatchObject({ ok: true, told: { at: "2026-11-30T00:01:00+03:00" } });
+    expect(withDay(ready, new Date("2026-12-01T00:03:00+03:00"))).toBe(ready);
+    expect(withDay(emptyTold, new Date("2026-12-01T00:03:00+03:00"))).toBe(emptyTold);
   });
 
   it("asks for each part, and a time of day", () => {
@@ -189,6 +202,24 @@ describe("the day a typed time of a call is on", () => {
   it("is today while what is typed is not a time", () => {
     expect(day("", "2026-11-30T00:03:00+03:00")).toBe("2026-11-30");
     expect(day("25:10", "2026-11-30T00:03:00+03:00")).toBe("2026-11-30");
+  });
+});
+
+describe("the day shown beside a typed time of a call", () => {
+  const shown = (time: string, date: string | null, now: string | null) => callDayShown({ kind: "at", time, date }, now === null ? null : new Date(now));
+
+  it("is none for today's, and yesterday for one before midnight, worked out or as it was given", () => {
+    expect([shown("09:05", null, "2026-11-30T09:20:00+03:00"), shown("09:05", "2026-11-30", "2026-11-30T09:20:00+03:00")]).toEqual([null, null]);
+    expect([shown("23:58", null, "2026-12-01T00:03:00+03:00"), shown("23:58", "2026-11-30", "2026-12-01T00:03:00+03:00")]).toEqual(["yesterday", "yesterday"]);
+  });
+
+  it("is its date when it was given before yesterday: what is sent is never shown as another day's", () => {
+    expect(shown("23:58", "2026-11-29", "2026-12-01T00:03:00+03:00")).toBe("29 November");
+  });
+
+  it("is its date while the API's time is not known, as what today is cannot be told; none while it has no day", () => {
+    expect(shown("23:58", "2026-11-30", null)).toBe("30 November 2026");
+    expect(shown("23:58", null, null)).toBeNull();
   });
 });
 

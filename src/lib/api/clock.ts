@@ -15,38 +15,49 @@ interface Moment { clock: number; steady: number }
  * is how far this computer's clock is from it.
  *
  * Once the clock and the steady timer no longer agree, the clock was put
- * right or the computer slept: the time is not known until the next answer,
- * rather than taken to be wrong by as much.
+ * right or the computer slept: the time is not known until an answer to a
+ * request sent since, rather than taken to be wrong by as much. What is
+ * known, and every answer still on its way, is given up for good: a computer
+ * put back and then asleep by as much would agree again, and be wrong. One
+ * that does both between two looks, to within five seconds, is not found.
  */
 export function apiClock(clock: () => number = () => Date.now(), steady: () => number = () => performance.now()) {
-  let known: Moment & { ahead: number } | null = null;
+  /** How far this computer's clock is from the API's time, while that is known. */
+  let ahead: number | null = null;
+  /** Where the two were last seen to agree: the first look, the last answer taken, or the last move found. */
+  let mark: Moment | null = null;
+  let moves = 0;
   const moment = (): Moment => ({ clock: clock(), steady: steady() });
   const moved = (since: Moment) => Math.abs((clock() - since.clock) - (steady() - since.steady)) > MOVED_MS;
-  /** What is known, given up for good once the two no longer agree: a computer put back and then asleep by as much would agree again, and be wrong. */
-  const standing = () => {
-    if (known !== null && moved(known))
-      known = null;
-    return known;
+  const look = () => {
+    if (mark !== null && moved(mark)) {
+      ahead = null;
+      mark = moment();
+      moves += 1;
+    }
+    mark ??= moment();
   };
   return {
     /** A request is sent now. */
     sent() {
-      standing();
-      return moment();
+      look();
+      return { ...moment(), moves };
     },
     /** An answer came, with this `Date`, to a request sent at `sent`. */
-    answered(date: string | null, sent: Moment) {
+    answered(date: string | null, sent: Moment & { moves: number }) {
+      look();
       const said = date === null ? Number.NaN : Date.parse(date);
       const took = steady() - sent.steady;
-      if (Number.isNaN(said) || moved(sent) || (took > SLOW_MS && standing() !== null))
+      if (Number.isNaN(said) || sent.moves !== moves || (took > SLOW_MS && ahead !== null))
         return;
       // The second was cut, so on average the time is half of one later than said.
-      known = { ...moment(), ahead: said + 500 - (clock() - took / 2) };
+      ahead = said + 500 - (clock() - took / 2);
+      mark = moment();
     },
     /** The API's time, while it is known. */
     now() {
-      const { ahead } = standing() ?? {};
-      return ahead === undefined ? null : new Date(clock() + ahead);
+      look();
+      return ahead === null ? null : new Date(clock() + ahead);
     },
   };
 }

@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { Acted, AnalyteToGive, CheckGroup, LabResult, Specimen } from "./lab";
 import type { CheckDraft, EnterSent, LabDone, Pressed, ReleaseSent, ResultDraft, VerifySent } from "./lab-press";
 
+import { apiTime } from "./api/clock";
 import { ApiError } from "./api/refusal";
 import { type Action, READY, settle, toSend, waitingIn, type WriteState } from "./api/repeat-safe";
 import { clockTime } from "./dates";
@@ -615,6 +616,112 @@ describe("what the review found", () => {
       return { kind: "refused", error: new ApiError({ kind: "failed", requestId: "1" }, 500) } as WriteState<ReleaseSent | VerifySent, Acted>;
     }, () => {});
     expect(sent.at(-1)).toBe("2026-11-29T23:55:00+03:00");
+  });
+
+  it("a time given while the API's was not known has one day for all the press and the next: the first worked out", async () => {
+    const told = { name: "Dr Daniel Kamau", how: "phone" as const, when: { kind: "at" as const, time: "00:01", date: null } };
+    const failedOnce = () => ({ kind: "refused", error: new ApiError({ kind: "failed", requestId: "1" }, 500) }) as WriteState<never, never>;
+    const now = vi.spyOn(apiTime, "now");
+    try {
+      const sent: string[] = [];
+      const desk = new ResultDesk(new Lab(() => true), ["A", "B"]);
+      desk.type("A");
+      desk.type("B");
+      desk.giveReason();
+      await desk.press("release");
+      desk.draft = { ...desk.draft, told, toldFor: ["r-A", "r-B"] };
+      for (const at of ["2026-11-30T23:59:00+03:00", "2026-12-01T00:03:00+03:00"]) {
+        now.mockReturnValue(new Date(at));
+        await pressResults("release", { latest: () => desk.specimen, draft: desk.draft, waiting: { enter: null, release: null } }, {
+          enter: () => Promise.reject(new Error("nothing to enter")),
+          release: async (body) => {
+            sent.push(body.body.told?.at ?? "");
+            return sent.length === 2
+              ? failedOnce()
+              : { kind: "done", result: { ...desk.work().toRelease.find(result => result.id === body.resultId)!, status: "released", report: null } } as WriteState<ReleaseSent, Acted>;
+          },
+        }, (update) => {
+          desk.draft = update(desk.draft);
+        });
+      }
+      expect(sent).toEqual(["2026-11-30T00:01:00+03:00", "2026-11-30T00:01:00+03:00", "2026-11-30T00:01:00+03:00"]);
+
+      const checked: string[] = [];
+      const check = new CheckDesk(new Lab(() => true), "verify", ["A"]);
+      check.draft = { ...check.draft, told, toldFor: ["r-A"] };
+      for (const at of ["2026-11-30T23:59:00+03:00", "2026-12-01T00:03:00+03:00"]) {
+        now.mockReturnValue(new Date(at));
+        await pressCheck({ group: check.group, draft: check.draft, waiting: null }, async (body) => {
+          checked.push(body.body.told?.at ?? "");
+          return failedOnce();
+        }, (update) => {
+          check.draft = update(check.draft);
+        });
+      }
+      expect(checked).toEqual(["2026-11-30T00:01:00+03:00", "2026-11-30T00:01:00+03:00"]);
+    }
+    finally {
+      now.mockRestore();
+    }
+  });
+
+  it("that day is kept too when the API's time is first known from the answer to a step sent again", async () => {
+    const told = { name: "Dr Daniel Kamau", how: "phone" as const, when: { kind: "at" as const, time: "00:01", date: null } };
+    const refusedOnce = { kind: "refused", error: new ApiError({ kind: "failed", requestId: "1" }, 500) } as WriteState<never, never>;
+    const now = vi.spyOn(apiTime, "now");
+    const answered = (at: string) => now.mockReturnValue(new Date(at));
+    try {
+      const sent: string[] = [];
+      const desk = new ResultDesk(new Lab(() => true), ["A", "B"]);
+      desk.type("A");
+      desk.type("B");
+      desk.giveReason();
+      await desk.press("release");
+      desk.draft = { ...desk.draft, told, toldFor: ["r-A", "r-B"] };
+      const released = (id: string) => ({ kind: "done", result: { ...desk.work().toRelease.find(result => result.id === id)!, status: "released", report: null } }) as WriteState<ReleaseSent, Acted>;
+      const press = (waiting: ReleaseSent | null, release: (body: ReleaseSent) => WriteState<ReleaseSent, Acted>) =>
+        pressResults("release", { latest: () => desk.specimen, draft: desk.draft, waiting: { enter: null, release: waiting } }, {
+          enter: () => Promise.reject(new Error("nothing to enter")),
+          release: async body => release(body),
+        }, (update) => {
+          desk.draft = update(desk.draft);
+        });
+      now.mockReturnValue(null);
+      // The answer to the one sent again says the API's time; the next is then sent, and fails.
+      await press({ resultId: "r-B", body: { reason: "Alone on duty" } }, (body) => {
+        answered("2026-11-30T23:59:00+03:00");
+        if (body.resultId === "r-B")
+          return released("r-B");
+        sent.push(body.body.told?.at ?? "");
+        return refusedOnce;
+      });
+      expect(desk.draft.told.when).toEqual({ kind: "at", time: "00:01", date: "2026-11-30" });
+      answered("2026-12-01T00:03:00+03:00");
+      await press(null, (body) => {
+        sent.push(body.body.told?.at ?? "");
+        return released(body.resultId);
+      });
+
+      const check = new CheckDesk(new Lab(() => true), "verify", ["A", "B"]);
+      const [a, b] = check.group.results;
+      check.draft = { ...check.draft, told, toldFor: [a!.id, b!.id] };
+      now.mockReturnValue(null);
+      await pressCheck({ group: check.group, draft: check.draft, waiting: { resultId: a!.id, body: {} } }, async (body) => {
+        answered("2026-11-30T23:59:00+03:00");
+        return body.resultId === a!.id ? { kind: "done", result: { ...a!, status: "verified", report: null } } as WriteState<ReleaseSent | VerifySent, Acted> : refusedOnce;
+      }, (update) => {
+        check.draft = update(check.draft);
+      });
+      answered("2026-12-01T00:03:00+03:00");
+      await pressCheck({ group: check.group, draft: check.draft, waiting: null }, async (body) => {
+        sent.push(body.body.told?.at ?? "");
+        return refusedOnce;
+      }, () => {});
+      expect(sent).toEqual(["2026-11-30T00:01:00+03:00", "2026-11-30T00:01:00+03:00", "2026-11-30T00:01:00+03:00"]);
+    }
+    finally {
+      now.mockRestore();
+    }
   });
 
   it("a critical value holds back everything entered with it, until who was told is recorded", async () => {

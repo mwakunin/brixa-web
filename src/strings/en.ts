@@ -754,7 +754,6 @@ export const en = {
     toldNow: "Just now",
     toldNowAt: (time: string) => `Just now, at ${time}`,
     toldAt: "or at",
-    toldYesterday: "yesterday",
     toldRecorded: (name: string, how: string, time: string) => `Told ${name}, ${how}, at ${time}.`,
     toldRecordedOn: (name: string, how: string, day: string, time: string) => `Told ${name}, ${how}, ${day} at ${time}.`,
     toldHowWords: { in_person: "in person", phone: "by phone" },
