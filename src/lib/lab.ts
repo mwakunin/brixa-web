@@ -1,6 +1,5 @@
 import type { paths } from "@/lib/api/schema";
 
-import { apiTime } from "@/lib/api/clock";
 import { ApiError, failureText } from "@/lib/api/refusal";
 import { businessDate, clockTime, dayWithin, printedDate } from "@/lib/dates";
 import { mayBeThousands, tooManyDigits } from "@/lib/typed-number";
@@ -121,7 +120,7 @@ const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
  * Who was told, with the day of a time given while the API's was not known,
  * once it is: it is the same call whenever it is sent, and sent again.
  */
-export function withDay(told: ToldDraft, now: Date | null = apiTime.now()): ToldDraft {
+export function withDay(told: ToldDraft, now: Date | null): ToldDraft {
   const { when } = told;
   return when?.kind === "at" && when.date === null && now && TIME.test(when.time)
     ? { ...told, when: { ...when, date: callDay(when.time, now) } }

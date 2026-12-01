@@ -201,7 +201,7 @@ export function ToldForm({ told, problems, held, help, results, onChange }: {
                   aria-describedby={[day && `${id}-day`, problemId("when")].filter(Boolean).join(" ") || undefined}
                   aria-invalid={problems.when ? true : undefined}
                   value={given?.time ?? ""}
-                  onChange={event => onChange(withDay({ ...told, when: event.target.value ? { kind: "at", time: event.target.value, date: null } : null }))}
+                  onChange={event => onChange(withDay({ ...told, when: event.target.value ? { kind: "at", time: event.target.value, date: null } : null }, apiTime.now()))}
                   className={cn("h-12 rounded-lg border border-input bg-card px-3.5 text-foreground disabled:bg-muted", problems.when && "border-2 border-problem-foreground")}
                 />
                 {day && <span id={`${id}-day`} className="font-semibold">{day}</span>}

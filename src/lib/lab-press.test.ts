@@ -724,6 +724,45 @@ describe("what the review found", () => {
     }
   });
 
+  it("the day kept is the one sent, though the screen takes its changes in later: after midnight, or once the API's time is not known", async () => {
+    const told = { name: "Dr Daniel Kamau", how: "phone" as const, when: { kind: "at" as const, time: "00:01", date: null } };
+    const refusedOnce = { kind: "refused", error: new ApiError({ kind: "failed", requestId: "1" }, 500) } as WriteState<never, never>;
+    const now = vi.spyOn(apiTime, "now");
+    try {
+      for (const later of [new Date("2026-12-01T00:03:00+03:00"), null]) {
+        const sent: string[] = [];
+        const desk = new ResultDesk(new Lab(() => true), ["A", "B"]);
+        desk.type("A");
+        desk.type("B");
+        desk.giveReason();
+        await desk.press("release");
+        desk.draft = { ...desk.draft, told, toldFor: ["r-A", "r-B"] };
+        const changes: ((known: ResultDraft) => ResultDraft)[] = [];
+        now.mockReturnValue(new Date("2026-11-30T23:59:00+03:00"));
+        await pressResults("release", { latest: () => desk.specimen, draft: desk.draft, waiting: { enter: null, release: null } }, {
+          enter: () => Promise.reject(new Error("nothing to enter")),
+          release: async (body) => {
+            sent.push(body.body.told?.at ?? "");
+            return refusedOnce;
+          },
+        }, update => changes.push(update));
+        const check = new CheckDesk(new Lab(() => true), "verify", ["A"]);
+        check.draft = { ...check.draft, told, toldFor: ["r-A"] };
+        const checkChanges: ((known: CheckDraft) => CheckDraft)[] = [];
+        await pressCheck({ group: check.group, draft: check.draft, waiting: null }, async (body) => {
+          sent.push(body.body.told?.at ?? "");
+          return refusedOnce;
+        }, update => checkChanges.push(update));
+        now.mockReturnValue(later);
+        const drafts = [changes.reduce((draft, change) => change(draft), desk.draft), checkChanges.reduce((draft, change) => change(draft), check.draft)];
+        expect([later, sent, drafts.map(draft => draft.told.when)]).toEqual([later, ["2026-11-30T00:01:00+03:00", "2026-11-30T00:01:00+03:00"], [{ ...told.when, date: "2026-11-30" }, { ...told.when, date: "2026-11-30" }]]);
+      }
+    }
+    finally {
+      now.mockRestore();
+    }
+  });
+
   it("a critical value holds back everything entered with it, until who was told is recorded", async () => {
     const { lab, desk } = scripted(["A", "B"], ["B"], []);
     desk.type("A");
