@@ -4,7 +4,12 @@
  * (`consult-press.test.ts`).
  *
  * The steps run one after another, each repeat-safe, and one done is kept
- * and not done again, so a press that stopped short is resumed:
+ * and not done again, so a press that stopped short is resumed. What the
+ * screen shows may have changed since: the results are read again when the
+ * panel is shown again. So a patient sent on with no answer is sent on again
+ * as they were, with nothing done before but asking about the results; and a
+ * signature with none is asked for again, wherever the patient goes by then.
+ * Otherwise:
  * - the results on the screen are marked read before anything is ordered or
  *   prescribed on them, at every press, as the answer says whether each
  *   still stands: one corrected since the screen was read stops the press
@@ -28,8 +33,10 @@ import { READY, type WriteState } from "@/lib/api/repeat-safe";
 
 export type OrderBody = NonNullable<paths["/encounters/{id}/orders"]["post"]["requestBody"]>["content"]["application/json"];
 export type Finished = paths["/queue-entries/{id}/finish"]["post"]["responses"][200]["content"]["application/json"];
+/** Where a patient is sent on to, as the doctor is told. */
+export type SentTo = "lab" | "wait" | "pharmacy" | "finish";
 /** `comeBack` is true when the patient is told they come back with results, false when they need not, and null when nothing is said. */
-export interface FinishSent { entryId: string; comeBack: boolean | null }
+export interface FinishSent { entryId: string; comeBack: boolean | null; to: SentTo }
 
 /** What the doctor has picked and typed for one patient, kept by the desk while they see others. */
 export interface ConsultDraft {
@@ -113,7 +120,7 @@ export interface ConsultAnswers {
  * How a press ended: the patient sent on, stopped (an answer is missing, or a step refused), or the results to read again:
  * one on the screen was corrected, or none is still to come for the patient to wait for.
  */
-export type ConsultPressed = { kind: "sent"; finished: Finished; prescription: string | null; /** Whether the API brings them back, once every result is out. */ comesBack: boolean } | { kind: "stopped" } | { kind: "corrected" } | { kind: "out" };
+export type ConsultPressed = { kind: "sent"; finished: Finished; /** Where, as they were sent. */ to: SentTo; prescription: string | null; /** Whether the API brings them back, once every result is out. */ comesBack: boolean } | { kind: "stopped" } | { kind: "corrected" } | { kind: "out" };
 
 const refusedAs = (state: WriteState<never, unknown> | WriteState<unknown, unknown>, code: string) =>
   state.kind === "refused" && state.error instanceof ApiError && state.error.refusal.kind === "refused" && state.error.refusal.code === code;
@@ -130,6 +137,16 @@ export function readShown<Body>(state: WriteState<Body, unknown>): WriteState<Bo
 /** Where sending the patient on stands, as the screen shows it: with no result still to come, the press reads them again. */
 export function finishShown<Body>(state: WriteState<Body, Finished>): WriteState<Body, Finished> {
   return refusedAs(state, "nothing_to_come_back_for") ? READY : state;
+}
+
+/** What sending the patient on again says: all else the first press did. */
+export function sentAgain(to: SentTo): Send {
+  switch (to) {
+    case "lab": return { kind: "to_lab", prescribe: false };
+    case "wait": return { kind: "wait", prescribe: false };
+    case "pharmacy": return { kind: "pharmacy", prescribe: false, sign: false };
+    case "finish": return { kind: "finish", sign: false };
+  }
 }
 
 /** Sends the patient on, one step after another; a step done is shown as done and not done again. */
@@ -155,8 +172,16 @@ export async function pressConsult(
     change(known => ({ ...known, ...rest, progress: { ...known.progress, ...update(known.progress) } }));
   let { prescribed, toRecord } = progress;
 
+  const sendOn = async (body: FinishSent): Promise<ConsultPressed> => {
+    const ended = await steps.finish.press(body);
+    if (ended.kind === "done")
+      return { kind: "sent", finished: ended.result, to: body.to, prescription: prescribed?.number ?? null, comesBack: ended.result.finished.comeBackWithResults };
+    return refusedAs(ended, "nothing_to_come_back_for") ? { kind: "out" } : stopped;
+  };
+
   // What is typed is saved first: the patient's panel goes once they are sent on, and a note not saved is not signed.
-  if (!progress.signed && keepsNote && !(await steps.save()))
+  // Once they have been sent on, with an answer or not, there is nothing left to save: the form is held.
+  if (!steps.finish.waiting && !progress.signed && keepsNote && !(await steps.save()))
     return stopped;
 
   // Whether a result still stands, from the answer to marking it read; null with no answer, or another refusal.
@@ -175,6 +200,12 @@ export async function pressConsult(
     if (!stands)
       return { kind: "corrected" };
   }
+
+  // It may not have gone through, so the results are asked about first all the same. Every other step was done before it
+  // was sent, and nothing can have been picked since: were the results all out by now, going on would sign a note that
+  // stays a draft while they wait.
+  if (steps.finish.waiting)
+    return sendOn(steps.finish.waiting);
 
   if (send.kind === "lab") {
     const tests = draft.picked.length;
@@ -210,10 +241,11 @@ export async function pressConsult(
     prescribed = { number: ended.result.prescription?.number ?? null };
     advance(() => ({ prescribed }), { medicines: [], prescribing: false });
   }
-  if ((send.kind === "pharmacy" || send.kind === "finish") && noteToSign) {
-    const current = answers.draftNote();
-    if (current) {
-      const ended = await steps.sign.press({ noteId: current.id });
+  const signing = steps.sign.waiting;
+  if (signing || ((send.kind === "pharmacy" || send.kind === "finish") && noteToSign)) {
+    const noteId = signing?.noteId ?? answers.draftNote()?.id;
+    if (noteId) {
+      const ended = await steps.sign.press({ noteId });
       if (ended.kind !== "done")
         return stopped;
       answers.signed(ended.result);
@@ -223,8 +255,5 @@ export async function pressConsult(
   }
   // The screen says they come back: the API is asked for it, whatever was ticked before a test was picked.
   const comesBack = send.kind === "lab" || send.kind === "to_lab" || send.kind === "wait";
-  const ended = await steps.finish.press(steps.finish.waiting ?? { entryId, comeBack: comesBack ? true : draft.noNeedToComeBack ? false : null });
-  if (ended.kind === "done")
-    return { kind: "sent", finished: ended.result, prescription: prescribed?.number ?? null, comesBack: ended.result.finished.comeBackWithResults };
-  return refusedAs(ended, "nothing_to_come_back_for") ? { kind: "out" } : stopped;
+  return sendOn({ entryId, comeBack: comesBack ? true : draft.noNeedToComeBack ? false : null, to: send.kind === "to_lab" ? "lab" : send.kind });
 }

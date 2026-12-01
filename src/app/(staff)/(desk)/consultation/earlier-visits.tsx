@@ -7,7 +7,7 @@ import type { Consultation } from "@/lib/consultation";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useConsultation } from "@/hooks/use-consultation";
-import { usePatientVisits } from "@/hooks/use-patients";
+import { usePatientVisits, VISITS_PAGE } from "@/hooks/use-patients";
 import { apiNow } from "@/lib/api/clock";
 import { failureText } from "@/lib/api/refusal";
 import { earlierVisits, NOTE_PARTS, resultsShown, vitalsShown } from "@/lib/consultation";
@@ -36,6 +36,7 @@ export function EarlierVisits({ patientId, current, onBack }: { patientId: strin
           : (
               <>
                 <Reading read={visits} />
+                {visits.data && visits.data.length >= VISITS_PAGE && <p className="text-sm text-muted-foreground">{words.earlier.latest(VISITS_PAGE)}</p>}
                 {listed?.length === 0 && <p className="text-secondary-foreground">{words.earlier.none}</p>}
                 {listed && listed.length > 0 && (
                   <ul className="flex max-w-[760px] flex-col gap-2">

@@ -5,9 +5,9 @@ import type { Allergy, Consultation, Diagnosis, Note, Order } from "./consultati
  * another audited read.
  *
  * An answer may be put into a record read before it was written, or after:
- * it is replayed after none came, or put again into a read that was under
- * way (`api/kept-changes.ts`). So each does nothing to a record that has it
- * already, and what the record says that is newer is never undone.
+ * it may come after none did, or be put into a read it came under
+ * (`api/kept-changes.ts`). So each does nothing to a record that has it
+ * already, and undoes nothing it can be seen to be older than.
  */
 
 const replaced = <One extends { id: string }>(all: readonly One[], id: string, change: (one: One) => One) => all.map(one => (one.id === id ? change(one) : one));
@@ -38,8 +38,9 @@ export function withSigned(known: Consultation, signed: Note): Consultation {
 
 /** An allergy recorded. A standing "none known" gives way to it, as the API records it; one removed since stays removed. */
 export function withAllergy(known: Consultation, allergy: Allergy): Consultation {
-  const standing = known.allergies.filter(one => one.category !== "none_known");
-  return { ...known, allergies: standing.some(one => one.id === allergy.id) ? standing : [...standing, allergy] };
+  if (known.allergies.some(one => one.id === allergy.id))
+    return known;
+  return { ...known, allergies: [...known.allergies.filter(one => one.category !== "none_known"), allergy] };
 }
 
 /** The diagnoses as shown: those standing first, the main one before the rest. With `main`, no other standing one is the main one. */

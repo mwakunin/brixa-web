@@ -21,7 +21,7 @@ import { failureText, unwrap } from "@/lib/api/refusal";
 import { apiNow } from "@/lib/api/clock";
 import { IDEMPOTENCY_HEADER, READY, sentIn, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
 import { withDiagnosis, withMain, withNewDiagnosis, withOrder, withRecorded, withSigned } from "@/lib/consult-answers";
-import { finishShown, pressConsult, readShown, type Step } from "@/lib/consult-press";
+import { finishShown, pressConsult, readShown, sentAgain, type SentTo, type Step } from "@/lib/consult-press";
 import {
   allergicCodes,
   allergiesShown,
@@ -60,7 +60,7 @@ const words = en.consultation;
 export interface Sent {
   entryId: string;
   name: string;
-  kind: "lab" | "wait" | "pharmacy" | "finish";
+  kind: SentTo;
   prescription: string | null;
   /** Whether they come back with a result, though nothing on the screen was still to come. */
   comesBack: boolean;
@@ -271,9 +271,9 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
         onSent({
           entryId: entry.entryId,
           name,
-          kind: send.kind === "lab" || send.kind === "to_lab" ? "lab" : send.kind,
+          kind: ended.to,
           prescription: ended.prescription,
-          comesBack: ended.comesBack && (send.kind === "pharmacy" || send.kind === "finish"),
+          comesBack: ended.comesBack && (ended.to === "pharmacy" || ended.to === "finish"),
           savedAt: clockTime(ended.finished.finished.endedAt ? new Date(ended.finished.finished.endedAt) : apiNow()),
         });
       }
@@ -296,7 +296,10 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
     return !isError;
   }
 
-  const label = sendLabel(send, name);
+  // While sending them on waits for its answer, the button says what it does again, whatever the screen shows by now.
+  const unanswered = waitingIn(finish.state)?.body.to;
+  const said = unanswered ? sentAgain(unanswered) : send;
+  const label = sendLabel(said, name);
   const mainLabel = sending ? words.sending : problem?.kind === "no_answer" ? words.tryAgain(label) : label;
   const triaged = consultation.complaint ?? consultation.vitals.find(vital => !vital.enteredInError) ?? null;
   const prescriptions = consultation.orders.filter(written => written.prescription !== null);
@@ -461,7 +464,7 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
         </div>
         <p className="text-sm text-muted-foreground">
           {[
-            send.kind === "lab" ? words.underLab(name) : send.kind === "pharmacy" ? words.underPharmacy : send.kind === "to_lab" ? words.underToLab(name) : send.kind === "wait" ? words.results.underWait(name) : words.underFinish,
+            said.kind === "lab" ? words.underLab(name) : said.kind === "pharmacy" ? words.underPharmacy : said.kind === "to_lab" ? words.underToLab(name) : said.kind === "wait" ? words.results.underWait(name) : words.underFinish,
             consultation.results.length > 0 ? words.results.underRead : null,
             draft.procedures.length > 0 ? words.underProcedures(draft.procedures.length) : null,
           ].filter(Boolean).join(" ")}

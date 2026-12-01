@@ -618,6 +618,7 @@ export const en = {
       failed: (why: string) => `The record could not be read: ${why}`,
       readBefore: "What is below was read before.",
       none: "No earlier visit here.",
+      latest: (count: number) => `Only the latest ${count} visits are listed.`,
       nothing: "Nothing was recorded on this visit.",
       open: "Open",
       openWhich: (visit: string) => `Open the visit: ${visit}`,

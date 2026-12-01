@@ -56,6 +56,9 @@ describe("what a write answered, put into the consultation", () => {
     expect(withAllergy(visit({ allergies: [allergy()] }), allergy()).allergies).toEqual([allergy()]);
     const removed = visit({ allergies: [allergy({ removedAt: "2026-12-01T09:00:05.000Z" })] });
     expect(withAllergy(removed, allergy())).toEqual(removed);
+    // Asked again since, and none: what was removed takes nothing from it.
+    const askedAgain = visit({ allergies: [allergy({ removedAt: "2026-12-01T09:00:05.000Z" }), none] });
+    expect(withAllergy(askedAgain, allergy())).toEqual(askedAgain);
   });
 
   it("a diagnosis is added once, the main one before the rest, and stays as a later read has it", () => {

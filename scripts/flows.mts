@@ -2974,17 +2974,30 @@ const resultsFlow: Flow = {
       await queue.getByRole("listitem").filter({ hasText: third }).getByText("back with results").waitFor({ timeout: 45_000 });
     });
 
-    await step("a patient whose last result comes out while the doctor has them is not sent to wait for it: it is read and said, and they are sent on", async () => {
+    await step("a patient whose last result comes out while the doctor has them is not sent to wait for it, though it comes out once that had no answer: it is read and said, and they are sent on", async () => {
       await ok("sending for the patient early", clerk.post(`${API_URL}/encounters/${today()[3]}/queue`, { headers: as(), data: { servicePointId: clinicId } }), 201);
       await queue.getByRole("button", { name: `Call in ${fourth}` }).click({ timeout: 45_000 });
       await heading(page).filter({ hasText: fourth }).waitFor();
       await results.getByText("Still to come: Full blood count.").waitFor();
-      await resulted(taken[3]!.specimen, taken[3]!.count, count(analytes.count, 13.1), false);
+      // Sending them to wait never reaches the API, so it has no answer. The last result comes out, and the doctor turns to
+      // another patient and back, so the visit is read again: the button still sends them to wait, and signs nothing.
+      const finishCall = (url: URL) => /^\/queue-entries\/[\w-]+\/finish$/.test(url.pathname);
+      await page.route(finishCall, route => (route.request().method() === "POST" ? route.abort("connectionreset") : route.continue()));
       await page.getByRole("button", { name: `Send ${fourth} to wait for the results` }).click();
+      await page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
+      await page.unroute(finishCall);
+      await resulted(taken[3]!.specimen, taken[3]!.count, count(analytes.count, 13.1), false);
+      await queue.getByRole("button", { name: `Call in ${second}` }).click({ timeout: 45_000 });
+      await heading(page).filter({ hasText: second }).waitFor();
+      await queue.getByRole("button", { name: new RegExp(`^${fourth}`) }).click();
+      await heading(page).filter({ hasText: fourth }).waitFor();
+      await results.getByText("13.1 g/dL", { exact: true }).waitFor();
+      await page.getByRole("button", { name: `Try again: send ${fourth} to wait for the results` }).click();
       await page.getByRole("alert").filter({ hasText: "No result is still to come: the last came out, or its test was cancelled" }).waitFor();
       await results.getByText("13.1 g/dL", { exact: true }).waitFor();
       const { entries } = await (await doctor.get(`${API_URL}/service-points/${clinicId}/queue`, { headers: as() })).json() as { entries: { encounterId: string; status: string }[] };
       expect("the patient, with the doctor still", entries.filter(entry => entry.encounterId === today()[3]).map(entry => entry.status), ["serving"]);
+      expect("the note, meanwhile", (await consultationOf(today()[3]!)).notes.map(note => note.status), ["draft"]);
       await page.getByRole("button", { name: `Sign the note and finish with ${fourth}` }).click();
       await page.getByRole("status").filter({ hasText: `Finished with ${fourth}.` }).waitFor();
       expect("the note", (await consultationOf(today()[3]!)).notes.map(note => note.status), ["signed"]);

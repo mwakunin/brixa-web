@@ -5,8 +5,8 @@ import type { MedicineDraft, Note, Order, PrescriptionBody, Result } from "./con
 
 import { ApiError } from "./api/refusal";
 import { type Action, READY, settle, toSend, waitingIn, type WriteState } from "./api/repeat-safe";
-import { emptyConsult, pressConsult } from "./consult-press";
-import { labNotSent, labWaiting, sendFor } from "./consultation";
+import { emptyConsult, pressConsult, sentAgain } from "./consult-press";
+import { labNotSent, labWaiting, sendFor, sendLabel } from "./consultation";
 
 /** Numbers that look random and are the same on every run, so a failure is the same failure again. */
 function numbers(seed: number) {
@@ -79,6 +79,8 @@ class Visit {
 
   async send<Body, Done>(name: string, body: Body, write: (body: Body) => Done): Promise<WriteState<Body, Done>> {
     const action = toSend(waitingIn(this.states.get(name) ?? READY) as Action<Body> | null, body);
+    if (name !== "finish" && name !== "read" && this.waiting("finish"))
+      this.broken.push(`${name}, with no answer yet to sending the patient on`);
     const outcome = this.outcome();
     this.meanwhile();
     let state: WriteState<Body, Done>;
@@ -145,10 +147,13 @@ class Desk {
     visit.onScreen = this.shown.map(shown => shown.id);
     visit.stood.clear();
     const send = this.send();
-    const told = ["lab", "to_lab", "wait"].includes(send.kind);
     const step = <Body, Done>(name: string, write: (body: Body) => Done) => ({ waiting: visit.waiting<Body>(name), press: (body: Body) => visit.send(name, body, write) });
     const steps: ConsultSteps = {
-      save: async () => visit.outcome() === "ok",
+      save: async () => {
+        if (visit.waiting("finish"))
+          visit.broken.push("saved the note, with no answer yet to sending the patient on");
+        return visit.outcome() === "ok";
+      },
       read: step("read", ({ resultId }: { resultId: string }) => {
         if (visit.withdrawn.has(resultId))
           throw refusal("not_reviewable");
@@ -197,10 +202,13 @@ class Desk {
         visit.acted("sent the patient on");
         visit.comesBack = body.comeBack !== false && visit.toCome();
         visit.finished = body;
+        const told = body.to === "lab" || body.to === "wait";
         if (told && !visit.comesBack)
-          visit.broken.push(`told to come back (${send.kind}), and nobody brings them back`);
+          visit.broken.push(`told to come back (${body.to}), and nobody brings them back`);
         if (!told && this.draft.noNeedToComeBack && visit.comesBack)
           visit.broken.push("brought back, with no need to come back");
+        if (body.to === "wait" && visit.note !== "draft" && !this.draft.progress.signed)
+          visit.broken.push("sent to wait, with the note signed");
         return { finished: { endedAt: null, comeBackWithResults: visit.comesBack } } as never;
       }),
     };
@@ -220,8 +228,13 @@ class Desk {
     });
     if (ended.kind === "corrected" || ended.kind === "out")
       this.corrected = true;
-    if (ended.kind === "sent" && (told || ended.comesBack) !== visit.comesBack)
-      visit.broken.push(`comes back: ${visit.comesBack}, and the doctor was told ${told || ended.comesBack}`);
+    if (ended.kind === "sent") {
+      const told = ended.to === "lab" || ended.to === "wait" || ended.comesBack;
+      if (told !== visit.comesBack)
+        visit.broken.push(`comes back: ${visit.comesBack}, and the doctor was told ${told}`);
+      if (ended.to !== visit.finished?.to)
+        visit.broken.push(`sent to ${visit.finished?.to}, and the doctor was told ${ended.to}`);
+    }
     return ended;
   }
 }
@@ -262,8 +275,11 @@ describe("whatever answers are lost, dropped or refused, in whatever order", () 
           visit.results = [...visit.results, result(`r-corrected-${++versions}`, old.orderItemId)];
         }
       };
-      // The lab works on as a press's writes are on their way: one result out, corrected, or being corrected.
+      // The lab works on as a press's writes are on their way: one result out, corrected, or being corrected. A check for
+      // results asked for before the press may be answered then too.
       visit.meanwhile = () => {
+        if (chance(0.05))
+          desk.readAgain();
         if (chance(0.1))
           [comes, corrects, takesBack][Math.floor(next() * 3)]!();
       };
@@ -282,6 +298,8 @@ describe("whatever answers are lost, dropped or refused, in whatever order", () 
             if (!visit.held())
               desk.readAgain();
           }],
+          // The doctor turns to another patient and back: the panel reads again, whatever waits for its answer.
+          ["the panel is shown again", () => desk.readAgain()],
           ["a result comes", comes],
           ["a result is corrected", () => {
             if (chance(0.5))
@@ -291,7 +309,7 @@ describe("whatever answers are lost, dropped or refused, in whatever order", () 
             if (item.kind === "lab")
               item.status = "done";
           }))],
-        ] as [string, () => unknown][])[Math.floor(next() * 11)]!;
+        ] as [string, () => unknown][])[Math.floor(next() * 12)]!;
         trail.push(what);
         await act();
       }
@@ -329,7 +347,7 @@ describe("the doctor's one button, with results on the screen", () => {
     const { visit, desk } = back(["r-0", "r-1"]);
     desk.free({ medicines: [medicine()] });
     expect(await desk.press()).toMatchObject({ kind: "sent", prescription: "RX-1" });
-    expect([[...visit.read.keys()], visit.note, visit.finished]).toEqual([["r-0", "r-1"], "signed", { entryId: "q-1", comeBack: null }]);
+    expect([[...visit.read.keys()], visit.note, visit.finished]).toEqual([["r-0", "r-1"], "signed", { entryId: "q-1", comeBack: null, to: "pharmacy" }]);
     // Each was read before anything was done, the prescription included.
     expect(visit.broken).toEqual([]);
   });
@@ -349,6 +367,50 @@ describe("the doctor's one button, with results on the screen", () => {
       expect(await desk.press()).toMatchObject({ kind: "sent", comesBack });
       expect([noNeed, visit.comesBack, visit.broken]).toEqual([noNeed, comesBack, []]);
     }
+  });
+
+  it("sends a patient on again as they were sent, and signs nothing, though the results are all out by then", async () => {
+    for (const lost of ["lost", "dropped"] as const) {
+      const { visit, desk } = back(["r-0"]);
+      const [last] = visit.order("lab", 1).items;
+      last!.status = "done";
+      desk.readAgain();
+      let writes = 0;
+      visit.outcome = () => (++writes === 2 + 1 ? lost : "ok");
+      expect(await desk.press()).toEqual({ kind: "stopped" });
+      expect([lost, visit.waiting("finish")]).toEqual([lost, { entryId: "q-1", comeBack: true, to: "wait" }]);
+      // The last comes out, and the panel is shown again with it: the button would now sign the note and finish.
+      visit.results.push(result("r-1", last!.id));
+      desk.readAgain();
+      expect(desk.send()).toMatchObject({ kind: "finish", sign: true });
+
+      const ended = await desk.press();
+
+      // The button said what it did again, not what it would do now.
+      expect(sendLabel(sentAgain("wait"), "Amina")).toBe("Send Amina to wait for the results");
+      // It had gone through: they wait, and come back. Or it had not: the API refuses, and the results are read.
+      expect([lost, ended]).toEqual([lost, lost === "lost" ? expect.objectContaining({ kind: "sent", to: "wait" }) : { kind: "out" }]);
+      expect([lost, visit.note, visit.broken]).toEqual([lost, "draft", []]);
+    }
+  });
+
+  it("sends a signature again before anything else, wherever the patient goes by then", async () => {
+    const { visit, desk } = back(["r-0"]);
+    let writes = 0;
+    visit.outcome = () => (++writes === 3 ? "lost" : "ok");
+    expect(await desk.press()).toEqual({ kind: "stopped" });
+    expect(visit.waiting("sign")).toEqual({ noteId: "n" });
+    // Another clinician's test was taken meanwhile: the patient is to wait for it.
+    visit.order("lab", 1).items[0]!.status = "done";
+    desk.readAgain();
+
+    expect(await desk.press()).toMatchObject({ kind: "sent", to: "wait" });
+    expect([visit.waiting("sign"), desk.draft.progress.signed, visit.broken]).toEqual([null, true, []]);
+  });
+
+  it("names where a patient is sent on to again, with nothing else done", () => {
+    expect((["lab", "wait", "pharmacy", "finish"] as const).map(to => sendLabel(sentAgain(to), "Amina")))
+      .toEqual(["Send Amina to the lab", "Send Amina to wait for the results", "Send Amina to the pharmacy", "Finish with Amina"]);
   });
 
   it("says nothing more of one nobody brings back", async () => {
@@ -408,14 +470,14 @@ describe("the doctor's one button, with results on the screen", () => {
     const { visit, desk } = back([]);
     expect(desk.send().kind).toBe("wait");
     expect(await desk.press()).toMatchObject({ kind: "sent" });
-    expect([visit.note, visit.finished]).toEqual(["draft", { entryId: "q-1", comeBack: true }]);
+    expect([visit.note, visit.finished]).toEqual(["draft", { entryId: "q-1", comeBack: true, to: "wait" }]);
   });
 
   it("with no need to come back, signs the note and says so as the patient is sent on", async () => {
     const { visit, desk } = back([]);
     desk.free({ noNeedToComeBack: true });
     expect(await desk.press()).toMatchObject({ kind: "sent" });
-    expect([visit.note, visit.finished]).toEqual(["signed", { entryId: "q-1", comeBack: false }]);
+    expect([visit.note, visit.finished]).toEqual(["signed", { entryId: "q-1", comeBack: false, to: "finish" }]);
   });
 
   it("does not send the patient to wait when the last result came out meanwhile: it is read, and they are sent on", async () => {
@@ -454,7 +516,7 @@ describe("the doctor's one button, with results on the screen", () => {
     desk.free({ noNeedToComeBack: true });
     desk.free({ picked: ["t-1"] });
     expect(await desk.press()).toMatchObject({ kind: "sent" });
-    expect([visit.finished, visit.comesBack, visit.broken]).toEqual([{ entryId: "q-1", comeBack: true }, true, []]);
+    expect([visit.finished, visit.comesBack, visit.broken]).toEqual([{ entryId: "q-1", comeBack: true, to: "lab" }, true, []]);
   });
 
   it("does not mark read what came after the screen was read", async () => {
