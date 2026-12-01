@@ -1,9 +1,10 @@
 import type { paths } from "@/lib/api/schema";
 
 import type { WriteState } from "@/lib/api/repeat-safe";
+import type { Visit } from "@/lib/visits";
 
 import { ApiError } from "@/lib/api/refusal";
-import { businessDate, dayWithin } from "@/lib/dates";
+import { businessDate, dayWithin, printedDay, printedSince } from "@/lib/dates";
 import { mayBeThousands } from "@/lib/typed-number";
 import { offeredTests } from "@/lib/walk-in";
 import { en } from "@/strings/en";
@@ -15,6 +16,9 @@ export type Order = Consultation["orders"][number];
 export type Note = Consultation["notes"][number];
 export type Vital = Consultation["vitals"][number];
 export type Allergy = Consultation["allergies"][number];
+
+/** A lab result as the doctor sees it: released or verified. */
+export type Result = Consultation["results"][number];
 
 /** A diagnosis found by name (`GET /icd-codes?q=`). */
 export type IcdCode = paths["/icd-codes"]["get"]["responses"][200]["content"]["application/json"]["codes"][number];
@@ -156,6 +160,43 @@ export function labNotSent(orders: readonly Order[]): Order["items"] {
   return orders.flatMap(order => order.items.filter(item => item.kind === "lab" && item.status === "ordered"));
 }
 
+/** The lab tests taken whose result is not out yet: the patient waits for them. */
+export function labWaiting(orders: readonly Order[], results: readonly Result[]): Order["items"] {
+  const back = new Set(results.map(result => result.orderItemId));
+  return orders.flatMap(order => order.items.filter(item => item.kind === "lab" && item.status === "done" && !back.has(item.id)));
+}
+
+/** Where a lab test on this visit stands: taken is not done, until its result is out. */
+export function testStatus(item: Pick<Order["items"][number], "id" | "status">, results: readonly Result[]): string {
+  if (item.status !== "done")
+    return words.itemStatus[item.status];
+  return results.some(result => result.orderItemId === item.id) ? words.itemStatus.back : words.itemStatus.withLab;
+}
+
+/** How soon a result needs reading: critical, outside the usual range, or neither. */
+const weight = (result: Result) => (result.hasCritical ? 0 : result.values.some(value => value.flag !== null) ? 1 : 2);
+
+/** The results in the order the doctor reads them: critical first, then outside the usual range, then by name. */
+export function resultsShown(results: readonly Result[]): Result[] {
+  return [...results].sort((a, b) => weight(a) - weight(b) || a.name.localeCompare(b.name));
+}
+
+/** Who entered a result, and who verified it, or why it went out with nobody to. */
+export function resultBy(result: Result, today: string): string {
+  const at = (when: string | null) => printedSince(new Date(when ?? result.enteredAt), today);
+  return result.verifiedBy
+    ? words.results.verifiedBy(result.enteredBy.name, result.verifiedBy.name, at(result.verifiedAt))
+    : words.results.releasedBy(result.enteredBy.name, at(result.releasedAt), result.releaseReason ?? "");
+}
+
+/** The patient's other visits, newest first, each in one line: when, what kind, and whom they saw. */
+export function earlierVisits(visits: readonly Visit[], current: string, today: string): { id: string; line: string }[] {
+  return visits
+    .filter(visit => visit.id !== current && visit.status !== "cancelled")
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+    .map(visit => ({ id: visit.id, line: [printedDay(businessDate(new Date(visit.startedAt)), today), words.earlier.kinds[visit.kind], visit.attending?.name].filter(Boolean).join(" · ") }));
+}
+
 /** A medicine as the doctor sees it: "Artemether / lumefantrine 20 mg / 120 mg, tablet". */
 export function drugName(drug: Pick<Drug, "genericName" | "strength" | "form">): string {
   return `${drug.genericName} ${drug.strength}, ${drug.form.toLowerCase()}`;
@@ -256,15 +297,18 @@ export function medicineFieldProblem(path: string, lines: readonly MedicineDraft
 export type Send
   = | { kind: "lab"; tests: number; prescribe: boolean }
     | { kind: "to_lab"; prescribe: boolean }
+    | { kind: "wait"; prescribe: boolean }
     | { kind: "pharmacy"; prescribe: boolean; sign: boolean }
     | { kind: "finish"; sign: boolean };
 
-export function sendFor(on: { picked: number; notSent: number; medicines: number; prescribed: boolean; noteHasWords: boolean }): Send {
+export function sendFor(on: { picked: number; notSent: number; /** Tests taken, whose result is not out. */ waiting: number; comeBack: boolean; medicines: number; prescribed: boolean; noteHasWords: boolean }): Send {
   const prescribe = on.medicines > 0;
   if (on.picked > 0)
     return { kind: "lab", tests: on.picked, prescribe };
   if (on.notSent > 0)
     return { kind: "to_lab", prescribe };
+  if (on.waiting > 0 && on.comeBack)
+    return { kind: "wait", prescribe };
   if (prescribe || on.prescribed)
     return { kind: "pharmacy", prescribe, sign: on.noteHasWords };
   return { kind: "finish", sign: on.noteHasWords };
@@ -277,6 +321,8 @@ export function sendLabel(send: Send, name: string): string {
       return send.prescribe ? words.send.labPrescribe(send.tests, name) : words.send.lab(send.tests, name);
     case "to_lab":
       return send.prescribe ? words.send.toLabPrescribe(name) : words.send.toLab(name);
+    case "wait":
+      return send.prescribe ? words.send.waitPrescribe(name) : words.send.wait(name);
     case "pharmacy":
       if (send.prescribe)
         return send.sign ? words.send.pharmacySign(name) : words.send.pharmacy(name);

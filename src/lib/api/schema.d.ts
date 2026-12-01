@@ -6389,7 +6389,7 @@ export interface paths {
         put?: never;
         /**
          * Finish with a patient
-         * @description Optionally sends them on to the next queue in the same step. Triage also sets how soon they must be seen. A clinic finishing with a patient whose lab tests still wait has them come back once every result is released or verified, unless `comeBackWithResults` is false.
+         * @description Optionally sends them on to the next queue in the same step. Triage also sets how soon they must be seen. A clinic finishing with a patient whose lab tests still wait has them come back once every result is released or verified, unless `comeBackWithResults` is false. Told to have them come back (true) when no test waits, it refuses: the last result came out after the clinician read the visit.
          */
         post: {
             parameters: {

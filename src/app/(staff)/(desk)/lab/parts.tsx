@@ -1,11 +1,12 @@
 "use client";
 
-import { ArrowDown, ArrowUp, CircleAlert, Clock, TriangleAlert } from "lucide-react";
+import { Clock, TriangleAlert } from "lucide-react";
 import { useId, useState } from "react";
 
-import type { Flag, LabResult, Reason, ToldDraft, ToldField } from "@/lib/lab";
+import type { LabResult, Reason, ToldDraft, ToldField } from "@/lib/lab";
 import type { Refused } from "@/lib/lab-press";
 
+import { FlagBadge } from "@/components/lab-result";
 import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -14,9 +15,9 @@ import { api } from "@/lib/api/client";
 import { apiNow, apiTime } from "@/lib/api/clock";
 import { unwrap } from "@/lib/api/refusal";
 import { type WriteState } from "@/lib/api/repeat-safe";
-import { businessDate, clockTime } from "@/lib/dates";
+import { clockTime } from "@/lib/dates";
 import { documentFailureText, documentTab, openDocument } from "@/lib/documents";
-import { callDayShown, flagShown, labRefusalText, rangeWords, toldWords, valueWords, withDay } from "@/lib/lab";
+import { callDayShown, labRefusalText, valueWords, withDay } from "@/lib/lab";
 import { ageWords } from "@/lib/triage";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
@@ -66,32 +67,6 @@ export function UrgentBadge() {
 
 export function NotPaidBadge() {
   return <Badge kind="desk">{words.notPaid}</Badge>;
-}
-
-/** The API's flag on a value, by word, with an icon to find it by. */
-export function FlagBadge({ flag }: { flag: Flag | null }) {
-  const shown = flagShown(flag);
-  if (!shown)
-    return null;
-  const Icon = { down: ArrowDown, up: ArrowUp, mark: CircleAlert, warning: TriangleAlert }[shown.icon];
-  return <Badge kind={shown.kind} className="justify-self-start"><Icon aria-hidden="true" />{shown.word}</Badge>;
-}
-
-/** A result's values as the API judged them: each with its unit, the usual range applied and its flag. */
-export function ResultValues({ result }: { result: LabResult }) {
-  return (
-    // The flag's column is never narrower than its badge: on a tablet, a critical flag would otherwise be cut off.
-    <dl className="grid grid-cols-[minmax(0,2fr)_minmax(0,1.2fr)_minmax(0,1.4fr)_minmax(max-content,1fr)] items-center gap-x-3.5 gap-y-2">
-      {result.values.map(value => (
-        <div key={value.analyteId} className="contents">
-          <dt className="font-semibold">{value.name}</dt>
-          <dd className="text-lg font-semibold">{valueWords(value)}</dd>
-          <dd className="text-sm text-secondary-foreground">{rangeWords(value.range) ?? ""}</dd>
-          <dd className="flex"><FlagBadge flag={value.flag} /></dd>
-        </div>
-      ))}
-    </dl>
-  );
 }
 
 /** A choice pressed like a button, one of a few. */
@@ -213,11 +188,6 @@ export function ToldForm({ told, problems, held, help, results, onChange }: {
       </AlertDescription>
     </Alert>
   );
-}
-
-/** Who was told of a critical value, once recorded. */
-export function ToldLine({ told }: { told: NonNullable<LabResult["told"]> }) {
-  return <p className="text-sm text-secondary-foreground">{toldWords(told, businessDate(apiNow()))}</p>;
 }
 
 /**

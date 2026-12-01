@@ -45,11 +45,15 @@ export function usePatient(id: string, enabled = true) {
   });
 }
 
-/** A patient's visits, newest first (`GET /encounters?patientId=`), read at each opening as the record is. The first page is all the front desk needs. */
-export function usePatientVisits(patientId: string) {
+/** How many visits the API lists at once. */
+export const VISITS_PAGE = 100;
+
+/** A patient's latest visits, newest first (`GET /encounters?patientId=`), read at each opening as the record is: the first page, which the earlier visits say when it is full. `failsOffline`: asked for offline, it fails and says so, rather than waiting for the connection. */
+export function usePatientVisits(patientId: string, { failsOffline = false } = {}) {
   return useQuery({
     queryKey: visitsKey(patientId),
     queryFn: async () => (await unwrap(api.GET("/encounters", { params: { query: { patientId } } }))).encounters,
+    ...(failsOffline ? { networkMode: "always" as const } : {}),
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
   });
