@@ -225,7 +225,7 @@ class Desk {
 }
 
 describe("whatever answers are lost, dropped or refused, in whatever order", () => {
-  it("a patient can always be sent on, once, with each thing done once, and nothing done on a result withdrawn and not read again", async () => {
+  it("a patient can always be sent on, once, with each thing done once, and nothing done before each result on the screen was asked about and stood", async () => {
     for (let seed = 1; seed <= 3_000; seed++) {
       const next = numbers(seed);
       const chance = (of: number) => next() < of;
