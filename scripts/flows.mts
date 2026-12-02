@@ -3525,7 +3525,13 @@ const pharmacyFlow: Flow = {
       await panel.getByRole("button", { name: "Cancel this preparation" }).click();
       expect("the keyboard, at the reason", await focused(panel.getByLabel("Why it is cancelled")), true);
       await panel.getByRole("button", { name: "Cancel it and put it back on the shelf" }).click();
-      await panel.getByText("Say why, in 3 to 200 characters.", { exact: true }).waitFor();
+      const sayWhy = panel.getByText("Say why, in 3 to 200 characters.", { exact: true });
+      await sayWhy.waitFor();
+      // Closed and opened again, it is asked afresh, with nothing yet to put right.
+      await panel.getByRole("button", { name: "Keep it prepared" }).click();
+      await panel.getByRole("button", { name: "Cancel this preparation" }).click();
+      await panel.getByLabel("Why it is cancelled").waitFor();
+      expect("what to put right, before anything is pressed", await sayWhy.count(), 0);
       await panel.getByLabel("Why it is cancelled").fill("Did not come back to pay");
       const found = await loseAnswer(/^\/dispenses\/[\w-]+\/cancel$/);
       await panel.getByRole("button", { name: "Cancel it and put it back on the shelf" }).click();

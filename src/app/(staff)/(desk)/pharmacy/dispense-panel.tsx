@@ -67,6 +67,8 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
   const [turned, setTurned] = useState(false);
   function turn(reason: string | null) {
     setTurned(true);
+    // Opened again, the reason is asked afresh: nothing typed yet is wrong.
+    setPointed(0);
     setReason(reason);
   }
   const work = useRef<HTMLDivElement>(null);
