@@ -99,8 +99,8 @@ export function vitalsShown(vitals: readonly Vital[]): { code: ShownVital; label
 }
 
 /** The allergies standing on record: those found, a standing "none known", or nobody has asked. */
-export function allergiesShown(allergies: readonly Allergy[]): { kind: "found"; lines: string[] } | { kind: "none_known" } | { kind: "not_asked" } {
-  const standing = allergies.filter(allergy => allergy.removedAt === null);
+export function allergiesShown(allergies: readonly (Pick<Allergy, "category" | "allergen" | "severity"> & { /** Left out where the API gives only those standing. */ removedAt?: Allergy["removedAt"] })[]): { kind: "found"; lines: string[] } | { kind: "none_known" } | { kind: "not_asked" } {
+  const standing = allergies.filter(allergy => !allergy.removedAt);
   const found = standing.filter(allergy => allergy.category !== "none_known");
   if (found.length > 0)
     return { kind: "found", lines: found.map(allergy => (allergy.severity ? words.allergyWithSeverity(allergy.allergen ?? "", en.triage.severities[allergy.severity]) : allergy.allergen ?? "")) };

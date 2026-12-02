@@ -73,6 +73,11 @@ describe("the allergies in the header", () => {
     expect(allergiesShown([allergy("none_known", null)])).toEqual({ kind: "none_known" });
     expect(allergiesShown([allergy("drug", "Sulfa", "2026-11-02T08:00:00.000Z")])).toEqual({ kind: "not_asked" });
   });
+
+  it("are all of those given, where the API gives only those standing", () => {
+    expect(allergiesShown([{ category: "drug", allergen: "Penicillin", severity: null }])).toEqual({ kind: "found", lines: ["Penicillin"] });
+    expect(allergiesShown([{ category: "none_known", allergen: null, severity: null }])).toEqual({ kind: "none_known" });
+  });
 });
 
 describe("the last visit in one line", () => {

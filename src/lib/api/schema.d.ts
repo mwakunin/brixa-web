@@ -2385,6 +2385,146 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/staff/members/{id}/end-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End a member's access
+         * @description When they leave. Their next request here is answered as a stranger's, whatever sign-in it carries; their work elsewhere is not touched. What they recorded stays, under their name. Invited again, they come back with what the invitation offers, and no private records. Not one's own (`your_own_access`). A cashier's open shift stays open, and the answer says so.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Ended */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            openShift: boolean;
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description One's own access; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            code: string;
+                        };
+                    };
+                };
+                /** @description Not a member's id */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "id"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/staff/members/{id}/sensitive-access": {
         parameters: {
             query?: never;
@@ -6389,7 +6529,7 @@ export interface paths {
         put?: never;
         /**
          * Finish with a patient
-         * @description Optionally sends them on to the next queue in the same step. Triage also sets how soon they must be seen. A clinic finishing with a patient whose lab tests still wait has them come back once every result is released or verified, unless `comeBackWithResults` is false. Told to have them come back (true) when no test waits, it refuses: the last result came out after the clinician read the visit.
+         * @description Optionally sends them on to the next queue in the same step. Triage also sets how soon they must be seen. A clinic finishing with a patient whose lab tests still wait has them come back once every result is released or verified, unless `comeBackWithResults` is false. Told to have them come back (true) when no test waits, it refuses: the last result came out, or its test was cancelled, after the clinician read the visit.
          */
         post: {
             parameters: {
@@ -21683,6 +21823,223 @@ export interface paths {
                              *             "fieldName"
                              *           ],
                              *           "message": "Expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pharmacy/prescriptions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A prescription, to fill it
+         * @description `id` is the order's. How each medicine still to give is taken, the patient's allergies and weight, and each product it may be given from with what is on the shelf, in one read. A private prescription (rule 27) opens to whoever dispenses, as their own work. Not found once nothing is left to give, or the visit is closed. Audited.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    storeId?: string;
+                };
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The prescription */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            orderId: string;
+                            number: string;
+                            /** Format: uuid */
+                            encounterId: string;
+                            patient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                opNumber: string | null;
+                                /** @enum {string|null} */
+                                sex: "male" | "female" | "intersex" | null;
+                                ageYears: number;
+                            };
+                            prescribedByName: string | null;
+                            orderedAt: string;
+                            medicines: {
+                                /** Format: uuid */
+                                orderItemId: string;
+                                drugCode: string;
+                                description: string;
+                                doseUnit: string;
+                                quantity: number;
+                                given: number;
+                                givenOtherUnits: boolean;
+                                prepared: boolean;
+                                controlledSchedule: string | null;
+                                /** @enum {string|null} */
+                                stockFlag: "low" | "out" | null;
+                                doseAmount: number;
+                                /** @enum {string} */
+                                route: "oral" | "sublingual" | "iv" | "im" | "sc" | "intradermal" | "topical" | "rectal" | "vaginal" | "inhaled" | "nasal" | "ophthalmic" | "otic";
+                                /** @enum {string} */
+                                frequency: "od" | "bd" | "tds" | "qid" | "nocte" | "prn" | "stat";
+                                durationDays: number | null;
+                                instructions: string | null;
+                                allergyOverrideReason: string | null;
+                                needsPharmacist: boolean;
+                                products: {
+                                    /** Format: uuid */
+                                    stockItemId: string;
+                                    code: string;
+                                    name: string;
+                                    baseUnit: string;
+                                    unitPriceCents: number | null;
+                                    onHand: number;
+                                    batches: {
+                                        /** Format: uuid */
+                                        batchId: string;
+                                        batchNumber: string | null;
+                                        expiresOn: string | null;
+                                        onHand: number;
+                                    }[];
+                                }[];
+                            }[];
+                            store: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                            };
+                            allergies: {
+                                /** @enum {string} */
+                                category: "drug" | "food" | "environment" | "other" | "none_known";
+                                allergen: string | null;
+                                reaction: string | null;
+                                /** @enum {string|null} */
+                                severity: "mild" | "moderate" | "severe" | null;
+                            }[];
+                            weight: {
+                                value: number;
+                                unit: string;
+                                observedAt: string;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, role not allowed, or a lapsed licence (`licence_expired`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "licence_expired";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Several pharmacies and none named (`store_needed`), or not an open pharmacy of this facility (`not_a_pharmacy`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            code: string;
+                            line?: number;
+                        };
+                    };
+                };
+                /** @description Not an id */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "id"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
                              *         }
                              *       ]
                              *     }

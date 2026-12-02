@@ -1,14 +1,16 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { CheckGroup, Specimen, ToCollect, Worklist } from "@/lib/lab";
 import type { CheckDraft, LabDone, ResultDraft } from "@/lib/lab-press";
 
+import { Shell } from "@/components/desk-panel";
 import { useWorking } from "@/components/facility-gate";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Part, Row } from "@/components/work-list";
 import { labWorklistKey, useLabWorklist } from "@/hooks/use-lab";
 import { useAwaitedAmong } from "@/hooks/use-repeat-safe";
 import { apiNow } from "@/lib/api/clock";
@@ -16,12 +18,11 @@ import { failureText } from "@/lib/api/refusal";
 import { businessDate, dayWithin } from "@/lib/dates";
 import { asListed, checkGroups, enteredByWords } from "@/lib/lab";
 import { actedHere, emptyCheckDraft, emptyResultDraft } from "@/lib/lab-press";
-import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
 import { checkAction, CheckPanel } from "./check-panel";
 import { collectAction, CollectPanel } from "./collect-panel";
-import { NotPaidBadge, Shell, UrgentBadge } from "./parts";
+import { WorkBadges } from "./parts";
 import { enterAction, releaseAction, ResultPanel } from "./result-panel";
 
 const words = en.lab;
@@ -244,8 +245,7 @@ function WorkList({ list, toCheck, waiting, chosenKey, failure, onRetry, onChoos
                     chosen={chosenKey === collectKey(due)}
                     name={due.patient.name}
                     line={[words.specimen[due.specimenType], due.tests.map(test => test.name).join(", ")].join(" · ")}
-                    urgent={due.urgency === "urgent"}
-                    unpaid={due.tests.some(test => test.unpaid)}
+                    badges={<WorkBadges work={due} />}
                     note={due.visitEndedAt ? words.visitEnded(dayWithin(businessDate(new Date(due.visitEndedAt)), today)) : null}
                     action={words.collect}
                     actionLabel={words.collectWho(due.patient.name)}
@@ -260,8 +260,7 @@ function WorkList({ list, toCheck, waiting, chosenKey, failure, onRetry, onChoos
                     chosen={chosenKey === specimenKey(specimen.id)}
                     name={specimen.patient.name}
                     line={[specimen.accessionNumber, words.specimen[specimen.specimenType], specimen.tests.map(test => test.name).join(", ")].join(" · ")}
-                    urgent={specimen.urgency === "urgent"}
-                    unpaid={specimen.tests.some(test => test.unpaid)}
+                    badges={<WorkBadges work={specimen} />}
                     action={words.result}
                     actionLabel={words.resultWho(specimen.patient.name)}
                     onChoose={() => onChoose({ kind: "specimen", specimen })}
@@ -315,56 +314,5 @@ function WorkList({ list, toCheck, waiting, chosenKey, failure, onRetry, onChoos
         </Alert>
       )}
     </section>
-  );
-}
-
-function Part({ title, count, children }: { title: string; count: number; children: React.ReactNode }) {
-  const id = useId();
-  return (
-    <>
-      <h2 id={id} className="pt-2 text-lg font-semibold first:pt-0">
-        {title}
-        <span className="font-normal text-muted-foreground">{` ${count}`}</span>
-      </h2>
-      {count === 0
-        ? <p className="text-muted-foreground">{words.nothing}</p>
-        : <ul aria-labelledby={id} className="flex flex-col gap-2">{children}</ul>}
-    </>
-  );
-}
-
-/** One piece of work: whose it is and what, and a button that opens it on the right. The one open is marked, with no button. */
-function Row({ chosen, name, line, urgent = false, unpaid = false, note = null, action, actionLabel, onChoose }: {
-  chosen: boolean;
-  name: string;
-  line: string;
-  urgent?: boolean;
-  unpaid?: boolean;
-  note?: string | null;
-  action: string;
-  actionLabel: string;
-  onChoose: () => void;
-}) {
-  return (
-    <li
-      aria-current={chosen ? "true" : undefined}
-      className={cn(
-        "flex items-center justify-between gap-3 rounded-lg px-3.5 py-2.5",
-        chosen ? "border-2 border-selected bg-selected-tint" : "border border-border",
-      )}
-    >
-      <span className="flex min-w-0 flex-col items-start gap-0.5">
-        <span className={chosen ? "font-bold" : "font-semibold"}>{name}</span>
-        <span className={cn("text-sm", chosen ? "text-foreground" : "text-muted-foreground")}>{line}</span>
-        {note && <span className="text-sm text-muted-foreground">{note}</span>}
-        {(urgent || unpaid) && (
-          <span className="flex flex-wrap gap-1.5 pt-0.5">
-            {urgent && <UrgentBadge />}
-            {unpaid && <NotPaidBadge />}
-          </span>
-        )}
-      </span>
-      {!chosen && <Button variant="quiet" aria-label={actionLabel} onClick={onChoose}>{action}</Button>}
-    </li>
   );
 }

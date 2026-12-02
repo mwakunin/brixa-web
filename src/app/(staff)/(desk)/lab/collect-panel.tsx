@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 
 import type { Specimen, ToCollect } from "@/lib/lab";
 
+import { Foot, HowItWorks, PatientHead, Shell, Work } from "@/components/desk-panel";
 import { Button } from "@/components/ui/button";
 import { useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
@@ -12,7 +13,7 @@ import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
 import { askedByWords } from "@/lib/lab";
 import { en } from "@/strings/en";
 
-import { Foot, HowItWorks, NotPaidBadge, PatientHead, Shell, StepProblem, UrgentBadge, Work } from "./parts";
+import { NotPaidBadge, StepProblem, UrgentBadge } from "./parts";
 
 const words = en.lab;
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { en } from "@/strings/en";
 
-import { ApiError, EmptyAnswer, failureText, refusalOf, unwrap } from "./refusal";
+import { ApiError, EmptyAnswer, failureText, refusalOf, unwrap, unwrapDone } from "./refusal";
 
 describe("what the API refused", () => {
   it("is a refusal with its own words and code, and whatever else it carried", () => {
@@ -80,5 +80,22 @@ describe("unwrapping a typed call", () => {
   it("throws a success that came with no body as an empty answer, not a refusal: the write went through", async () => {
     const call = Promise.resolve({ data: undefined, response: new Response(null, { status: 201 }) });
     await expect(unwrap(call)).rejects.toBeInstanceOf(EmptyAnswer);
+  });
+});
+
+describe("a write that answers with no body", () => {
+  const answered = (status: number, error?: unknown) => Promise.resolve({ error, response: new Response(null, { status }) });
+
+  it("is done once the API says so, with nothing to read", async () => {
+    await expect(unwrapDone(answered(204))).resolves.toBeNull();
+  });
+
+  it("throws what it was refused", async () => {
+    await expect(unwrapDone(answered(409, { code: "already_prepared", message: "Prepared already" }))).rejects.toMatchObject({ refusal: { kind: "refused", code: "already_prepared" }, status: 409 });
+    await expect(unwrapDone(answered(404, { message: "Not found" }))).rejects.toMatchObject({ refusal: { kind: "not_found" }, status: 404 });
+  });
+
+  it("is not done on another success, such as a page that is not the API's", async () => {
+    await expect(unwrapDone(answered(200))).rejects.toBeInstanceOf(EmptyAnswer);
   });
 });

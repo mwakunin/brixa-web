@@ -68,6 +68,19 @@ export async function unwrap<T>(call: Promise<{ data?: T; error?: unknown; respo
 }
 
 /**
+ * A typed call that answers a success with no body (204): done, with nothing
+ * to read, or its refusal thrown. Another success is not the API's answer.
+ */
+export async function unwrapDone(call: Promise<{ error?: unknown; response: Response }>): Promise<null> {
+  const { error, response } = await call;
+  if (!response.ok)
+    throw new ApiError(refusalOf(response.status, error), response.status);
+  if (response.status !== 204)
+    throw new EmptyAnswer(response.status);
+  return null;
+}
+
+/**
  * What a failed call says to the person at the desk. A refusal's own message
  * is shown as it is; everything else gets a sentence of ours. `fetch` throws
  * a TypeError when the request never reached the API.
