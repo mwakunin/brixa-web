@@ -271,7 +271,7 @@ Found while drawing each screen against the API, settled by the walkthrough and 
 50. **The price list** is loaded once from a spreadsheet: check that the item import takes prices.
 51. **The patient list is loaded once** (decided 2026-12-07; it had been left for later on 2026-11-20). About 5,000 rows: names split by word, sex, the age and the date it was recorded turned into an estimated date of birth, phone, where they live, and the patient number kept as it is, with the counter set above the highest (`SCHEMA.md` §6). It is checked first, then loaded all at once. An imported patient has no ID number, and some no phone, which needs a reason the API does not have.
 52. **Numbers given during a blackout:** a PO series the API never issues, accepted once each when a patient registered on paper is entered.
-53. **Where a patient lives:** one optional line, which the API does not keep. Patient search returns it with the age, sex and patient number, so two patients with the same name and no phone or ID are told apart.
+53. **Where a patient lives:** one optional line, which the API does not keep. Patient search returns it with the age, sex and patient number, so two patients with the same name and no phone or ID are told apart. Search also says whether a date of birth is estimated, so the age shows as "about"; today only the full record says so (`dobIsEstimated`).
 
 **Still open:**
 - whether a patient who buys the rest of a medicine elsewhere needs a printed note of what is left: none at first (the owner, 2026-12-01);

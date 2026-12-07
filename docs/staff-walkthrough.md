@@ -405,7 +405,8 @@ The API gaps the sketch found (`docs/outpatient-journey.md`, gaps 30 to 36):
   - **the patient number**, kept as it is. New patients' numbers continue above the highest;
   - **where they live**, one optional line, kept for new patients too: it tells apart patients with the same name, and helps trace a missed review.
   - Nobody owes money, so no balances or deposits come over.
-  - The list has no ID numbers, and some rows have no phone. The front desk fills them in at the patient's first visit. Until then, two patients with the same name are told apart by the age, the sex and where they live, which every search result shows: the clerk asks.
+  - The list has no ID numbers, and some rows have no phone. The front desk fills them in at the patient's first visit. Until then, two patients with the same name are told apart by the age, the sex and where they live, which every search result shows: the clerk asks. An age worked out from an estimated date of birth may be a year out, so the search shows it as one ("about 34").
+  - If those still do not tell two patients apart, the clerk asks for the patient's card or OP number, then has the paper file found. The clerk never picks one by guessing.
   - The list is checked first, which lists every bad row and likely duplicates, then loaded all at once or not at all, as the item list is. It is real patient data, so it is loaded on the live system only, never in development, the repository or a test.
 - **New or revisit:** everyone on the list is a revisit at their first visit, and anyone else is new. Nobody is asked.
 - **Numbers during a blackout:** nobody knows the next number while the system is down, so new patients registered on paper take numbers from a pre-printed series, PO0001 onwards. They are entered afterwards with that number, which stays theirs. The system never gives out a PO number itself, and accepts each one once.
