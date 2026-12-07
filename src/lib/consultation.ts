@@ -59,6 +59,12 @@ const words = en.consultation;
 /** How many letters a search needs before it is sent, as the API asks. */
 export const SEARCH_FROM = 2;
 
+/** Whether what came back answers the text typed now: while the search waits for typing to pause, an earlier search's answer is not shown. */
+export function searchedNow(find: string, typed: string): boolean {
+  const asked = find.trim();
+  return asked.length >= SEARCH_FROM && asked === typed.trim();
+}
+
 /** As long as the API takes each part of a note, and a medicine's instructions and reason. */
 export const LIMITS = { noteSection: 10_000, instructions: 200, reason: 200 } as const;
 
@@ -336,21 +342,6 @@ export function sendLabel(send: Send, name: string): string {
 export function doseLabel(unit: string): string {
   const counted = /^[a-z]+$/.test(unit);
   return words.doseEach(counted ? `${unit.charAt(0).toUpperCase()}${unit.slice(1)}s` : unit);
-}
-
-/**
- * The word a medicine search sends: the first typed. The API matches words
- * against the medicine's name alone, so "paracetamol 500" would find
- * nothing; the rest narrow what it gives here (`drugsMatching`).
- */
-export function drugSearchWord(typed: string): string {
-  return typed.trim().split(/\s+/)[0] ?? "";
-}
-
-/** The medicines whose name, strength and form hold every word typed, in any order and any case. */
-export function drugsMatching(drugs: readonly Drug[], typed: string): Drug[] {
-  const wanted = typed.toLowerCase().split(/\s+/).filter(Boolean);
-  return drugs.filter(drug => wanted.every(word => `${drug.genericName} ${drug.strength} ${drug.form}`.toLowerCase().includes(word)));
 }
 
 /**

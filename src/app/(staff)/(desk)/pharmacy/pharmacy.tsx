@@ -14,7 +14,7 @@ import { useAwaitedAmong } from "@/hooks/use-repeat-safe";
 import { apiNow } from "@/lib/api/clock";
 import { failureText } from "@/lib/api/refusal";
 import { answersSince, draftsAfter, handedOverWords, nextToFill, nothingEnded, restWords, toFill, withAnswers, withoutEnded } from "@/lib/pharmacy";
-import { pressEnded, pressing, type PressedWork, pressSeen } from "@/lib/pharmacy-press";
+import { pressEnded, pressing, type PressedWork, pressSeen } from "@/lib/pressed-work";
 import { waitingWords } from "@/lib/triage";
 import { en } from "@/strings/en";
 

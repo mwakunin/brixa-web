@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import type { Acted, CheckGroup, LabResult } from "@/lib/lab";
 import type { CheckDraft, LabDone, Problems, ReleaseSent, VerifySent } from "@/lib/lab-press";
@@ -14,7 +14,7 @@ import { unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
 import { clockTime } from "@/lib/dates";
 import { askedByWords, releaseLabel } from "@/lib/lab";
-import { checkWork, pressCheck } from "@/lib/lab-press";
+import { checkWork, pressCheck, pressOutcome } from "@/lib/lab-press";
 import { en } from "@/strings/en";
 
 import { DoneMessages, slipAnswered } from "./done";
@@ -34,19 +34,22 @@ export const checkAction = (group: Pick<CheckGroup, "specimenId" | "mode">) => (
  * unless that was recorded at release. What a press does is in
  * `lib/lab-press.ts`.
  */
-export function CheckPanel({ group, draft, setDraft, did, onPress, onPressed, onDid }: {
+export function CheckPanel({ group, draft, setDraft, did, onShown, onPress, onPressed, onDid }: {
   group: CheckGroup;
   draft: CheckDraft;
   setDraft: (update: (known: CheckDraft) => CheckDraft) => void;
   /** What the lab last did for this group. */
   did: LabDone[];
+  /** The panel is shown: what came of a press on its work is seen here from now on. */
+  onShown: () => void;
   onPress: () => void;
-  onPressed: () => void;
+  onPressed: (outcome: "done" | "refused" | "no_answer") => void;
   onDid: (did: LabDone[]) => void;
 }) {
   const first = group.results[0];
   const name = first.patient.name;
   const verifying = group.mode === "verify";
+  const head = useRef<HTMLHeadingElement>(null);
   const main = useRef<HTMLButtonElement>(null);
   const work = useRef<HTMLDivElement>(null);
   const [problems, setProblems] = useState<Problems>({});
@@ -63,6 +66,14 @@ export function CheckPanel({ group, draft, setDraft, did, onPress, onPressed, on
   const waiting = waitingIn(act.state)?.body ?? null;
   const { left, asked, told, waits, held, finished } = checkWork(group, draft, waiting?.resultId ?? null);
 
+  // The button that opened the panel is gone: the keyboard goes to whom it shows, or, with no answer yet, to Try again
+  // below (the effect after this one), as at the pharmacy.
+  const shown = useEffectEvent(onShown);
+  useEffect(() => {
+    head.current?.focus();
+    shown();
+  }, []);
+
   useEffect(() => {
     if (state.kind === "no_answer" && !sending)
       main.current?.focus();
@@ -76,15 +87,17 @@ export function CheckPanel({ group, draft, setDraft, did, onPress, onPressed, on
   async function press() {
     onPress();
     setDraft(known => ({ ...known, pressing: true }));
+    let outcome: "done" | "refused" | "no_answer" = "no_answer";
     try {
       const ended = await pressCheck({ group, draft, waiting }, act.press, setDraft);
+      outcome = pressOutcome(ended);
       setProblems(ended.kind === "problems" ? ended.problems : {});
       if (ended.did.length > 0)
         onDid(ended.did);
     }
     finally {
       setDraft(known => ({ ...known, pressing: false }));
-      onPressed();
+      onPressed(outcome);
     }
   }
 
@@ -95,7 +108,7 @@ export function CheckPanel({ group, draft, setDraft, did, onPress, onPressed, on
 
   return (
     <Shell>
-      <PatientHead patient={first.patient}>
+      <PatientHead patient={first.patient} headingRef={head}>
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
           <span className="text-sm text-muted-foreground">{words.labNumberShort}</span>
           <span className="text-name font-extrabold tracking-[0.02em]">{first.accessionNumber}</span>
@@ -129,7 +142,7 @@ export function CheckPanel({ group, draft, setDraft, did, onPress, onPressed, on
         <HowItWorks lines={verifying ? [words.howVerify, words.howCritical] : [words.howRelease, words.howVerify, words.howCritical]} />
       </Work>
       <Foot>
-        <StepProblem states={[state]} refused={draft.refused} title={verifying ? words.notVerified(name) : words.notReleased(name)} />
+        <StepProblem states={[state]} refused={draft.refused} unseen={act.unseen} title={verifying ? words.notVerified(name) : words.notReleased(name)} />
         {finished
           ? Object.keys(draft.acted).length > 0 && <PrintSlip documentId={slipAnswered(did)} name={name} orderId={first.orderId} />
           : (

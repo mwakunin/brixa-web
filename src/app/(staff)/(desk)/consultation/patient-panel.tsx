@@ -36,7 +36,7 @@ import {
   orderables,
   prescriptionBody,
   refusedMedicineFields,
-  SEARCH_FROM,
+  searchedNow,
   sendFor,
   sendLabel,
   testStatus,
@@ -537,7 +537,8 @@ function Diagnoses({ encounterId, diagnoses }: { encounterId: string; diagnoses:
   const codes = useIcdCodes(typed);
   const standing = diagnoses.filter(diagnosis => diagnosis.endedAt === null);
   const ended = diagnoses.filter(diagnosis => diagnosis.endedAt !== null);
-  const shown = find.trim().length >= SEARCH_FROM ? (codes.data ?? []).filter(code => !standing.some(diagnosis => diagnosis.code === code.code)).slice(0, 8) : [];
+  const current = searchedNow(find, typed);
+  const shown = current ? (codes.data ?? []).filter(code => !standing.some(diagnosis => diagnosis.code === code.code)).slice(0, 8) : [];
   const add = useRepeatSafe<{ code: string; certainty: "provisional"; principal?: boolean }, Diagnosis>(`diagnose:${encounterId}`, async ({ key, body }, signal) =>
     unwrap(api.POST("/encounters/{id}/diagnoses", { params: { path: { id: encounterId } }, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Diagnosis>);
   const waiting = waitingIn(add.state);
@@ -583,7 +584,7 @@ function Diagnoses({ encounterId, diagnoses }: { encounterId: string; diagnoses:
         inputClassName="h-[52px]"
       />
       {codes.isError && <p role="alert" className="text-sm font-semibold text-problem-foreground">{words.searchFailed(failureText(codes.error))}</p>}
-      {find.trim().length >= SEARCH_FROM && codes.data && shown.length === 0 && <p className="text-secondary-foreground">{words.noDiagnosis}</p>}
+      {current && codes.data && shown.length === 0 && <p className="text-secondary-foreground">{words.noDiagnosis}</p>}
       {(shown.length > 0 || waiting) && (
         <ul aria-label={words.diagnosesFound} className="flex flex-col gap-1">
           {shown.map(code => (

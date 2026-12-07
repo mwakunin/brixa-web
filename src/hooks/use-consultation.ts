@@ -54,7 +54,7 @@ export function useIcdCodes(typed: string) {
   });
 }
 
-/** Medicines whose name holds what was typed (`GET /drugs?q=`), once it is long enough to search for. */
+/** Medicines whose name, strength or form start a word with each word typed (`GET /drugs?q=`), once it is long enough to search for. */
 export function useDrugs(typed: string) {
   const q = typed.trim();
   return useQuery({

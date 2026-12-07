@@ -11,8 +11,6 @@ import {
   doseLabel,
   draftFrom,
   drugName,
-  drugSearchWord,
-  drugsMatching,
   earlierVisits,
   hasWords,
   allergicCodes,
@@ -28,6 +26,7 @@ import {
   resultBy,
   resultsShown,
   sameNote,
+  searchedNow,
   sendFor,
   sendLabel,
   testStatus,
@@ -252,17 +251,18 @@ function line(over: Partial<MedicineDraft>): MedicineDraft {
   return { line: "l1", drug, doseAmount: "4", frequency: "bd", days: "3", quantity: "", instructions: "", allergyOverride: null, ...over };
 }
 
+describe("what a search found", () => {
+  it("is shown for what is typed now: not while an earlier search's answer waits for typing to pause", () => {
+    expect(searchedNow("paracetamol 250", "paracetamol 500")).toBe(false);
+    expect(searchedNow(" paracetamol 500 ", "paracetamol 500")).toBe(true);
+    expect(searchedNow("p", "p")).toBe(false);
+    expect(searchedNow("", "paracetamol")).toBe(false);
+  });
+});
+
 describe("a medicine on the prescription", () => {
   it("is named by its name, strength and form", () => {
     expect(drugName(drug)).toBe("Artemether/Lumefantrine 20 mg/120 mg, tablet");
-  });
-
-  it("is searched for by its first word, and narrowed by the rest against its name, strength and form", () => {
-    const tablet = { ...drug, code: "PCM-500-TAB", genericName: "Paracetamol", strength: "500 mg", form: "Tablet" };
-    const syrup = { ...drug, code: "PCM-120-SYR", genericName: "Paracetamol", strength: "120 mg per 5ml", form: "Syrup" };
-    expect(drugSearchWord("  paracetamol 500 tab ")).toBe("paracetamol");
-    expect(drugsMatching([tablet, syrup], "paracetamol 500 tab")).toEqual([tablet]);
-    expect(drugsMatching([tablet, syrup], "Paracetamol")).toEqual([tablet, syrup]);
   });
 
   it("has its dose labelled in its unit", () => {

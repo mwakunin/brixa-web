@@ -730,6 +730,8 @@ export const en = {
     savedByYou: "saved by you, for a second person",
     noAnswerYet: "No answer yet",
     openWaiting: (name: string) => `Open the work with no answer yet for ${name}`,
+    notDone: "Not done",
+    openNotDone: (name: string) => `Open what was not done for ${name}`,
     finishedHere: "Finished here",
     finishedReleased: (time: string) => `released at ${time}`,
     finishedVerified: (time: string) => `verified at ${time}`,

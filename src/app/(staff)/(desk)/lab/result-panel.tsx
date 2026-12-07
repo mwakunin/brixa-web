@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import type { Acted, AnalyteToGive, LabResult, Specimen, Typed } from "@/lib/lab";
 import type { EnterSent, LabDone, Problems, ReleaseSent, ResultDraft, resultWork as ResultWork } from "@/lib/lab-press";
@@ -16,7 +16,7 @@ import { unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
 import { clockTime } from "@/lib/dates";
 import { askedByWords, rangeWords, releaseLabel } from "@/lib/lab";
-import { pressResults, resultWork, typedAsSent } from "@/lib/lab-press";
+import { typedAsSent, pressOutcome, pressResults, resultWork } from "@/lib/lab-press";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
@@ -38,7 +38,7 @@ export const releaseAction = (specimenId: string) => `release:${specimenId}`;
  * the release until who was told is recorded. The flags are the API's. What
  * a press does is in `lib/lab-press.ts`.
  */
-export function ResultPanel({ specimen, latest, draft, setDraft, did, onPress, onPressed, onDid }: {
+export function ResultPanel({ specimen, latest, draft, setDraft, did, onShown, onPress, onPressed, onDid }: {
   specimen: Specimen;
   /** The specimen as the list has it at the time of asking, for a press the list is read during. */
   latest: (known: ResultDraft["results"]) => Specimen;
@@ -46,14 +46,17 @@ export function ResultPanel({ specimen, latest, draft, setDraft, did, onPress, o
   setDraft: (update: (known: ResultDraft) => ResultDraft) => void;
   /** What the lab last did for this specimen. */
   did: LabDone[];
+  /** The panel is shown: what came of a press on its work is seen here from now on. */
+  onShown: () => void;
   /** A press has begun: the desk keeps the work within reach until its answers have come. */
   onPress: () => void;
   /** A press has ended, whichever way: what the worklist says may have changed. */
-  onPressed: () => void;
+  onPressed: (outcome: "done" | "refused" | "no_answer") => void;
   onDid: (did: LabDone[]) => void;
 }) {
   const { facility } = useWorking();
   const name = specimen.patient.name;
+  const head = useRef<HTMLHeadingElement>(null);
   const main = useRef<HTMLButtonElement>(null);
   const second = useRef<HTMLButtonElement>(null);
   const work = useRef<HTMLDivElement>(null);
@@ -70,6 +73,14 @@ export function ResultPanel({ specimen, latest, draft, setDraft, did, onPress, o
   const { open, typed, blank, toRelease, asked, told, tryAgain, held, finished, slip } = now;
   const noAnswer = steps.some(state => state.kind === "no_answer");
   const count = typed.length + toRelease.length;
+
+  // The button that opened the panel is gone: the keyboard goes to whom it shows, or, with no answer yet, to Try again
+  // below (the effect after this one), as at the pharmacy.
+  const shown = useEffectEvent(onShown);
+  useEffect(() => {
+    head.current?.focus();
+    shown();
+  }, []);
 
   // The button that pressed may be gone once an answer is lost: the one that goes on takes the keyboard's place.
   useEffect(() => {
@@ -95,15 +106,17 @@ export function ResultPanel({ specimen, latest, draft, setDraft, did, onPress, o
   async function press(intent: "release" | "save") {
     onPress();
     setDraft(known => ({ ...known, pressing: true }));
+    let outcome: "done" | "refused" | "no_answer" = "no_answer";
     try {
       const ended = await pressResults(intent, { latest, draft, waiting }, { enter: enter.press, release: release.press }, setDraft);
+      outcome = pressOutcome(ended);
       setProblems(ended.kind === "problems" ? ended.problems : {});
       if (ended.did.length > 0)
         onDid(ended.did);
     }
     finally {
       setDraft(known => ({ ...known, pressing: false }));
-      onPressed();
+      onPressed(outcome);
     }
   }
 
@@ -120,7 +133,7 @@ export function ResultPanel({ specimen, latest, draft, setDraft, did, onPress, o
 
   return (
     <Shell>
-      <PatientHead patient={specimen.patient}>
+      <PatientHead patient={specimen.patient} headingRef={head}>
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
           <span className="text-sm text-muted-foreground">{words.labNumber}</span>
           <span className="text-name font-extrabold tracking-[0.02em]">{specimen.accessionNumber}</span>
@@ -163,7 +176,7 @@ export function ResultPanel({ specimen, latest, draft, setDraft, did, onPress, o
         <HowItWorks lines={[words.howRelease, words.howVerify, words.howCritical, words.howBlank]} />
       </Work>
       <Foot>
-        <StepProblem states={steps} refused={draft.refused} title={releasing ? words.notReleased(name) : words.notSaved(name)} after={toRelease.length > 0 ? words.enteredSoFar(toRelease.length) : null} />
+        <StepProblem states={steps} refused={draft.refused} unseen={enter.unseen || release.unseen} title={releasing ? words.notReleased(name) : words.notSaved(name)} after={toRelease.length > 0 ? words.enteredSoFar(toRelease.length) : null} />
         {problems.nothing && (
           <Alert variant="problem">
             <AlertDescription>{problems.nothing}</AlertDescription>

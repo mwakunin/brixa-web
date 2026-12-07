@@ -47,9 +47,19 @@ export interface Problems {
 
 /**
  * How a press ended: something to put right, done, or stopped (an answer is
- * missing, refused, or something is now asked); and what it did by then.
+ * missing, refused, or something is now asked; `refused` when a refusal
+ * stopped it); and what it did by then.
  */
-export type Pressed = { did: LabDone[] } & ({ kind: "problems"; problems: Problems } | { kind: "done" | "stopped" });
+export type Pressed = { did: LabDone[] } & ({ kind: "problems"; problems: Problems } | { kind: "done" } | { kind: "stopped"; refused: boolean });
+
+/**
+ * What came of a press, for the desk to keep its work within reach
+ * (`pressed-work.ts`): done, refused, or else kept as it is, as an answer may
+ * still be missing.
+ */
+export function pressOutcome(ended: Pressed): "done" | "refused" | "no_answer" {
+  return ended.kind !== "stopped" ? "done" : ended.refused ? "refused" : "no_answer";
+}
 
 const any = (problems: Problems) => Object.keys(problems).length > 0;
 const untouched = (told: ToldDraft) => told.name.trim() === "" && told.how === null && told.when === null;
@@ -106,6 +116,25 @@ export function actedHere(results: Record<string, LabResult>): { kind: "released
  * says what an earlier desk was refused.
  */
 export type Refused = { step: "enter" | "release" | "verify"; test: string | null; error: unknown } | "none" | null;
+
+/**
+ * What a panel says was refused: what a press here was (`refused`), else, with
+ * nothing pressed here yet, what an earlier press was (`states`). Either is
+ * said when it came while the panel was open; one that was there when it
+ * opened (`opened`), only if no screen had shown it yet (`unseen`): refused
+ * while the lab was with another patient, or after the lab was left. The
+ * pharmacy says a refusal once in the same way.
+ */
+export function refusalSaid(
+  now: { states: WriteState<unknown, unknown>[]; refused: Refused },
+  opened: { states: WriteState<unknown, unknown>[]; refused: Refused; unseen: boolean },
+): { step: "enter" | "release" | "verify" | null; test: string | null; error: unknown } | null {
+  const fresh = (kept: unknown, atOpen: unknown) => opened.unseen || kept !== atOpen;
+  if (now.refused !== null)
+    return now.refused !== "none" && fresh(now.refused, opened.refused) ? now.refused : null;
+  const earlier = now.states.find((state, at) => state.kind === "refused" && fresh(state, opened.states[at]));
+  return earlier?.kind === "refused" ? { step: null, test: null, error: earlier.error } : null;
+}
 
 // ---------------------------------------------------------------------------
 // A specimen's results: entered, then released or saved
@@ -239,15 +268,19 @@ export async function pressResults(
     const waits = work().shown.flatMap(({ known }) => (known && saved.has(known.orderItemId) ? [known.name] : []));
     return [...said(released), ...(waits.length > 0 ? [{ kind: "saved" as const, tests: waits, at: clockTime(apiNow()) }] : [])];
   };
-  const stopped = (): Pressed => ({ kind: "stopped", did: did() });
+  // Whether a refusal stopped the press: one it went on past, as dealt with by someone else, did not.
+  let stoppedRefused = false;
+  const stopped = (): Pressed => ({ kind: "stopped", refused: stoppedRefused, did: did() });
 
   const testNamed = (item: string | undefined) => latest(now.results).tests.find(test => test.orderItemId === item)?.name ?? null;
 
   async function enter(sent: EnterSent): Promise<boolean> {
     const ended = await send.enter(sent);
     if (ended.kind !== "done") {
-      if (ended.kind === "refused")
+      if (ended.kind === "refused") {
+        stoppedRefused = true;
         apply(known => ({ ...known, refused: { step: "enter", test: testNamed(sent.body.orderItemId), error: ended.error } }));
+      }
       return false;
     }
     const result = ended.result;
@@ -272,6 +305,7 @@ export async function pressResults(
         refused: { step: "release", test: testNamed(item), error: ended.error },
         toRelease: dropped ? known.toRelease.filter(known => known !== item) : known.toRelease,
       }));
+      stoppedRefused = !dropped;
       return dropped;
     }
     if (ended.kind !== "done")
@@ -390,7 +424,8 @@ export async function pressCheck(
   const work = () => checkWork(group, { ...now, pressing: false }, null);
 
   const acted: Acted[] = [];
-  const stopped = (): Pressed => ({ kind: "stopped", did: said(acted) });
+  let stoppedRefused = false;
+  const stopped = (): Pressed => ({ kind: "stopped", refused: stoppedRefused, did: said(acted) });
 
   /** Whether the press goes on: done, or dealt with by someone else. */
   async function act(sent: ReleaseSent | VerifySent): Promise<boolean> {
@@ -399,6 +434,7 @@ export async function pressCheck(
       const dropped = dealtWith(ended.error);
       const test = group.results.find(result => result.id === sent.resultId)?.name ?? null;
       apply(known => ({ ...known, refused: { step: group.mode, test, error: ended.error }, gone: dropped ? [...known.gone, sent.resultId] : known.gone }));
+      stoppedRefused = !dropped;
       return dropped;
     }
     if (ended.kind !== "done")
