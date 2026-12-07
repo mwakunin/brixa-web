@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 
 import type { Specimen, ToCollect } from "@/lib/lab";
 
@@ -26,12 +26,15 @@ export const collectAction = (due: Pick<ToCollect, "orderId" | "specimenType">) 
  * (`POST /orders/{id}/specimens`). Collecting cannot be undone: the tests
  * are then done, and the specimen takes the day's next lab number.
  */
-export function CollectPanel({ due: listed, onPress, onPressed, onCollected }: {
+export function CollectPanel({ due: listed, onShown, onPress, onPressed, onCollected }: {
   due: ToCollect;
+  /** The panel is shown: what came of a press on its work is seen here from now on. */
+  onShown: () => void;
   onPress: () => void;
-  onPressed: () => void;
+  onPressed: (outcome: "done" | "refused" | "no_answer") => void;
   onCollected: (specimen: Specimen) => void;
 }) {
+  const head = useRef<HTMLHeadingElement>(null);
   const main = useRef<HTMLButtonElement>(null);
   const collect = useRepeatSafe<ToCollect, Specimen>(collectAction(listed), async ({ key, body }, signal) =>
     unwrap(api.POST("/orders/{id}/specimens", {
@@ -47,6 +50,12 @@ export function CollectPanel({ due: listed, onPress, onPressed, onCollected }: {
   const specimen = words.specimen[due.specimenType];
   const unpaid = due.tests.some(test => test.unpaid);
 
+  // The button that opened the panel is gone: the keyboard goes to whom it shows.
+  const shown = useEffectEvent(onShown);
+  useEffect(() => {
+    head.current?.focus();
+    shown();
+  }, []);
   // The button that pressed may be gone once an answer comes: the main one takes the keyboard's place.
   useEffect(() => {
     if (state.kind === "no_answer")
@@ -59,12 +68,12 @@ export function CollectPanel({ due: listed, onPress, onPressed, onCollected }: {
     const ended = await collect.press(due);
     if (ended.kind === "done")
       onCollected(ended.result);
-    onPressed();
+    onPressed(ended.kind === "done" || ended.kind === "refused" ? ended.kind : "no_answer");
   }
 
   return (
     <Shell>
-      <PatientHead patient={due.patient}>
+      <PatientHead patient={due.patient} headingRef={head}>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="text-lg font-semibold">{words.forTests(words.specimenTitle[due.specimenType], due.tests.map(test => test.name).join(", "))}</span>
           {due.urgency === "urgent" && <UrgentBadge />}

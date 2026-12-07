@@ -1,7 +1,7 @@
 /**
- * What the pharmacy's prescription panel may do at any moment, and what the
- * desk keeps of the work pressed, apart from what shows them
- * (`pharmacy-press.test.ts`).
+ * What the pharmacy's prescription panel may do at any moment, apart from
+ * what shows it (`pharmacy-press.test.ts`). What the desk keeps of the work
+ * pressed is in `pressed-work.ts`.
  *
  * Three rules hold of a prescription:
  * - a write with no answer is sent again first, as it was sent: what it
@@ -17,38 +17,6 @@ import { canGive, type Drafts, givable, type NotSuppliedBody, pharmacyRefusal, t
 import { en } from "@/strings/en";
 
 const words = en.pharmacy;
-
-// ---------------------------------------------------------------------------
-// The work pressed at the desk
-// ---------------------------------------------------------------------------
-
-/**
- * The work pressed here, by key, kept within reach until what came of it was
- * seen: while its answer is missing, though the list may no longer have it;
- * and once refused with nobody looking, until it is looked at. Watched
- * meanwhile, as the action store forgets an ended action nothing watches.
- */
-export type PressedWork<Work> = Record<string, { work: Work; refused: boolean }>;
-
-/** A press begins on the work at this key. */
-export function pressing<Work>(known: PressedWork<Work>, at: string, work: Work): PressedWork<Work> {
-  return { ...known, [at]: { work, refused: false } };
-}
-
-const without = <Work>(known: PressedWork<Work>, at: string): PressedWork<Work> => Object.fromEntries(Object.entries(known).filter(([key]) => key !== at));
-
-/** A press ended. `looking`: whether the work is what the desk shows, so what came of it is seen. */
-export function pressEnded<Work>(known: PressedWork<Work>, at: string, outcome: "done" | "refused" | "no_answer", looking: boolean): PressedWork<Work> {
-  const pressed = known[at];
-  if (!pressed || outcome === "no_answer")
-    return known;
-  return outcome === "refused" && !looking ? { ...known, [at]: { ...pressed, refused: true } } : without(known, at);
-}
-
-/** The work is looked at: a refusal on it is seen. */
-export function pressSeen<Work>(known: PressedWork<Work>, at: string): PressedWork<Work> {
-  return known[at]?.refused ? without(known, at) : known;
-}
 
 // ---------------------------------------------------------------------------
 // A prescription to prepare

@@ -8,7 +8,7 @@ import { ApiError } from "./api/refusal";
 import { type Action, READY, settle, toSend, waitingIn, type WriteState } from "./api/repeat-safe";
 import { clockTime } from "./dates";
 import { reasonText } from "./lab";
-import { actedHere, checkWork, emptyCheckDraft, emptyResultDraft, pressCheck, pressResults, resultWork, toldCovering, typedAsSent } from "./lab-press";
+import { actedHere, checkWork, emptyCheckDraft, emptyResultDraft, pressCheck, pressOutcome, pressResults, resultWork, toldCovering, typedAsSent } from "./lab-press";
 
 const me = { membershipId: "m-peter", name: "Peter Njoroge" };
 const patient = { id: "p-1", name: "Amina Njeri", opNumber: "OP1", sex: "female" as const, ageYears: 29 };
@@ -446,7 +446,7 @@ describe("what the review found", () => {
     desk.giveReason();
     await desk.press("release");
     expect([desk.work().asked.map(result => result.name), desk.work().held]).toEqual([["A"], true]);
-    expect(await desk.press("release")).toEqual({ kind: "stopped", did: [] });
+    expect(await desk.press("release")).toEqual({ kind: "stopped", refused: false, did: [] });
     expect([desk.work().toRelease.map(result => result.name), desk.work().held]).toEqual([["A", "B"], false]);
     desk.tell();
     expect(await desk.press("release")).toMatchObject({ kind: "done", did: [{ tests: ["A"] }, { tests: ["B"] }] });
@@ -465,7 +465,7 @@ describe("what the review found", () => {
     // A went out with its call; B is entered, C waits; nothing yet says anyone was told of B.
     expect(await desk.press("release")).toMatchObject({ kind: "stopped", did: [{ kind: "released", tests: ["A"] }] });
     expect([lab.results.get("A")!.status, lab.results.get("B")!.status]).toEqual(["released", "entered"]);
-    expect(await desk.press("release")).toEqual({ kind: "stopped", did: [] });
+    expect(await desk.press("release")).toEqual({ kind: "stopped", refused: false, did: [] });
     expect(desk.work().told.name).toBe("");
     expect(lab.results.get("B")!.status).toBe("entered");
     desk.tell();
@@ -536,14 +536,14 @@ describe("what the review found", () => {
     const { lab, desk } = scripted(["A"], [], ["ok", "missing"]);
     desk.type("A");
     desk.giveReason();
-    expect(await desk.press("release")).toEqual({ kind: "stopped", did: [] });
+    expect(await desk.press("release")).toEqual({ kind: "stopped", refused: true, did: [] });
     expect([desk.work().toRelease.map(result => result.name), desk.work().finished]).toEqual([["A"], false]);
     expect(await desk.press("release")).toMatchObject({ kind: "done", did: [{ tests: ["A"] }] });
     const other = new Lab(() => false);
     const check = new CheckDesk(other, "verify", ["A"]);
     const script: Outcome[] = ["missing"];
     other.outcome = () => script.shift() ?? "ok";
-    expect(await check.press()).toEqual({ kind: "stopped", did: [] });
+    expect(await check.press()).toEqual({ kind: "stopped", refused: true, did: [] });
     expect([check.work().left.map(result => result.name), check.work().finished]).toEqual([["A"], false]);
     expect(await check.press()).toMatchObject({ kind: "done", did: [{ tests: ["A"] }] });
     expect(lab.broken).toEqual([]);
@@ -768,7 +768,7 @@ describe("what the review found", () => {
     desk.type("A");
     desk.type("B");
     desk.giveReason();
-    expect(await desk.press("release")).toEqual({ kind: "stopped", did: [] });
+    expect(await desk.press("release")).toEqual({ kind: "stopped", refused: false, did: [] });
     expect([...lab.results.values()].map(result => result.status)).toEqual(["entered", "entered"]);
     expect(await desk.press("release")).toMatchObject({ kind: "problems", problems: { told: { name: "Say who you told." } } });
     desk.tell();
@@ -860,7 +860,7 @@ describe("what the review found", () => {
       const { lab, desk } = scripted(["A", "B"], [], ["ok", "failed"]);
       desk.type("A");
       desk.type("B");
-      expect(await desk.press("save")).toMatchObject({ kind: "stopped", did: [{ kind: "saved", tests: ["A"] }] });
+      expect(await desk.press("save")).toMatchObject({ kind: "stopped", refused: true, did: [{ kind: "saved", tests: ["A"] }] });
       expect(await messages(desk.press("save"))).toEqual([["saved", "B"]]);
       expect(lab.broken).toEqual([]);
     });
@@ -870,7 +870,7 @@ describe("what the review found", () => {
       const script: Outcome[] = ["ok", "failed"];
       lab.outcome = () => script.shift() ?? "ok";
       const desk = new CheckDesk(lab, "verify", ["A", "B"]);
-      expect(await desk.press()).toMatchObject({ kind: "stopped", did: [{ kind: "verified", tests: ["A"] }] });
+      expect(await desk.press()).toMatchObject({ kind: "stopped", refused: true, did: [{ kind: "verified", tests: ["A"] }] });
       lab.results.set("B", { ...lab.results.get("B")!, status: "verified" });
       expect(await desk.press()).toEqual({ kind: "done", did: [] });
       expect(actedHere(desk.draft.acted)).toMatchObject({ kind: "verified", tests: ["A"] });
@@ -953,5 +953,39 @@ describe("what the review found", () => {
     expect(toldCovering(told, [a.id, b.id], [a])).toBe(told);
     expect(toldCovering(told, [a.id], [a, b]).name).toBe("");
     expect(reasonText(emptyResultDraft.reason)).toBeNull();
+  });
+});
+
+describe("what came of a press, for the desk to keep its work", () => {
+  it("is refused only when a refusal stopped it; done once done or something is to be put right; else kept as it is", () => {
+    expect(pressOutcome({ kind: "stopped", refused: true, did: [] })).toBe("refused");
+    expect(pressOutcome({ kind: "stopped", refused: false, did: [] })).toBe("no_answer");
+    expect(pressOutcome({ kind: "done", did: [] })).toBe("done");
+    expect(pressOutcome({ kind: "problems", problems: { nothing: "Type a result" }, did: [] })).toBe("done");
+  });
+
+  it("a refusal a release went on past, as dealt with by someone else, does not make an answer lost after it a refusal", async () => {
+    const lab = new Lab(item => ["A", "B"].includes(item));
+    const script: Outcome[] = ["ok", "ok", "ok", "lost"];
+    lab.outcome = () => script.shift() ?? "ok";
+    const desk = new ResultDesk(lab, ["A", "B"]);
+    desk.type("A");
+    desk.type("B");
+    desk.giveReason();
+    await desk.press("release");
+    lab.results.set("A", { ...lab.results.get("A")!, status: "verified" });
+    desk.tell();
+    expect(await desk.press("release")).toMatchObject({ kind: "stopped", refused: false });
+    expect(desk.draft.refused).toMatchObject({ test: "A" });
+  });
+
+  it("nor does one a check went on past", async () => {
+    const lab = new Lab(() => false);
+    const script: Outcome[] = ["ok", "lost"];
+    lab.outcome = () => script.shift() ?? "ok";
+    const desk = new CheckDesk(lab, "verify", ["A", "B"]);
+    lab.results.set("A", { ...lab.results.get("A")!, status: "verified" });
+    expect(await desk.press()).toMatchObject({ kind: "stopped", refused: false });
+    expect(desk.draft.refused).toMatchObject({ test: "A" });
   });
 });
