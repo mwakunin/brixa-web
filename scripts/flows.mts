@@ -1986,8 +1986,14 @@ const consultationFlow: Flow = {
       await page.getByRole("button", { name: "Remove Wound dressing" }).waitFor();
       await page.getByText("The procedure is recorded as done, by you, and goes on the bill.").waitFor();
       await page.getByRole("button", { name: "Write a prescription" }).click();
+      // The whole search goes to the API, which matches the strength and the form too.
+      const searched: string[] = [];
+      const listen = (sent: PageRequest) => void (new URL(sent.url()).pathname === "/drugs" && searched.push(new URL(sent.url()).searchParams.get("q") ?? ""));
+      page.on("request", listen);
       await page.getByLabel("Find a medicine").fill("paracetamol 500 tablet");
       await page.getByRole("list", { name: "Medicines found" }).getByRole("button", { name: "Paracetamol 500 mg, tablet", exact: true }).click();
+      page.off("request", listen);
+      expect("medicine searches sent", searched, ["paracetamol 500 tablet"]);
       const send = page.getByRole("button", { name: `Sign the note, prescribe and send ${second} to the pharmacy` });
       await send.click();
       for (const problem of ["Give the dose as a number, such as 1 or 2.5.", "Choose how often."])
@@ -2198,12 +2204,14 @@ const labFlow: Flow = {
     await step("Collect opens the patient with the tests and who asked; collecting gives the lab number, large, to write on the tube", async () => {
       await page.getByRole("button", { name: `Collect from ${first}` }).click();
       await heading(page).filter({ hasText: first }).waitFor();
+      expect("the keyboard, at who was opened", await focused(heading(page)), true);
       await page.getByText("Blood for Full blood count, Malaria rapid test").waitFor();
       await page.getByText("Asked for by Daniel Kamau").waitFor();
       await page.getByText(`Carry on: the cashier collects before ${first} leaves.`).waitFor();
       await collectButton.click();
       const collected = page.getByRole("status").filter({ hasText: /^Collected: L-\d{8}-\d{3}\. Write it on the tube\.$/ });
       await collected.waitFor();
+      expect("the keyboard, at who was collected from", await focused(heading(page)), true);
       const number = (await collected.innerText()).match(/L-\d{8}-\d{3}/)?.[0] ?? "";
       await page.getByText(number, { exact: true }).first().waitFor();
       await page.getByText("Lab number, to write on the tube").waitFor();
@@ -2358,6 +2366,39 @@ const labFlow: Flow = {
       await slip.waitForURL(/^blob:/);
       await slip.close();
       expect("the result slip", (await resultsOf(visits[0]!)).reports.length, 1);
+    });
+
+    await step("refused while the lab is with another patient, the list says it was not done, and why when it is opened", async () => {
+      await page.getByRole("button", { name: `Collect from ${second}` }).click();
+      await heading(page).filter({ hasText: second }).waitFor();
+      const collectCall = (url: URL) => /^\/orders\/[\w-]+\/specimens$/.test(url.pathname);
+      let go = () => {};
+      const released = new Promise<void>((resolve) => {
+        go = resolve;
+      });
+      const refusal = { message: "Each test must be a lab test on this order, of this specimen type, not yet collected or cancelled", code: "not_collectable" };
+      await page.route(collectCall, async (route) => {
+        if (route.request().method() !== "POST")
+          return route.continue();
+        await released;
+        await route.fulfill({ status: 409, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" }, json: refusal });
+      });
+      await collectButton.click();
+      await page.getByRole("button", { name: `Open the finished work for ${first}` }).click();
+      await heading(page).filter({ hasText: first }).waitFor();
+      const answered = page.waitForResponse(response => response.request().method() === "POST" && collectCall(new URL(response.url())));
+      go();
+      await answered;
+      // Nothing was collected, and nobody saw it: the list says so until it is opened.
+      await work.getByRole("heading", { name: "Not done 1" }).waitFor();
+      await page.unroute(collectCall);
+      await page.getByRole("button", { name: `Open what was not done for ${second}` }).click();
+      await heading(page).filter({ hasText: second }).waitFor();
+      expect("the keyboard, at who was opened", await focused(heading(page)), true);
+      await page.getByRole("alert").filter({ hasText: `Not collected from ${second}` }).filter({ hasText: refusal.message }).waitFor();
+      await work.getByRole("heading", { name: /^Not done/ }).waitFor({ state: "detached" });
+      await page.getByRole("button", { name: `Open the finished work for ${first}` }).click();
+      await heading(page).filter({ hasText: first }).waitFor();
     });
 
     await step("a collection with no answer keeps the tests it was sent with, though one shown at first was cancelled and the worklist has dropped the rest, and is come back to from another patient", async () => {
