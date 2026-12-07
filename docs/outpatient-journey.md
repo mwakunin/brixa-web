@@ -104,7 +104,7 @@ None of the screens is dropped. A waivers list for the in-charge is added. Gap n
   - **No answer yet**, as at the lab: work whose answer is missing stays in the list, shown as it was sent, with Try again. What was refused while the pharmacist was with another patient is under **Not done** until it is opened, and says why there. What was prepared, handed over, cancelled or marked not supplied here is where it now belongs, on the list and the prescription, from its answer on, though the read after it fails.
   - **What the panel may do is tested** apart from it (`src/lib/pharmacy-press.ts`, `src/lib/pharmacy.ts`).
   - **Left out:** the card of expiring batches and low items (with the stores screens), choosing between several pharmacies (the pilot is asked whether it has more than one), a printed note of what to buy elsewhere, and medicines brought back.
-- **No patient import for the pilot.** The old records are on paper, and the pilot starts afresh. The owner left the import for later.
+- **The patient list is loaded before go-live** (gap 51): about 5,000 patients, once, from a spreadsheet. The owner had left the import for later on 2026-11-20, and decided on 2026-12-07 to load it.
 - **English** on every screen, and a **desktop** at every desk.
 - **eTIMS** is not needed for now. **SHA** comes after go-live.
 - **The network drops in blackouts.** Offline support stays in P6. Until then, the screens never lose what someone typed (`CLAUDE.md` §4.11).

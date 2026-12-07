@@ -392,7 +392,7 @@ The API gaps the sketch found (`docs/outpatient-journey.md`, gaps 30 to 36):
   - the cashier's takings report;
   - everything else on boards 10 to 23 that is not listed below as waiting.
 - **Within the first month:** the MOH 705 and 717 returns, joining records of a patient registered twice, missed reviews, the "balance Friday" note.
-- **After go-live, with no date yet:** SMS reminders and invitations by text (once Africa's Talking is on), licence expiry reminders, reorder suggestions and purchase orders, expiry alerts beyond the list, KHIS export, a doctor asking for a waiver, wastage of controlled drugs.
+- **After go-live, with no date yet:** SMS reminders and invitations by text (once Africa's Talking is on), licence expiry reminders, reorder suggestions, expiry alerts beyond the list, KHIS export, a doctor asking for a waiver, wastage of controlled drugs.
 - **Licences:** the API already refuses clinical work once a licence has lapsed, so the expiry dates entered at set-up must be right, or someone is locked out on day one.
 
 ### Decided after the session (the owner, 2026-12-07)
