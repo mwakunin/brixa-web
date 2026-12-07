@@ -236,21 +236,48 @@ Found while drawing each screen against the API, settled by the walkthrough and 
 28. ~~**The time of a call went by when the request arrived.**~~ Fixed in brixa-api #49 (decided by the owner on 2026-11-30). A call made while the connection was down was recorded, and printed, late. The desk now sends the moment "Just now" was pressed, by the API's time, which it works out from the `Date` of every answer, so a desk computer whose clock is wrong does not matter; while it does not know that time, it sends none, and the API records when the request arrives. The API takes a time up to 5 minutes ahead as now, and records no call later than the release or verification it allows.
 29. ~~**A patient could be sent to wait for a result that was already out.**~~ Fixed in brixa-api #50 (found building board 7, 2026-12-01). Finishing with a patient asks them back only if a test still waits at that moment. When the last result came out while the doctor had the patient open, the finish said nothing and nobody brought them back, with the note a draft and the result unread. Now, told that they come back (`comeBackWithResults: true`) when no test waits, the finish is refused (`nothing_to_come_back_for`), and the doctor keeps the patient. The finish and the release lock the visit first, so neither can slip past the other.
 
-30. **The lab cannot find a finished specimen to correct its result** (found while sketching the rest, 2026-12-01, as are 31 to 36). A correction is entering the result again (`POST /specimens/{id}/results`, with `correctionReason`); no read finds a specimen once its work is done.
+30. **The lab cannot find a finished specimen to correct its result** (found while sketching the rest, 2026-12-01, as are 31 to 36). A correction is entering the result again (`POST /specimens/{id}/results`, with `correctionReason`); no read finds a specimen once its work is done. Settled in the second walkthrough (2026-12-03 and 04, `docs/staff-walkthrough.md`): by the lab number first, then by the patient (the name with the age, or the patient number), from any day.
 31. ~~**Nothing ends someone's access.**~~ Fixed in brixa-api #51 (2026-12-01).
-32. **The requests to decide do not say who asked.** Refunds, price changes, write-offs and shifts give no name, and a refund no patient.
-33. **Nothing loads the opening stock.** It is received as goods, one delivery at a time.
-34. **There are no reports.** No read adds up a day's or a month's work.
-35. **Nothing lists a patient's payments**, or finds one by its receipt.
-36. **Marking a result read takes no note.**
+32. **The requests to decide do not say who asked.** Refunds, price changes, write-offs and shifts give no name, and a refund no patient. Settled in the second walkthrough (2026-12-03 and 04, `docs/staff-walkthrough.md`): one Approvals list, filtered by type, each request naming who asked and the patient where there is one. Who approves depends on the type, never one's own, and the list keeps who decided each and when.
+33. **Nothing loads the opening stock.** It is received as goods, one delivery at a time. Settled in the second walkthrough (2026-12-03 and 04, `docs/staff-walkthrough.md`): a sheet counted just before go-live (item, batch, expiry, quantity, cost), about 100 to 200 items, loaded once.
+34. **There are no reports.** No read adds up a day's or a month's work. Settled in the second walkthrough (2026-12-03 and 04, `docs/staff-walkthrough.md`): the cashier's takings by service and method, with refunds and waivers, on day one; MOH 705A, 705B and 717, the month's revenue and stock, and the day's visits within the first month.
+35. **Nothing lists a patient's payments**, or finds one by its receipt. Settled in the second walkthrough (2026-12-03 and 04, `docs/staff-walkthrough.md`): by the receipt number, the M-Pesa code, or the patient with a date or the patient number.
+36. **Marking a result read takes no note.** Settled in the second walkthrough (2026-12-03 and 04, `docs/staff-walkthrough.md`): optional for a normal result, required for an abnormal or critical one, on the list of results to review only (patients gone home), not on board 7.
 37. ~~**Opening a prescription took several reads, and none said how a medicine is taken.**~~ Fixed in brixa-api #52. `GET /pharmacy/prescriptions/{id}` gives, in one audited read, how each medicine still to give is taken, the allergies, the weight, and each product with its shelf, batches and price.
 38. ~~**A prescription's medicines come in no order**~~ (found building the pharmacy). Fixed in brixa-api #53 (2026-12-07). The API read them by id, which is random, so the screen could list them otherwise than the printed prescription does. Each item now keeps its place on its order, and the orders, the pharmacy's list and the prescription read list them in that place. The lab's lists and slip keep their order, by specimen and then by code, as the slip prints them.
 
+**New from the second walkthrough** (2026-12-03 and 04), each for brixa-api:
+
+39. **Rejecting a specimen lacks five reasons:** request mismatch, no request form, lipaemic or icteric, contaminated, not fasting or wrong timing.
+40. **A corrected result must say so** on the list of results to review. It returns there already, as a new result to review.
+41. **Private records:**
+    - STIs and TB join HIV, child abuse joins GBV, substance use joins mental health, and reproductive health is a new category;
+    - a staff member's or known person's record is locked as a whole patient;
+    - breaking the glass lasts until the visit closes or 4 hours, renewed with a new reason (12 hours today);
+    - the clinic in-charge reviews each opening from Approvals, with a summary by person.
+42. **A patient registered twice:** marked as the same person as another on day one, and joined within the first month.
+43. **A patient called in who has gone** cannot be marked as left: `queue-entries/remove` takes waiting patients only.
+44. **Visits open at closing:** a list, those who left closed in one step, and a visit with nothing unfinished closed after 24 hours, marked "auto-closed".
+45. **Missed reviews**, with what came of each call (within the first month).
+46. **Stores:**
+    - a delivery records who checked it;
+    - a witness on each controlled issue, count and disposal;
+    - the pharmacist adds an item to the controlled list, never removes a scheduled one;
+    - a print view of the register per drug;
+    - an approved write-off prints the disposal form.
+47. **A deputy's approver role** is given from a date until a date, and ends by itself.
+48. **"Balance Friday":** a note with a date on what a patient owes (within the first month).
+49. **The refund slip** prints the date, the patient, the amount, the reason and a line for the signature.
+50. **The price list** is loaded once from a spreadsheet: check that the item import takes prices.
+
 **Still open:**
 - whether a patient who buys the rest of a medicine elsewhere needs a printed note of what is left: none at first (the owner, 2026-12-01);
-- whether the pilot has more than one pharmacy.
+- ~~whether the pilot has more than one pharmacy~~: one, and no main store (2026-12-03);
+- whether a returning patient with a paper file counts as new at their first visit here, or the front desk asks once at registration (proposed).
 
 ## Left out of the sketch, on purpose
+
+Rows 4 to 7 of the mockup drew most of what follows on 2026-12-01, and the staff walked them through on 2026-12-03 and 04.
 
 - Stores and administration: goods received, transfers, stock takes, adjustments, the controlled-drug register, prices, staff and invitations. Their screens come last (`../api/ROADMAP.md` §1), and they are not part of one patient's visit.
 - Appointments beyond checking one in; refunds, credit notes and reversals; returns to the pharmacy; rejected specimens; break-glass on sensitive records. Each is a rarer path off one of these screens.
