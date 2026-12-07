@@ -121,8 +121,9 @@ export type Refused = { step: "enter" | "release" | "verify"; test: string | nul
  * What a panel says was refused: what a press here was (`refused`), else, with
  * nothing pressed here yet, what an earlier press was (`states`). Either is
  * said when it came while the panel was open; one that was there when it
- * opened (`opened`), only if nobody had seen it yet, refused while the lab
- * was with another patient. The pharmacy says a refusal once in the same way.
+ * opened (`opened`), only if no screen had shown it yet (`unseen`): refused
+ * while the lab was with another patient, or after the lab was left. The
+ * pharmacy says a refusal once in the same way.
  */
 export function refusalSaid(
   now: { states: WriteState<unknown, unknown>[]; refused: Refused },

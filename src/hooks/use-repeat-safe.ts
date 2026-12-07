@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 
 import { type Action, ActionStore, ANSWER_WAIT_MS, READY, sentIn, settle, toSend, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
 import { chosenFacilityId } from "@/lib/facility";
@@ -37,6 +37,8 @@ export function useRepeatSafe<Body, Result>(name: string, send: (action: Action<
   const watch = useCallback((changed: () => void) => actions.watch(scoped, changed), [scoped]);
   const read = useCallback(() => actions.get(scoped) as WriteState<Body, Result>, [scoped]);
   const state = useSyncExternalStore(watch, read, () => READY);
+  // Read as the screen opens, before it watches the action: whether what it came to was kept with no screen showing it.
+  const [unseen] = useState(() => actions.unseen(scoped));
 
   /** Sends the action, and gives where it ended: done, refused, or no answer. A press while one is sent gives that one's state. */
   async function press(body: Body): Promise<WriteState<Body, Result>> {
@@ -57,7 +59,7 @@ export function useRepeatSafe<Body, Result>(name: string, send: (action: Action<
     return ended;
   }
 
-  return { state, press };
+  return { state, press, unseen };
 }
 
 /**
@@ -75,7 +77,8 @@ export function useAwaited(name: string): boolean {
 export function useAwaitedAmong(names: string[]): string[] {
   const scoped = names.map(atFacility).join("\n");
   const watch = useCallback((changed: () => void) => {
-    const stop = (scoped ? scoped.split("\n") : []).map(name => actions.watch(name, changed));
+    // A list keeps the work within reach; what an action came to is seen where it is shown.
+    const stop = (scoped ? scoped.split("\n") : []).map(name => actions.watch(name, changed, { shows: false }));
     return () => stop.forEach(end => end());
   }, [scoped]);
   const read = useCallback(() => (scoped ? scoped.split("\n") : []).filter(name => waitingIn(actions.get(name)) !== null).join("\n"), [scoped]);

@@ -26,6 +26,7 @@ import {
   resultBy,
   resultsShown,
   sameNote,
+  searchedNow,
   sendFor,
   sendLabel,
   testStatus,
@@ -249,6 +250,15 @@ const drug: Drug = { code: "AL-20-120-TAB", genericName: "Artemether/Lumefantrin
 function line(over: Partial<MedicineDraft>): MedicineDraft {
   return { line: "l1", drug, doseAmount: "4", frequency: "bd", days: "3", quantity: "", instructions: "", allergyOverride: null, ...over };
 }
+
+describe("what a search found", () => {
+  it("is shown for what is typed now: not while an earlier search's answer waits for typing to pause", () => {
+    expect(searchedNow("paracetamol 250", "paracetamol 500")).toBe(false);
+    expect(searchedNow(" paracetamol 500 ", "paracetamol 500")).toBe(true);
+    expect(searchedNow("p", "p")).toBe(false);
+    expect(searchedNow("", "paracetamol")).toBe(false);
+  });
+});
 
 describe("a medicine on the prescription", () => {
   it("is named by its name, strength and form", () => {

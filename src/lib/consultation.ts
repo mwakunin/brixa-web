@@ -59,6 +59,12 @@ const words = en.consultation;
 /** How many letters a search needs before it is sent, as the API asks. */
 export const SEARCH_FROM = 2;
 
+/** Whether what came back answers the text typed now: while the search waits for typing to pause, an earlier search's answer is not shown. */
+export function searchedNow(find: string, typed: string): boolean {
+  const asked = find.trim();
+  return asked.length >= SEARCH_FROM && asked === typed.trim();
+}
+
 /** As long as the API takes each part of a note, and a medicine's instructions and reason. */
 export const LIMITS = { noteSection: 10_000, instructions: 200, reason: 200 } as const;
 

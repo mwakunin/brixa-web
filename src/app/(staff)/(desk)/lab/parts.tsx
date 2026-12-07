@@ -152,7 +152,7 @@ export function ToldForm({ told, problems, held, help, results, onChange }: {
 export function StepProblem({ states, refused, unseen, title, after }: {
   states: WriteState<unknown, unknown>[];
   refused: Refused;
-  /** Refused while the lab was with another patient, and not seen yet: said when the panel opens. */
+  /** What a press came to was kept with no screen showing it, as the panel opened: refused while the lab was elsewhere. */
   unseen: boolean;
   title: string;
   after?: string | null;

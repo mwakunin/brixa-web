@@ -100,27 +100,40 @@ export const READY: WriteState<never, never> = { kind: "ready" };
  */
 export class ActionStore {
   private readonly states = new Map<string, { state: WriteState<unknown, unknown>; seen: boolean }>();
-  private readonly watchers = new Map<string, Set<() => void>>();
+  private readonly watchers = new Map<string, Set<{ changed: () => void; shows: boolean }>>();
 
   get(name: string): WriteState<unknown, unknown> {
     return this.states.get(name)?.state ?? READY;
   }
 
   set(name: string, state: WriteState<unknown, unknown>): void {
-    this.states.set(name, { state, seen: this.watchers.has(name) });
-    this.watchers.get(name)?.forEach(changed => changed());
+    const watching = [...(this.watchers.get(name) ?? [])];
+    this.states.set(name, { state, seen: watching.some(watcher => watcher.shows) });
+    watching.forEach(watcher => watcher.changed());
   }
 
-  /** Tells `changed` of each change to the action `name`, until the returned function is called. */
-  watch(name: string, changed: () => void): () => void {
+  /** Whether what the action `name` came to is kept, and no screen that shows it has watched it since. */
+  unseen(name: string): boolean {
+    const kept = this.states.get(name);
+    return kept !== undefined && !kept.seen;
+  }
+
+  /**
+   * Tells `changed` of each change to the action `name`, until the returned
+   * function is called. A screen that shows the action sees what it came to;
+   * a list that only keeps the work within reach (`shows: false`) does not,
+   * so a refusal that came while only the list watched is kept for a screen.
+   */
+  watch(name: string, changed: () => void, { shows = true }: { shows?: boolean } = {}): () => void {
+    const watcher = { changed, shows };
     const watching = this.watchers.get(name) ?? new Set();
-    watching.add(changed);
+    watching.add(watcher);
     this.watchers.set(name, watching);
     const kept = this.states.get(name);
-    if (kept)
+    if (kept && shows)
       kept.seen = true;
     return () => {
-      watching.delete(changed);
+      watching.delete(watcher);
       if (watching.size > 0)
         return;
       this.watchers.delete(name);

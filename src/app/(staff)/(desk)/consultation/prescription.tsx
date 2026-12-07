@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { useDebounced } from "@/hooks/use-debounced";
 import { useDrugs } from "@/hooks/use-consultation";
 import { failureText } from "@/lib/api/refusal";
-import { doseLabel, drugName, LIMITS, SEARCH_FROM } from "@/lib/consultation";
+import { doseLabel, drugName, LIMITS, searchedNow } from "@/lib/consultation";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
@@ -44,7 +44,8 @@ export function Prescription({ lines, onChange, problems, needsReason, held, all
   const [find, setFind] = useState("");
   const typed = useDebounced(find, 300);
   const drugs = useDrugs(typed);
-  const shown = find.trim().length >= SEARCH_FROM ? drugs.data ?? [] : [];
+  const current = searchedNow(find, typed);
+  const shown = current ? drugs.data ?? [] : [];
 
   function change(line: string, update: Partial<MedicineDraft>) {
     onChange(known => known.map(medicine => (medicine.line === line ? { ...medicine, ...update } : medicine)));
@@ -71,7 +72,7 @@ export function Prescription({ lines, onChange, problems, needsReason, held, all
           inputClassName="h-[52px]"
         />
         {drugs.isError && <p role="alert" className="text-sm font-semibold text-problem-foreground">{words.searchFailed(failureText(drugs.error))}</p>}
-        {find.trim().length >= SEARCH_FROM && drugs.data && shown.length === 0 && <p className="text-secondary-foreground">{words.noMedicine}</p>}
+        {current && drugs.data && shown.length === 0 && <p className="text-secondary-foreground">{words.noMedicine}</p>}
         {shown.length > 0 && (
           <ul aria-label={words.medicinesFound} className="flex max-h-[360px] flex-col gap-1 overflow-y-auto">
             {shown.map(drug => (

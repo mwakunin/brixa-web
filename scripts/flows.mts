@@ -1896,8 +1896,14 @@ const consultationFlow: Flow = {
     });
 
     await step("a diagnosis found by name is recorded as not confirmed yet, then confirmed", async () => {
+      const malaria = page.getByRole("list", { name: "Diagnoses found" }).getByRole("button", { name: "Malaria due to Plasmodium falciparum, unspecified" });
       await page.getByLabel("Diagnosis", { exact: true }).fill("malaria");
-      await page.getByRole("list", { name: "Diagnoses found" }).getByRole("button", { name: "Malaria due to Plasmodium falciparum, unspecified" }).click();
+      await malaria.waitFor();
+      // While a search waits for typing to pause, what an earlier one found is not offered.
+      await page.getByLabel("Diagnosis", { exact: true }).fill("pneumonia");
+      expect("an earlier search's diagnosis, offered", await malaria.count(), 0);
+      await page.getByLabel("Diagnosis", { exact: true }).fill("malaria");
+      await malaria.click();
       await page.getByText("Main diagnosis · not confirmed yet").waitFor();
       await page.getByRole("button", { name: "Confirm Malaria due to Plasmodium falciparum, unspecified" }).click();
       await page.getByText("Main diagnosis · confirmed").waitFor();
@@ -1990,10 +1996,16 @@ const consultationFlow: Flow = {
       const searched: string[] = [];
       const listen = (sent: PageRequest) => void (new URL(sent.url()).pathname === "/drugs" && searched.push(new URL(sent.url()).searchParams.get("q") ?? ""));
       page.on("request", listen);
+      const paracetamol = page.getByRole("list", { name: "Medicines found" }).getByRole("button", { name: "Paracetamol 500 mg, tablet", exact: true });
       await page.getByLabel("Find a medicine").fill("paracetamol 500 tablet");
-      await page.getByRole("list", { name: "Medicines found" }).getByRole("button", { name: "Paracetamol 500 mg, tablet", exact: true }).click();
+      await paracetamol.waitFor();
+      // While a search waits for typing to pause, what an earlier one found is not offered.
+      await page.getByLabel("Find a medicine").fill("amoxicillin");
+      expect("an earlier search's medicine, offered", await paracetamol.count(), 0);
+      await page.getByLabel("Find a medicine").fill("paracetamol 500 tablet");
+      await paracetamol.click();
       page.off("request", listen);
-      expect("medicine searches sent", searched, ["paracetamol 500 tablet"]);
+      expect("medicine searches sent", searched.filter(q => q !== "amoxicillin"), ["paracetamol 500 tablet"]);
       const send = page.getByRole("button", { name: `Sign the note, prescribe and send ${second} to the pharmacy` });
       await send.click();
       for (const problem of ["Give the dose as a number, such as 1 or 2.5.", "Choose how often."])
@@ -2392,6 +2404,16 @@ const labFlow: Flow = {
       // Nothing was collected, and nobody saw it: the list says so until it is opened.
       await work.getByRole("heading", { name: "Not done 1" }).waitFor();
       await page.unroute(collectCall);
+      // Another patient's collection, refused with the lab looking, changes what the list keeps within reach: why the first was not done is still kept.
+      await page.getByRole("button", { name: `Collect from ${third}` }).click();
+      await heading(page).filter({ hasText: third }).waitFor();
+      await page.route(collectCall, route => (route.request().method() === "POST"
+        ? route.fulfill({ status: 409, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" }, json: refusal })
+        : route.continue()));
+      await collectButton.click();
+      await page.getByRole("alert").filter({ hasText: `Not collected from ${third}` }).waitFor();
+      await page.unroute(collectCall);
+      expect("what was not done, in the list", await work.getByRole("heading", { name: "Not done 1" }).count(), 1);
       await page.getByRole("button", { name: `Open what was not done for ${second}` }).click();
       await heading(page).filter({ hasText: second }).waitFor();
       expect("the keyboard, at who was opened", await focused(heading(page)), true);
@@ -2451,6 +2473,7 @@ const labFlow: Flow = {
       await page.getByRole("button", { name: `Open the work with no answer yet for ${second}` }).click();
       await heading(page).filter({ hasText: second }).waitFor();
       expect("the tests shown, come back to", await sent.count(), 1);
+      expect("the keyboard, at Try again", await focused(page.getByRole("button", { name: "Try again: collect" })), true);
       await page.getByRole("button", { name: "Try again: collect" }).click();
       await page.getByRole("status").filter({ hasText: /^Collected: L-/ }).waitFor();
       await page.unroute(collectCall);

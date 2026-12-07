@@ -80,6 +80,7 @@ describe("no answer", () => {
 
 describe("the actions a tab keeps", () => {
   const sent = toSend(null, visit);
+  const notCollectable = new ApiError({ kind: "refused", code: "not_collectable", message: "Each test must be a lab test on this order", fields: {} }, 409);
 
   it("keep one waiting for its answer after its screen is left, with its key, for Try again", () => {
     const store = new ActionStore();
@@ -114,7 +115,48 @@ describe("the actions a tab keeps", () => {
     expect(store.get("tests:p-1").kind).toBe("ready");
   });
 
+  it("keep an answer that comes while only a list watches it, after the list stops, until a screen has shown it", () => {
+    const store = new ActionStore();
+    store.set("collect:o-1", { kind: "sending", action: sent });
+    const stopListing = store.watch("collect:o-1", () => {}, { shows: false });
+    store.set("collect:o-1", settle(sent, { ok: false, error: notCollectable }));
 
+    stopListing();
+
+    expect([store.get("collect:o-1").kind, store.unseen("collect:o-1")]).toEqual(["refused", true]);
+
+    const leave = store.watch("collect:o-1", () => {});
+    expect(store.unseen("collect:o-1")).toBe(false);
+    leave();
+
+    expect(store.get("collect:o-1").kind).toBe("ready");
+  });
+
+  it("keep an answer a list watches again, as the work it lists changes, until a screen has shown it", () => {
+    const store = new ActionStore();
+    const stopListing = store.watch("collect:o-1", () => {}, { shows: false });
+    store.set("collect:o-1", settle(sent, { ok: false, error: notCollectable }));
+
+    stopListing();
+    const stopListingAgain = store.watch("collect:o-1", () => {}, { shows: false });
+    expect(store.unseen("collect:o-1")).toBe(true);
+    stopListingAgain();
+
+    expect(store.get("collect:o-1").kind).toBe("refused");
+  });
+
+  it("tell whether an answer kept was shown: one that came while a screen watched was, one that came after it was left is not, until a screen watches it", () => {
+    const store = new ActionStore();
+    const leave = store.watch("collect:o-1", () => {});
+    store.set("collect:o-1", { kind: "sending", action: sent });
+    expect(store.unseen("collect:o-1")).toBe(false);
+    leave();
+    store.set("collect:o-1", settle(sent, { ok: false, error: notCollectable }));
+    expect(store.unseen("collect:o-1")).toBe(true);
+    store.watch("collect:o-1", () => {});
+    expect(store.unseen("collect:o-1")).toBe(false);
+    expect(store.unseen("collect:o-2")).toBe(false);
+  });
 
   it("tell each screen watching an action of its changes, and only that action's", () => {
     const store = new ActionStore();

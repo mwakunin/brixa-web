@@ -26,10 +26,8 @@ export const collectAction = (due: Pick<ToCollect, "orderId" | "specimenType">) 
  * (`POST /orders/{id}/specimens`). Collecting cannot be undone: the tests
  * are then done, and the specimen takes the day's next lab number.
  */
-export function CollectPanel({ due: listed, unseen, onShown, onPress, onPressed, onCollected }: {
+export function CollectPanel({ due: listed, onShown, onPress, onPressed, onCollected }: {
   due: ToCollect;
-  /** Refused while the lab was with another patient, and not seen yet: said when the panel opens. */
-  unseen: boolean;
   /** The panel is shown: what came of a press on its work is seen here from now on. */
   onShown: () => void;
   onPress: () => void;
@@ -52,7 +50,8 @@ export function CollectPanel({ due: listed, unseen, onShown, onPress, onPressed,
   const specimen = words.specimen[due.specimenType];
   const unpaid = due.tests.some(test => test.unpaid);
 
-  // The button that opened the panel is gone: the keyboard goes to whom it shows.
+  // The button that opened the panel is gone: the keyboard goes to whom it shows, or, with no answer yet, to Try again
+  // below (the effect after this one), as at the pharmacy.
   const shown = useEffectEvent(onShown);
   useEffect(() => {
     head.current?.focus();
@@ -92,7 +91,7 @@ export function CollectPanel({ due: listed, unseen, onShown, onPress, onPressed,
         <HowItWorks lines={[words.howCollect]} />
       </Work>
       <Foot>
-        <StepProblem states={[state]} refused={null} unseen={unseen} title={words.notCollected(name)} />
+        <StepProblem states={[state]} refused={null} unseen={collect.unseen} title={words.notCollected(name)} />
         <Button ref={main} disabled={state.kind === "sending"} onClick={() => void press()}>
           {state.kind === "sending" ? words.collecting : state.kind === "no_answer" ? words.tryAgainCollect : words.collectButton(specimen)}
         </Button>
