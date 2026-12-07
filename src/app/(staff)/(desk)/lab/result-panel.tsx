@@ -38,7 +38,7 @@ export const releaseAction = (specimenId: string) => `release:${specimenId}`;
  * the release until who was told is recorded. The flags are the API's. What
  * a press does is in `lib/lab-press.ts`.
  */
-export function ResultPanel({ specimen, latest, draft, setDraft, did, onShown, onPress, onPressed, onDid }: {
+export function ResultPanel({ specimen, latest, draft, setDraft, did, unseen, onShown, onPress, onPressed, onDid }: {
   specimen: Specimen;
   /** The specimen as the list has it at the time of asking, for a press the list is read during. */
   latest: (known: ResultDraft["results"]) => Specimen;
@@ -46,6 +46,8 @@ export function ResultPanel({ specimen, latest, draft, setDraft, did, onShown, o
   setDraft: (update: (known: ResultDraft) => ResultDraft) => void;
   /** What the lab last did for this specimen. */
   did: LabDone[];
+  /** Refused while the lab was with another patient, and not seen yet: said when the panel opens. */
+  unseen: boolean;
   /** The panel is shown: what came of a press on its work is seen here from now on. */
   onShown: () => void;
   /** A press has begun: the desk keeps the work within reach until its answers have come. */
@@ -175,7 +177,7 @@ export function ResultPanel({ specimen, latest, draft, setDraft, did, onShown, o
         <HowItWorks lines={[words.howRelease, words.howVerify, words.howCritical, words.howBlank]} />
       </Work>
       <Foot>
-        <StepProblem states={steps} refused={draft.refused} title={releasing ? words.notReleased(name) : words.notSaved(name)} after={toRelease.length > 0 ? words.enteredSoFar(toRelease.length) : null} />
+        <StepProblem states={steps} refused={draft.refused} unseen={unseen} title={releasing ? words.notReleased(name) : words.notSaved(name)} after={toRelease.length > 0 ? words.enteredSoFar(toRelease.length) : null} />
         {problems.nothing && (
           <Alert variant="problem">
             <AlertDescription>{problems.nothing}</AlertDescription>

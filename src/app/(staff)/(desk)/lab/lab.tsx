@@ -154,6 +154,8 @@ export function LabDesk() {
   const listed = new Set([...(list?.toCollect.map(collectKey) ?? []), ...(list?.inLab.map(specimen => specimenKey(specimen.id)) ?? []), ...groups.toCheck.map(checkKey)]);
   const unanswered = Object.entries(pressedWork).flatMap(([at, { work }]): [string, Chosen][] => (!listed.has(at) && actionsOf(work).some(name => awaited.includes(name)) ? [[at, work]] : []));
   const notDone = Object.entries(pressedWork).flatMap(([at, { work, refused }]): [string, Chosen][] => (refused ? [[at, work]] : []));
+  // The work opened is under Not done: what it was refused is said when its panel opens.
+  const unseen = key !== null && pressedWork[key]?.refused === true;
   const finishedShown = finishedWork
     .filter(({ key }) => !listed.has(key) && ![...unanswered, ...notDone].some(([at]) => at === key))
     .map(({ key, work }) => ({ key, work, acted: actedHere((work.kind === "specimen" ? results[work.specimen.id]?.results : checks[key]?.acted) ?? {}) }));
@@ -186,6 +188,7 @@ export function LabDesk() {
               <CollectPanel
                 key={key}
                 due={list?.toCollect.find(due => collectKey(due) === key) ?? chosen.due}
+                unseen={unseen}
                 onShown={() => seen(collectKey(chosen.due))}
                 onPress={() => pressed(chosen)}
                 onPressed={outcome => ending(collectKey(chosen.due), outcome)}
@@ -201,6 +204,7 @@ export function LabDesk() {
                   draft={results[chosen.specimen.id] ?? emptyResultDraft}
                   setDraft={update => setResults(known => ({ ...known, [chosen.specimen.id]: update(known[chosen.specimen.id] ?? emptyResultDraft) }))}
                   did={shownDid}
+                  unseen={unseen}
                   onShown={() => seen(specimenKey(chosen.specimen.id))}
                   onPress={() => pressed(chosen)}
                   onPressed={outcome => ending(specimenKey(chosen.specimen.id), outcome)}
@@ -214,6 +218,7 @@ export function LabDesk() {
                   draft={checks[checkKey(chosen.group)] ?? emptyCheckDraft}
                   setDraft={update => setChecks(known => ({ ...known, [checkKey(chosen.group)]: update(known[checkKey(chosen.group)] ?? emptyCheckDraft) }))}
                   did={shownDid}
+                  unseen={unseen}
                   onShown={() => seen(checkKey(chosen.group))}
                   onPress={() => pressed({ kind: "check", group: checkShown ?? chosen.group })}
                   onPressed={outcome => ending(checkKey(chosen.group), outcome)}

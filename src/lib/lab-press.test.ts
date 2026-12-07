@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { Acted, AnalyteToGive, CheckGroup, LabResult, Specimen } from "./lab";
-import type { CheckDraft, EnterSent, LabDone, Pressed, ReleaseSent, ResultDraft, VerifySent } from "./lab-press";
+import type { CheckDraft, EnterSent, LabDone, Pressed, Refused, ReleaseSent, ResultDraft, VerifySent } from "./lab-press";
 
 import { apiTime } from "./api/clock";
 import { ApiError } from "./api/refusal";
 import { type Action, READY, settle, toSend, waitingIn, type WriteState } from "./api/repeat-safe";
 import { clockTime } from "./dates";
 import { reasonText } from "./lab";
-import { actedHere, checkWork, emptyCheckDraft, emptyResultDraft, pressCheck, pressOutcome, pressResults, resultWork, toldCovering, typedAsSent } from "./lab-press";
+import { actedHere, checkWork, emptyCheckDraft, emptyResultDraft, pressCheck, pressOutcome, pressResults, refusalSaid, resultWork, toldCovering, typedAsSent } from "./lab-press";
 
 const me = { membershipId: "m-peter", name: "Peter Njoroge" };
 const patient = { id: "p-1", name: "Amina Njeri", opNumber: "OP1", sex: "female" as const, ageYears: 29 };
@@ -987,5 +987,36 @@ describe("what came of a press, for the desk to keep its work", () => {
     lab.results.set("A", { ...lab.results.get("A")!, status: "verified" });
     expect(await desk.press()).toMatchObject({ kind: "stopped", refused: false });
     expect(desk.draft.refused).toMatchObject({ test: "A" });
+  });
+});
+
+describe("a refusal is said once", () => {
+  const error = new ApiError({ kind: "refused", message: "Each test must be a lab test on this order", code: "not_collectable", fields: {} }, 409);
+  const action = toSend<string>(null, "sent");
+  const refusedState = (): WriteState<unknown, unknown> => settle(action, { ok: false, error });
+  const here = (): Refused => ({ step: "release", test: "Haemoglobin", error });
+
+  it("what a press here was refused, when it comes while the panel is open", () => {
+    const opened = { states: [READY], refused: null, unseen: false };
+    const now = here();
+    expect(refusalSaid({ states: [refusedState()], refused: now }, opened)).toBe(now);
+  });
+
+  it("what an earlier press was refused, when its answer comes while the panel is open", () => {
+    const opened = { states: [{ kind: "sending", action } as WriteState<unknown, unknown>], refused: null, unseen: false };
+    expect(refusalSaid({ states: [refusedState()], refused: null }, opened)).toEqual({ step: null, test: null, error });
+  });
+
+  it("one there when the panel opened, only if nobody had seen it: refused while the lab was with another patient", () => {
+    const [state, refused] = [refusedState(), here()];
+    expect(refusalSaid({ states: [state], refused }, { states: [state], refused, unseen: true })).toBe(refused);
+    expect(refusalSaid({ states: [state], refused }, { states: [state], refused, unseen: false })).toBeNull();
+    expect(refusalSaid({ states: [READY, state], refused: null }, { states: [READY, state], refused: null, unseen: true })).toEqual({ step: null, test: null, error });
+    expect(refusalSaid({ states: [READY, state], refused: null }, { states: [READY, state], refused: null, unseen: false })).toBeNull();
+  });
+
+  it("nothing once a press here was refused nothing, whatever an earlier press was", () => {
+    const state = refusedState();
+    expect(refusalSaid({ states: [state], refused: "none" }, { states: [READY], refused: null, unseen: true })).toBeNull();
   });
 });

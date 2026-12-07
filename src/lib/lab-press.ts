@@ -117,6 +117,24 @@ export function actedHere(results: Record<string, LabResult>): { kind: "released
  */
 export type Refused = { step: "enter" | "release" | "verify"; test: string | null; error: unknown } | "none" | null;
 
+/**
+ * What a panel says was refused: what a press here was (`refused`), else, with
+ * nothing pressed here yet, what an earlier press was (`states`). Either is
+ * said when it came while the panel was open; one that was there when it
+ * opened (`opened`), only if nobody had seen it yet, refused while the lab
+ * was with another patient. The pharmacy says a refusal once in the same way.
+ */
+export function refusalSaid(
+  now: { states: WriteState<unknown, unknown>[]; refused: Refused },
+  opened: { states: WriteState<unknown, unknown>[]; refused: Refused; unseen: boolean },
+): { step: "enter" | "release" | "verify" | null; test: string | null; error: unknown } | null {
+  const fresh = (kept: unknown, atOpen: unknown) => opened.unseen || kept !== atOpen;
+  if (now.refused !== null)
+    return now.refused !== "none" && fresh(now.refused, opened.refused) ? now.refused : null;
+  const earlier = now.states.find((state, at) => state.kind === "refused" && fresh(state, opened.states[at]));
+  return earlier?.kind === "refused" ? { step: null, test: null, error: earlier.error } : null;
+}
+
 // ---------------------------------------------------------------------------
 // A specimen's results: entered, then released or saved
 // ---------------------------------------------------------------------------

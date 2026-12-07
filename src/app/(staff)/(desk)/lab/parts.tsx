@@ -19,6 +19,7 @@ import { type WriteState } from "@/lib/api/repeat-safe";
 import { clockTime } from "@/lib/dates";
 import { documentFailureText, documentTab, openDocument } from "@/lib/documents";
 import { callDayShown, labRefusalText, valueWords, withDay } from "@/lib/lab";
+import { refusalSaid } from "@/lib/lab-press";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
@@ -145,9 +146,19 @@ export function ToldForm({ told, problems, held, help, results, onChange }: {
 
 /**
  * What the last press met, beside the main button: no answer yet (Try
- * again), or a refusal in the API's words, naming the test it is about.
+ * again), or a refusal in the API's words, naming the test it is about,
+ * said once (`refusalSaid`).
  */
-export function StepProblem({ states, refused, title, after }: { states: WriteState<unknown, unknown>[]; refused: Refused; title: string; after?: string | null }) {
+export function StepProblem({ states, refused, unseen, title, after }: {
+  states: WriteState<unknown, unknown>[];
+  refused: Refused;
+  /** Refused while the lab was with another patient, and not seen yet: said when the panel opens. */
+  unseen: boolean;
+  title: string;
+  after?: string | null;
+}) {
+  // As things were when the panel opened, to tell a refusal seen before from one that comes now.
+  const [opened] = useState(() => ({ states, refused, unseen }));
   if (states.some(state => state.kind === "no_answer")) {
     return (
       <Alert variant="problem">
@@ -156,9 +167,7 @@ export function StepProblem({ states, refused, title, after }: { states: WriteSt
       </Alert>
     );
   }
-  // Nothing pressed here yet: what an earlier press was refused, while nobody was looking.
-  const earlier = refused === null ? states.find(state => state.kind === "refused") : undefined;
-  const shown = refused !== null && refused !== "none" ? refused : earlier?.kind === "refused" ? { step: null, test: null, error: earlier.error } : null;
+  const shown = refusalSaid({ states, refused }, opened);
   if (!shown)
     return null;
   const named = { enter: words.testNotSaved, release: words.testNotReleased, verify: words.testNotVerified };

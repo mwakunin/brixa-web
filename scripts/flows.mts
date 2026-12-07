@@ -2368,7 +2368,7 @@ const labFlow: Flow = {
       expect("the result slip", (await resultsOf(visits[0]!)).reports.length, 1);
     });
 
-    await step("refused while the lab is with another patient, the list says it was not done, and why when it is opened", async () => {
+    await step("refused while the lab is with another patient, the list says it was not done, and why when it is opened, once; refused with the lab looking, only the panel says why, once", async () => {
       await page.getByRole("button", { name: `Collect from ${second}` }).click();
       await heading(page).filter({ hasText: second }).waitFor();
       const collectCall = (url: URL) => /^\/orders\/[\w-]+\/specimens$/.test(url.pathname);
@@ -2395,8 +2395,28 @@ const labFlow: Flow = {
       await page.getByRole("button", { name: `Open what was not done for ${second}` }).click();
       await heading(page).filter({ hasText: second }).waitFor();
       expect("the keyboard, at who was opened", await focused(heading(page)), true);
-      await page.getByRole("alert").filter({ hasText: `Not collected from ${second}` }).filter({ hasText: refusal.message }).waitFor();
+      const said = page.getByRole("alert").filter({ hasText: `Not collected from ${second}` }).filter({ hasText: refusal.message });
+      await said.waitFor();
       await work.getByRole("heading", { name: /^Not done/ }).waitFor({ state: "detached" });
+      // Seen, it is not said again when the lab leaves and comes back.
+      const leaveAndComeBack = async () => {
+        await page.getByRole("button", { name: `Open the finished work for ${first}` }).click();
+        await heading(page).filter({ hasText: first }).waitFor();
+        await page.getByRole("button", { name: `Collect from ${second}` }).click();
+        await page.getByText("Blood for Full blood count, Malaria rapid test").waitFor();
+      };
+      await leaveAndComeBack();
+      expect("what was seen, said again", await said.count(), 0);
+      // Refused with the lab looking: the panel says why, and the list does not.
+      await page.route(collectCall, route => (route.request().method() === "POST"
+        ? route.fulfill({ status: 409, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" }, json: refusal })
+        : route.continue()));
+      await collectButton.click();
+      await said.waitFor();
+      await page.unroute(collectCall);
+      expect("what was seen, in the list", await work.getByRole("heading", { name: /^Not done/ }).count(), 0);
+      await leaveAndComeBack();
+      expect("what was seen with the lab looking, said again", await said.count(), 0);
       await page.getByRole("button", { name: `Open the finished work for ${first}` }).click();
       await heading(page).filter({ hasText: first }).waitFor();
     });

@@ -34,12 +34,14 @@ export const checkAction = (group: Pick<CheckGroup, "specimenId" | "mode">) => (
  * unless that was recorded at release. What a press does is in
  * `lib/lab-press.ts`.
  */
-export function CheckPanel({ group, draft, setDraft, did, onShown, onPress, onPressed, onDid }: {
+export function CheckPanel({ group, draft, setDraft, did, unseen, onShown, onPress, onPressed, onDid }: {
   group: CheckGroup;
   draft: CheckDraft;
   setDraft: (update: (known: CheckDraft) => CheckDraft) => void;
   /** What the lab last did for this group. */
   did: LabDone[];
+  /** Refused while the lab was with another patient, and not seen yet: said when the panel opens. */
+  unseen: boolean;
   /** The panel is shown: what came of a press on its work is seen here from now on. */
   onShown: () => void;
   onPress: () => void;
@@ -141,7 +143,7 @@ export function CheckPanel({ group, draft, setDraft, did, onShown, onPress, onPr
         <HowItWorks lines={verifying ? [words.howVerify, words.howCritical] : [words.howRelease, words.howVerify, words.howCritical]} />
       </Work>
       <Foot>
-        <StepProblem states={[state]} refused={draft.refused} title={verifying ? words.notVerified(name) : words.notReleased(name)} />
+        <StepProblem states={[state]} refused={draft.refused} unseen={unseen} title={verifying ? words.notVerified(name) : words.notReleased(name)} />
         {finished
           ? Object.keys(draft.acted).length > 0 && <PrintSlip documentId={slipAnswered(did)} name={name} orderId={first.orderId} />
           : (
