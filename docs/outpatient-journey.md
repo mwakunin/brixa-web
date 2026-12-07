@@ -252,7 +252,7 @@ Found while drawing each screen against the API, settled by the walkthrough and 
 40. **A corrected result must say so** on the list of results to review. It returns there already, as a new result to review.
 41. **Private records:**
     - STIs and TB join HIV, child abuse joins GBV, substance use joins mental health, and reproductive health is a new category;
-    - a staff member's or known person's record is locked as a whole patient;
+    - a staff member's, a relative's or a known person's record is locked as a whole patient;
     - breaking the glass lasts until the visit closes or 4 hours, renewed with a new reason (12 hours today);
     - the clinic in-charge reviews each opening from Approvals, with a summary by person.
 42. **A patient registered twice:** marked as the same person as another on day one, and joined within the first month.
@@ -269,9 +269,9 @@ Found while drawing each screen against the API, settled by the walkthrough and 
 48. **"Balance Friday":** a note with a date on what a patient owes (within the first month).
 49. **The refund slip** prints the date, the patient, the amount, the reason and a line for the signature.
 50. **The price list** is loaded once from a spreadsheet: check that the item import takes prices.
-51. **The patient list is loaded once** (decided 2026-12-07; it had been left for later on 2026-11-20). About 5,000 rows: names split by word, sex, an age turned into an estimated date of birth, phone, and the patient number kept as it is, with the counter set above the highest (`SCHEMA.md` §6). It is checked first, then loaded all at once. An imported patient has no ID number, and some no phone, which needs a reason the API does not have.
+51. **The patient list is loaded once** (decided 2026-12-07; it had been left for later on 2026-11-20). About 5,000 rows: names split by word, sex, the age and the date it was recorded turned into an estimated date of birth, phone, where they live, and the patient number kept as it is, with the counter set above the highest (`SCHEMA.md` §6). It is checked first, then loaded all at once. An imported patient has no ID number, and some no phone, which needs a reason the API does not have.
 52. **Numbers given during a blackout:** a PO series the API never issues, accepted once each when a patient registered on paper is entered.
-53. **Where a patient lives:** one optional line, which the API does not keep.
+53. **Where a patient lives:** one optional line, which the API does not keep. Patient search returns it with the age, sex and patient number, so two patients with the same name and no phone or ID are told apart.
 
 **Still open:**
 - whether a patient who buys the rest of a medicine elsewhere needs a printed note of what is left: none at first (the owner, 2026-12-01);

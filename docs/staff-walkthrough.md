@@ -219,7 +219,7 @@ The API gaps the sketch found (`docs/outpatient-journey.md`, gaps 30 to 36):
 - **Decision:** keep both, with these changes:
   - **Finding the result (gap 30):** by the lab number, the name with the age, or the patient number, from any day.
   - **Correcting alone** is allowed with a reason, as releasing alone is. The first result stays, with who and when.
-  - **The clinician is told of every correction.** A corrected result is already a new one to review in the API, so it returns to the clinician's results to review; the list must say it was corrected.
+  - **The clinician is told of every correction,** by whoever corrected it, directly, as today. There is no alert in the app. A corrected result is already a new one to review in the API, so it returns to the clinician's results to review, which keeps the record; the list must say it was corrected.
   - **Solo corrections are reviewed later** by the lab in-charge, as a second lab member verifies a result released alone.
   - **Five reasons are added** to rejecting a specimen (brixa-api): request mismatch, no request form, lipaemic or icteric, contaminated, not fasting or wrong timing. "Other" already takes a note. Leaked and too old stay, last.
   - **The board shows the patient's phone number**, and says who else to ask when nobody answers.
@@ -261,7 +261,7 @@ The API gaps the sketch found (`docs/outpatient-journey.md`, gaps 30 to 36):
 - **Decision:** keep all three, with these changes:
   - **Registered twice, on day one:** the front desk marks a record as the same person as another, searches lead to the record kept, and the administrator gets a list of them (brixa-api).
   - **Joining the two records** comes within the first month after go-live, by the administrator, keeping the older file unless it is nearly empty (brixa-api).
-  - **The doctor books the review** from the consultation: "Review in" a number of days or a date, at the same clinic. The front desk adds a time if needed, and checks the phone number and the answer about texts. The API already lets a doctor book.
+  - **The doctor books the review** from the consultation: "Review in" a number of days or a date, at the same clinic. A review is booked by date only, since clinics are first come, first served. The front desk checks the phone number and the answer about texts. The API already lets a doctor book.
   - **Missed reviews**, with what came of each call, come within the first month (brixa-api).
   - **Left without being seen:** triage and the clinician mark it from their own queues, as the front desk can. Marking one already called in needs the API to allow it (it takes waiting patients out today).
   - **At closing, on day one:** a list of the visits still open, those who left closed in one step, unfinished work flagged, and a visit with nothing unfinished closed after 24 hours, marked "auto-closed" (brixa-api).
@@ -390,8 +390,8 @@ The API gaps the sketch found (`docs/outpatient-journey.md`, gaps 30 to 36):
   - staff logins and roles;
   - private records, breaking the glass and its review;
   - the cashier's takings report;
-  - everything else on boards 10 to 23 that is not listed below as waiting.
-- **Within the first month:** the MOH 705 and 717 returns, joining records of a patient registered twice, missed reviews, the "balance Friday" note.
+  - everything else on boards 10 to 23, except board 17 (not needed) and what is listed below as waiting.
+- **Within the first month:** the MOH 705 and 717 returns, the month's revenue and stock, the day's visits, joining records of a patient registered twice, missed reviews, the "balance Friday" note.
 - **After go-live, with no date yet:** SMS reminders and invitations by text (once Africa's Talking is on), licence expiry reminders, reorder suggestions, expiry alerts beyond the list, KHIS export, a doctor asking for a waiver, wastage of controlled drugs.
 - **Licences:** the API already refuses clinical work once a licence has lapsed, so the expiry dates entered at set-up must be right, or someone is locked out on day one.
 
@@ -400,12 +400,12 @@ The API gaps the sketch found (`docs/outpatient-journey.md`, gaps 30 to 36):
 - **The patient list is loaded before go-live,** where 2026-11-20 had decided to start afresh. It is a spreadsheet of about 5,000 patients, everyone with a paper file:
   - **names** in one column, first name first. The first word is the first name, the last word the last name, and any between are middle names. Most have two. A row with one name is listed by the check, to be fixed before loading;
   - **sex**;
-  - **age**, as recorded at registration. Every patient was registered within the last year, so the date of birth is worked out from the age, marked estimated, and is at most a year off;
+  - **age**, as recorded when they came in, and **the date they came in**. The date of birth is worked out from the age on that date, marked estimated, and is at most a year off;
   - **phone**;
   - **the patient number**, kept as it is. New patients' numbers continue above the highest;
   - **where they live**, one optional line, kept for new patients too: it tells apart patients with the same name, and helps trace a missed review.
   - Nobody owes money, so no balances or deposits come over.
-  - The list has no ID numbers, and some rows have no phone. The front desk fills them in at the patient's first visit.
+  - The list has no ID numbers, and some rows have no phone. The front desk fills them in at the patient's first visit. Until then, two patients with the same name are told apart by the age, the sex and where they live, which every search result shows: the clerk asks.
   - The list is checked first, which lists every bad row and likely duplicates, then loaded all at once or not at all, as the item list is. It is real patient data, so it is loaded on the live system only, never in development, the repository or a test.
 - **New or revisit:** everyone on the list is a revisit at their first visit, and anyone else is new. Nobody is asked.
 - **Numbers during a blackout:** nobody knows the next number while the system is down, so new patients registered on paper take numbers from a pre-printed series, PO0001 onwards. They are entered afterwards with that number, which stays theirs. The system never gives out a PO number itself, and accepts each one once.

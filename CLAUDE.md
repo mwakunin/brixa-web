@@ -124,7 +124,7 @@ pnpm screens --as <desk> /route [/another]
 - **The browser:** it uses the machine's Chromium (`CHROMIUM_PATH`, else `/usr/bin/chromium`), so nothing is downloaded.
 
 **Before a screen is called done:**
-1. Look at each route's `pilot-desk` screenshot. Look at the other sizes once for a new screen, then again only when a change moves its layout or the owner asks: every image read stays in the conversation and is paid for on each later turn. The axe scan covers every size either way.
+1. Look at each route's `pilot-desk` screenshot. Look at the other sizes once for a new screen, then again only when a change moves its layout or the owner asks: every image read stays in the conversation and is paid for on each later turn. The axe scan covers every size either way. Approvals, which the owner may use on a phone, is also looked at 390 × 844 wide: the script gains that size with the Approvals screen.
 2. Compare it with the mockup's screen for that desk, and with what `docs/outpatient-journey.md` decided for it.
 3. Fix what differs or reads badly.
 4. Show the owner the screenshots beside the mockup.
