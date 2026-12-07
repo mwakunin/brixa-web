@@ -14650,7 +14650,7 @@ export interface paths {
         };
         /**
          * Find a drug in the catalogue
-         * @description Each word typed matches the start of a word in the generic name, or the text the start of a code. Current drugs only, at most 20.
+         * @description Each word typed matches the start of a word in the generic name, strength or form (`paracetamol 500mg`; a number and its unit match written together or apart), or the text the start of a code. Current drugs only, at most 20, a code typed in full first.
          */
         get: {
             parameters: {
@@ -22008,7 +22008,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Several pharmacies and none named (`store_needed`), or not an open pharmacy of this facility (`not_a_pharmacy`) */
+                /** @description None named, and the facility has no open pharmacy (`no_pharmacy`) or several (`store_needed`); or the store named is not an open pharmacy of this facility (`not_a_pharmacy`) */
                 409: {
                     headers: {
                         [name: string]: unknown;

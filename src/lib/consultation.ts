@@ -339,21 +339,6 @@ export function doseLabel(unit: string): string {
 }
 
 /**
- * The word a medicine search sends: the first typed. The API matches words
- * against the medicine's name alone, so "paracetamol 500" would find
- * nothing; the rest narrow what it gives here (`drugsMatching`).
- */
-export function drugSearchWord(typed: string): string {
-  return typed.trim().split(/\s+/)[0] ?? "";
-}
-
-/** The medicines whose name, strength and form hold every word typed, in any order and any case. */
-export function drugsMatching(drugs: readonly Drug[], typed: string): Drug[] {
-  const wanted = typed.toLowerCase().split(/\s+/).filter(Boolean);
-  return drugs.filter(drug => wanted.every(word => `${drug.genericName} ${drug.strength} ${drug.form}`.toLowerCase().includes(word)));
-}
-
-/**
  * The medicine fields a refused prescription named, in our words, by their
  * place in what was sent: none for any other state. Read from the action's
  * state, so a panel shown again after a refusal that came while the doctor
