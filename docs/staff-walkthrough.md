@@ -386,7 +386,7 @@ The API gaps the sketch found (`docs/outpatient-journey.md`, gaps 30 to 36):
 
 - **Day one:**
   - registration and the queue, consultation and notes, lab orders and results, prescribing and dispensing, billing, receipts and the till's close (built);
-  - the price list and the opening stock, loaded;
+  - the price list, the opening stock and the patient list, loaded;
   - staff logins and roles;
   - private records, breaking the glass and its review;
   - the cashier's takings report;
@@ -395,7 +395,21 @@ The API gaps the sketch found (`docs/outpatient-journey.md`, gaps 30 to 36):
 - **After go-live, with no date yet:** SMS reminders and invitations by text (once Africa's Talking is on), licence expiry reminders, reorder suggestions and purchase orders, expiry alerts beyond the list, KHIS export, a doctor asking for a waiver, wastage of controlled drugs.
 - **Licences:** the API already refuses clinical work once a licence has lapsed, so the expiry dates entered at set-up must be right, or someone is locked out on day one.
 
+### Decided after the session (the owner, 2026-12-07)
+
+- **The patient list is loaded before go-live,** where 2026-11-20 had decided to start afresh. It is a spreadsheet of about 5,000 patients, everyone with a paper file:
+  - **names** in one column, first name first. The first word is the first name, the last word the last name, and any between are middle names. Most have two. A row with one name is listed by the check, to be fixed before loading;
+  - **sex**;
+  - **age**, as recorded at registration. Every patient was registered within the last year, so the date of birth is worked out from the age, marked estimated, and is at most a year off;
+  - **phone**;
+  - **the patient number**, kept as it is. New patients' numbers continue above the highest;
+  - **where they live**, one optional line, kept for new patients too: it tells apart patients with the same name, and helps trace a missed review.
+  - Nobody owes money, so no balances or deposits come over.
+  - The list has no ID numbers, and some rows have no phone. The front desk fills them in at the patient's first visit.
+  - The list is checked first, which lists every bad row and likely duplicates, then loaded all at once or not at all, as the item list is. It is real patient data, so it is loaded on the live system only, never in development, the repository or a test.
+- **New or revisit:** everyone on the list is a revisit at their first visit, and anyone else is new. Nobody is asked.
+- **Numbers during a blackout:** nobody knows the next number while the system is down, so new patients registered on paper take numbers from a pre-printed series, PO0001 onwards. They are entered afterwards with that number, which stays theirs. The system never gives out a PO number itself, and accepts each one once.
+
 ### Still open
 
-- **New patients who had a paper file:** the pilot starts afresh, so every returning patient's first visit in Brixa HMIS would count as new. Proposed: the front desk asks once, at registration, whether the patient has been here before.
-- **Visits written on paper during an outage:** how they are entered afterwards, with their real time.
+- **Visits written on paper during an outage:** how they are entered afterwards, with their real time. New patients' numbers are settled (PO, above).

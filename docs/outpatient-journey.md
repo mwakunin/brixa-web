@@ -269,11 +269,14 @@ Found while drawing each screen against the API, settled by the walkthrough and 
 48. **"Balance Friday":** a note with a date on what a patient owes (within the first month).
 49. **The refund slip** prints the date, the patient, the amount, the reason and a line for the signature.
 50. **The price list** is loaded once from a spreadsheet: check that the item import takes prices.
+51. **The patient list is loaded once** (decided 2026-12-07; it had been left for later on 2026-11-20). About 5,000 rows: names split by word, sex, an age turned into an estimated date of birth, phone, and the patient number kept as it is, with the counter set above the highest (`SCHEMA.md` §6). It is checked first, then loaded all at once. An imported patient has no ID number, and some no phone, which needs a reason the API does not have.
+52. **Numbers given during a blackout:** a PO series the API never issues, accepted once each when a patient registered on paper is entered.
+53. **Where a patient lives:** one optional line, which the API does not keep.
 
 **Still open:**
 - whether a patient who buys the rest of a medicine elsewhere needs a printed note of what is left: none at first (the owner, 2026-12-01);
 - ~~whether the pilot has more than one pharmacy~~: one, and no main store (2026-12-03);
-- whether a returning patient with a paper file counts as new at their first visit here, or the front desk asks once at registration (proposed).
+- ~~whether a returning patient with a paper file counts as new~~: the patient list is loaded, so everyone on it is a revisit (gap 51, 2026-12-07).
 
 ## Left out of the sketch, on purpose
 
@@ -282,5 +285,5 @@ Rows 4 to 7 of the mockup drew most of what follows on 2026-12-01, and the staff
 - Stores and administration: goods received, transfers, stock takes, adjustments, the controlled-drug register, prices, staff and invitations. Their screens come last (`../api/ROADMAP.md` §1), and they are not part of one patient's visit.
 - Appointments beyond checking one in; refunds, credit notes and reversals; returns to the pharmacy; rejected specimens; break-glass on sensitive records. Each is a rarer path off one of these screens.
 - M-Pesa in detail: the prompt to the patient's phone and the paybill match are shown as choices only.
-- Left for later by the owner (2026-11-20): consumables billed item by item, and the patient import.
+- Left for later by the owner (2026-11-20): consumables billed item by item. The patient import was too, until 2026-12-07: it is now loaded before go-live (gap 51).
 - Not needed for go-live: SHA, eTIMS, and a second person's sign-off when a shift closes.
