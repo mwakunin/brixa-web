@@ -103,7 +103,7 @@ None of the screens is dropped. A waivers list for the in-charge is added. Gap n
   - **Cancelling a preparation** takes a reason, and puts the stock back. Once it is on a bill, the API's refusal says what to do: the finance manager voids the bill first. No other path is offered.
   - **No answer yet**, as at the lab: work whose answer is missing stays in the list, shown as it was sent, with Try again. What was refused while the pharmacist was with another patient is under **Not done** until it is opened, and says why there. What was prepared, handed over, cancelled or marked not supplied here is where it now belongs, on the list and the prescription, from its answer on, though the read after it fails.
   - **What the panel may do is tested** apart from it (`src/lib/pharmacy-press.ts`, `src/lib/pharmacy.ts`).
-  - **Left out:** the card of expiring batches and low items (with the stores screens), choosing between several pharmacies (the pilot is asked whether it has more than one), a printed note of what to buy elsewhere, and medicines brought back.
+  - **Left out:** the card of expiring batches and low items (with the stores screens), choosing between several pharmacies (the pilot has one, 2026-12-03), a printed note of what to buy elsewhere, and medicines brought back.
 - **The patient list is loaded before go-live** (gap 51): about 5,000 patients, once, from a spreadsheet. The owner had left the import for later on 2026-11-20, and decided on 2026-12-07 to load it.
 - **English** on every screen, and a **desktop** at every desk.
 - **eTIMS** is not needed for now. **SHA** comes after go-live.
@@ -272,6 +272,7 @@ Found while drawing each screen against the API, settled by the walkthrough and 
 51. **The patient list is loaded once** (decided 2026-12-07; it had been left for later on 2026-11-20). About 5,000 rows: names split by word, sex, the age and the date it was recorded turned into an estimated date of birth, phone, where they live, and the patient number kept as it is, with the counter set above the highest (`SCHEMA.md` §6). It is checked first, then loaded all at once. An imported patient has no ID number, and some no phone, which needs a reason the API does not have.
 52. **Numbers given during a blackout:** a PO series the API never issues, accepted once each when a patient registered on paper is entered.
 53. **Where a patient lives:** one optional line, which the API does not keep. Patient search returns it with the age, sex and patient number, so two patients with the same name and no phone or ID are told apart. Search also says whether a date of birth is estimated, so the age shows as "about"; today only the full record says so (`dobIsEstimated`).
+54. **A cashier cannot ask for a payment to be reversed** (found reviewing these notes, 2026-12-08). Today finance reverses one directly (`POST /payments/{id}/reverse`), and never whoever took it. The walkthrough decided that the cashier asks, with a reason, and the request waits in Approvals (gap 32), where the in-charge, holding the role that approves (gap 47), or finance reverses it.
 
 **Still open:**
 - whether a patient who buys the rest of a medicine elsewhere needs a printed note of what is left: none at first (the owner, 2026-12-01);
