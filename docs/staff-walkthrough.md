@@ -7,6 +7,8 @@ Step F2 (`CLAUDE.md` §1). The mockup was walked through desk by desk with the p
 
 Staff are named by their role only. No staff member, patient or hospital is named here (`CLAUDE.md` §4.12).
 
+There were two sessions. This first one walked boards 1 to 9. The second, on 2026-12-03 and 04, walked boards 10 to 23: see [Second walkthrough](#second-walkthrough-boards-10-to-23) below.
+
 ## What this session had to settle
 
 | Question | Asked at | Answer |
@@ -181,3 +183,234 @@ Nothing was named. Staff were content with the screens and will raise anything m
 - **Waivers are approved in the app, without holding the patient.** The cashier asks for the waiver with the reason, and the patient goes on. The in-charge, given the role that approves, approves from a list of waivers waiting, the same day. A phone call may still prompt them. The visit stays open until the waiver is decided.
 - **Gap 3: add one read for the consultation**, in brixa-api.
 - **Today's complaint is recorded at triage.** The nurse writes it today.
+
+## Second walkthrough: boards 10 to 23
+
+The boards drawn after the first session, for the rarer paths off the desks, money put right, stores and administration (rows 4 to 7 of the mockup), walked through with the staff by the owner, who relayed what they said.
+
+- **Dates:** 2026-12-03 and 2026-12-04, in two sittings
+- **Who took part:** every role the guide named: the lab, clinicians, triage, the front desk and cashier, the pharmacist, the in-charge and the administrator
+- **Not at hand yet:** the blank MOH 705A, 705B and 717 forms, the price list and a page of the controlled-drug register. What depends on them is settled when they come.
+- **Decided:** by the owner on 2026-12-07, taking the recommendation on every open point.
+
+Every board was kept. Board 17, moving stock between stores, is not needed: the pilot has one pharmacy and no main store.
+
+### What this session had to settle
+
+The API gaps the sketch found (`docs/outpatient-journey.md`, gaps 30 to 36):
+
+| Gap | Question | Answer |
+|---|---|---|
+| 30 | How does the lab find a result to correct? | By the lab number first, which the lab works from. Then by the patient: the name with the age, or the patient number. Most corrections come within the hour or the same day, but a quality check or a review finds some later, so not only today's |
+| 32 | Who asked, on each request to decide? | Each request names who asked, and the patient where there is one. One Approvals list, filtered by type, and who approves depends on the type (board 14) |
+| 33 | How does the opening stock go in? | Counted onto a sheet just before go-live (item, batch, expiry, quantity, cost) and loaded once. About 100 to 200 items, with their cost known |
+| 34 | Which reports come first? | The cashier's takings, on day one. The MOH returns, the month's revenue and the month's stock within the first month (board 23) |
+| 35 | How is a payment found? | By the receipt number, which is exact; by the M-Pesa code, which is how mobile payments are traced; or by the patient, with a date or the patient number, since names repeat |
+| 36 | Does marking a result read take a note? | Yes: optional for a normal result, required for an abnormal or critical one. Only on the list of results to review, for patients who went home, not on board 7 |
+
+### 10 Correct a result already sent, and 10b Reject a specimen
+
+- **Said:**
+  - An error is found when the lab person re-checks an entry, when the clinician queries a result that does not fit the patient, or later, by a quality check, a repeat test or a reviewer. Whoever made or found the error tells the clinician directly.
+  - "Allow a solo correction, but require a reason, and keep the original result, the user and the time. Always alert the clinician on every correction. Flag solo corrections for the lab in-charge to review later."
+  - Rejection reasons used often: haemolysed, clotted, too little, wrong container, mislabelled or unlabelled. Leaked and too old are real but rarely recorded. Missing: the sample does not match the request, no request form, lipaemic or icteric, contaminated, not fasting or taken at the wrong time.
+  - The lab person phones the patient, on the number from registration or the request form. When they cannot reach the patient, the clinician, a nurse or the front desk calls.
+  - The lab person draws blood, a nurse sometimes. Patients give urine, stool and sputum.
+- **Decision:** keep both, with these changes:
+  - **Finding the result (gap 30):** by the lab number, the name with the age, or the patient number, from any day.
+  - **Correcting alone** is allowed with a reason, as releasing alone is. The first result stays, with who and when.
+  - **The clinician is told of every correction,** by whoever corrected it, directly, as today. There is no alert in the app. A corrected result is already a new one to review in the API, so it returns to the clinician's results to review, which keeps the record; the list must say it was corrected.
+  - **Solo corrections are reviewed later** by the lab in-charge, as a second lab member verifies a result released alone.
+  - **Five reasons are added** to rejecting a specimen (brixa-api): request mismatch, no request form, lipaemic or icteric, contaminated, not fasting or wrong timing. "Other" already takes a note. Leaked and too old stay, last.
+  - **The board shows the patient's phone number**, and says who else to ask when nobody answers.
+  - **A sample a nurse drew** is just received. Nothing records who drew it.
+
+### 11 Results to review, 11b Cancel a test or a prescription, 11c Open a private record
+
+- **Said:**
+  - Results that come back after the patient went home are read by the ordering clinician, or whoever is on duty: the clinician or clinical officer on shift, or the clinic in-charge. The lab often tells them, and the patient is called back if the result matters.
+  - A note when marking read: "optional for normal results, required for abnormal or critical ones".
+  - Orders are cancelled for the wrong test, drug or patient, a duplicate, a patient who cannot pay, refuses or leaves, a diagnosis that changed, or a drug out of stock. The clinician usually tells the lab or the pharmacy. The patient often still holds the paper, so it is crossed out, taken back or the patient is told to ignore it.
+  - Prescription reasons beyond the four drawn: out of stock or switched, duplicate, wrong patient, cannot afford it ("often the real reason, though people say declined"), diagnosis changed or no longer needed, an interaction or contraindication, other.
+  - Test reasons: wrong test, wrong patient, duplicate, patient declined or cannot pay, no longer needed, sample not obtainable.
+  - Also kept private in practice: STIs and TB, family planning and reproductive health, post-abortion care, substance use, child abuse, and the records of staff, relatives and known people, "because curiosity is the main leak".
+  - Any clinician on duty who is treating the patient opens a private record in an emergency, for the visit or about 2 to 4 hours, renewed with a new reason, and closed with the visit.
+  - The clinic in-charge reviews each opening within a working day, sees a summary to spot patterns, and is told at once of anything suspicious: a non-clinical role, a staff member's or a known person's record, or no reason.
+- **Decision:** keep all three, with these changes:
+  - **Results to review:** everyone's list comes first, since whoever is on duty reads. Marking read takes a note, required for an abnormal or critical result (gap 36).
+  - **Cancelling:** the reasons above are the screen's choices, one press each, with text for "other". The API already takes a reason as text, so it needs no change. The screen tells the clinician to take back or cross out the paper.
+  - **Private categories (brixa-api):**
+    - STIs and TB join HIV;
+    - child abuse joins GBV;
+    - substance use joins mental health;
+    - reproductive health is a new category: family planning, post-abortion care and pregnancy-related care;
+    - a staff member's, relative's or known person's record is locked as a whole patient, opened by breaking the glass.
+  - **How long it stays open (brixa-api):** until the visit closes or for 4 hours, whichever comes first, renewed with a new reason. It is 12 hours in the API today.
+  - **Who reviews:** the clinic in-charge, each opening within a working day, from Approvals, with a summary by person. An opening of a locked staff or known person's record is shown at once.
+
+### 12 Correct a patient's details, 12b Book an appointment, 12c A patient who left
+
+- **Said:**
+  - The front desk corrects details, on the patient's word or an ID. Nobody checks.
+  - A patient registered twice happens "a bit often when busy". On paper, the older file is kept, the newer one's papers move into it, and its number is crossed out "merged into" the older. The file with more history is kept if the older one is nearly empty.
+  - The doctor says "come back in X days" and writes the date on the file. The front desk notes it in a diary.
+  - Texts: yes, once Africa's Talking is on. Ask once, record yes or no, and check the phone number, since wrong numbers are common.
+  - A missed review goes unnoticed today. Wanted: a daily list of missed reviews, after a few days' grace, chronic and high-risk patients first, with what came of each call (will come, not reachable, moved, died, transferred).
+  - A patient who left unseen is found by whoever calls them, at triage or the clinic. Their line is left in the register, and the next day starts a fresh page.
+  - Wanted at closing: a list of open visits, the ones who left closed in one step with that reason, unfinished work flagged, and old visits closed by themselves after about 24 hours.
+- **Decision:** keep all three, with these changes:
+  - **Registered twice, on day one:** the front desk marks a record as the same person as another, searches lead to the record kept, and the administrator gets a list of them (brixa-api).
+  - **Joining the two records** comes within the first month after go-live, by the administrator, keeping the older file unless it is nearly empty (brixa-api).
+  - **The doctor books the review** from the consultation: "Review in" a number of days or a date, at the same clinic. A review is booked by date only, since clinics are first come, first served. The front desk checks the phone number and the answer about texts. The API already lets a doctor book.
+  - **Missed reviews**, with what came of each call, come within the first month (brixa-api).
+  - **Left without being seen:** triage and the clinician mark it from their own queues, as the front desk can. Marking one already called in needs the API to allow it (it takes waiting patients out today).
+  - **At closing, on day one:** a list of the visits still open, those who left closed in one step, unfinished work flagged, and a visit with nothing unfinished closed after 24 hours, marked "auto-closed" (brixa-api).
+
+### 13 Put a payment or a charge right, and 13b Pay a refund
+
+- **Said:**
+  - The cashier who took a payment puts it right today, crossing out the entry or writing a new receipt.
+  - A charge added by mistake is removed by whoever added it, before anything is done or paid. A waiver is approved by the in-charge or administrator, and the doctor can ask for one. After payment, only the in-charge or finance reverses it or issues a credit note. "The cashier should not remove charges alone."
+  - The cashier pays a refund out after approval. The patient signs a voucher: date, name, amount, reason, signature. Cash from the drawer is right.
+- **Decision:** keep both, with these changes:
+  - **Finding a payment (gap 35):** by receipt number, M-Pesa code, or patient (brixa-api).
+  - **Nobody reverses a payment they took.** The cashier asks, and the in-charge or finance reverses it from Approvals, as decided above. The API already refuses a reversal by whoever took the payment; the cashier's request, and the in-charge reversing it, are gap 54 in `docs/outpatient-journey.md`.
+  - **A doctor asking for a waiver** comes later. Until then the doctor tells the cashier, who asks.
+  - **The refund slip** prints the date, the patient, the amount, the reason and a line for the patient's signature. A refund names its patient (gap 32).
+
+### 14 Approvals
+
+- **Said:**
+  - One list is better for the in-charge, with filters by type.
+  - Who approves depends on the type:
+    - a waiver: the in-charge or administrator;
+    - refunds, credit notes and write-offs: finance where there is one, otherwise the in-charge;
+    - prices: finance proposes, the in-charge or the owner approves;
+    - stock: the pharmacist proposes, the in-charge or finance approves, "whoever counts stock shouldn't be the only one to write it off".
+  - At night the in-charge approves by phone, or the senior person on duty decides.
+  - When the in-charge is away, a deputy is named in advance: the senior clinical officer, the nurse in charge or the owner. The owner approves from a phone if nobody is on site. The in-charge sees what was decided while away.
+- **Decision:** keep, replacing the Waivers screen (9b):
+  - **One list (gap 32):** each request says who asked, and the patient where there is one. Each approver sees the types they may decide, by role, and never their own.
+  - **At night,** waivers are decided by whoever holds the approver role, which the in-charge gives the senior on duty. Everything else waits for the morning. No approval given by phone is typed in by someone else.
+  - **A deputy** is given the approver role in advance, from a date until a date, and it ends by itself (brixa-api).
+  - **Approvals works on a phone,** for the owner. It is the only screen made for one; every other desk stays desktop and tablet.
+  - **Decided:** the list keeps who decided each request and when, so the in-charge can look back over the days away.
+
+### 15 Stock, 16 Receive a delivery, 18 Count, 19 Write off
+
+- **Said:**
+  - One pharmacy, no main store.
+  - Running low is noticed by eye and on the stock card, or stock is reordered on a fixed cycle. 90 days ahead is the right warning for expiry.
+  - The pharmacist receives a delivery, usually with a second person checking (a nurse, the in-charge or the accountant). Packs and loose units both come in. Short-dated stock is sent back or replaced, or taken and given out first.
+  - Counts: shelf by shelf for fast movers, controlled drugs and costly items, weekly or monthly; the whole store once or twice a year, or when the in-charge or an auditor asks. The pharmacist counts and a second person checks. A full count may close the pharmacy for part of a day, or be done after hours; a shelf count does not.
+  - A write-off is signed by the pharmacist and the in-charge. Expired drugs are listed (item, batch, expiry, quantity, value, reason, date, method) and destroyed, with the pharmacist's, the in-charge's and a witness's signatures.
+- **Decision:** keep, with these changes:
+  - **One store:** no store to choose, and nothing "on its way" from a main store. Deliveries go straight into the pharmacy.
+  - **Opening stock (gap 33):** counted onto a sheet and loaded once by us (brixa-api).
+  - **A delivery records who checked it,** chosen from the staff (brixa-api).
+  - **Counting:** the whole store or a shelf, as the API already does. The count stays blind: what is on the shelf is typed, and the book figure shows once it is submitted, so it cannot be copied. The checker approves the differences or sends them back, and a recount of those items is a shelf count. Nothing is scheduled.
+  - **An approved write-off prints the disposal form,** filled in, with blank lines for the date, the method and the three signatures.
+
+### 20 The controlled-drug register
+
+- **Said:**
+  - Controlled at the pilot: diazepam, phenobarbital, pethidine, codeine products and tramadol, morphine, midazolam and ketamine. "Let the pharmacist flag any item as controlled, with a starter list the site can edit."
+  - The paper register: a page per drug, strength and form; the date and time of each entry; a running balance; receipts with the supplier, delivery note, batch and quantity; issues with the patient, prescriber, quantity and department; the issuer's and a witness's signatures; wastage with a witness; returns, breakages and disposals; counts against the book; numbered, bound pages.
+  - The pharmacist or the nurse in charge of the cupboard counts, with a witness.
+  - Wanted: a print view like the paper register, the screen being the working record and the print the inspection copy.
+- **Decision:** keep, with these changes:
+  - **Which drugs:** the national schedules are the starting list. The pharmacist can add an item, never remove a scheduled one (brixa-api).
+  - **A witness,** chosen from the staff, on each controlled issue, count and disposal (brixa-api). This changes the pharmacy's hand-over for a controlled drug.
+  - **Wastage** comes with the nurse's part, after go-live: there are no controlled injections on day one.
+  - **A print view per drug,** laid out like the paper register.
+
+### 21 Staff and roles, and 22 Prices
+
+- **Said:**
+  - The administrator, the in-charge or the owner invites. The person sets their own password. On the last day, today, often nothing formal happens, and a login can stay open for weeks.
+  - The treating team for a service sees its private records: for HIV and TB, the clinician, the nurse or counsellor, the pharmacist for ARVs and the lab for its tests; similarly for mental health, GBV and reproductive health.
+  - Fees change once or twice a year, drugs whenever the supplier's price does, and SHA-linked prices with the tariff. The price list is on a spreadsheet.
+- **Decision:** keep both, with these changes:
+  - **Invitations** go by email on day one, by text once Africa's Talking is on. Ending access on the last day is already in the API.
+  - **The price list** is loaded once from the spreadsheet before go-live, as the opening stock is. Changes then go through Approvals.
+
+### 23 Reports
+
+- **Said:**
+  - Every day:
+    - the cashier's takings: by service (consultation, procedures, pharmacy, lab, clinic services, inpatient) and by method, with refunds, waivers, and the cash expected against the cash counted;
+    - the visits, new and revisit;
+    - low stock, stock-outs and near expiry;
+    - results not reviewed, approvals waiting and visits still open at closing.
+  - Every month:
+    - MOH 705A and 705B: diagnoses by age and sex, under and over five;
+    - MOH 717: visits and services;
+    - revenue by service and method;
+    - stock: opening and closing balances, receipts, issues, write-offs and value.
+  - Other MOH returns (lab, MCH, HIV) may apply, to be settled when the forms come.
+  - The nurse or clinical officer in charge, or the in-charge, fills in the MOH forms. The hardest parts are tallying diagnoses by age and sex, several diagnoses in one visit, new against revisit, and totals that do not agree.
+  - A patient is "new" at their first visit ever.
+- **Decision:** keep, with these changes:
+  - **Day one (gap 34):** the cashier's takings, by service and method, with refunds and waivers (brixa-api). The cash counted against what was expected is the shift's close already. Stock alerts and the lists of open items exist already.
+  - **Within the first month:** MOH 705A, 705B and 717, the month's revenue and stock, and the day's visits. The paper tally runs alongside until then.
+  - **Counting diagnoses:** each diagnosis the visit ended with, principal and secondary, provisional too, once per visit. Age is taken on the visit's date.
+  - **New or revisit:** new at a patient's first visit ever.
+  - **When the forms come:** each MOH condition is matched to its diagnosis codes once, and a clinician checks the matching. The other returns are settled then.
+  - **Totals agree** because every report counts the same records. Each shows its own cross-check.
+  - SHA and insurance appear with claims, and inpatient with the inpatient screens, both later.
+
+### Questions for everyone
+
+- **Put right on paper, that no screen showed:**
+  - the queue order, when an emergency or an elderly patient is moved up;
+  - informal waivers and part payments ("balance Friday");
+  - counts and stock changes written on the stock cards.
+- **Never needed:**
+  - a second person required on every correction, count or release, at a Level 3 site;
+  - barcodes and printed sample labels at small sites;
+  - fixed appointment times: clinics are first come, first served;
+  - long required fields and reason pop-ups on routine actions;
+  - blind counts and shelf counts on a fixed schedule;
+  - purchase orders, since the pharmacist buys from the supplier by phone.
+- **Power and the internet:** they go for hours only once in a while.
+- **Decision:**
+  - **Moving a patient up** works already: triage calls in any waiting patient, and its priority orders the clinic's queue.
+  - **"Balance Friday":** the cashier adds a short note with a date to what is owed, and the front desk sees it with the money owed. Within the first month (brixa-api).
+  - **Stock cards** are kept alongside for the first month, then dropped once a count shows the two agree.
+  - **The pilot is Level 4,** so the second person stays where it was decided: the count's checker and the controlled-drug witness. For a Level 3 site, it can become a setting.
+  - **Nothing on the never-needed list is built:** the lab number is written on the tube, appointments are booked by date, and deliveries are recorded as they come.
+  - **A reason is one press,** from a list, with typing only for "other", and routine actions ask for none. This goes on the Rules board (board 0).
+  - **Outages:** paper records for now. Before go-live: a second internet line that takes over when the first drops, a UPS for the router and for the front desk's and cashier's computers, and a restore of the backups tested. Working offline comes with P6.
+
+### Day one, and what waits a month
+
+- **Day one:**
+  - registration and the queue, consultation and notes, lab orders and results, prescribing and dispensing, billing, receipts and the till's close (built);
+  - the price list, the opening stock and the patient list, loaded;
+  - staff logins and roles;
+  - private records, breaking the glass and its review;
+  - the cashier's takings report;
+  - everything else on boards 10 to 23, except board 17 (not needed) and what is listed below as waiting.
+- **Within the first month:** the MOH 705 and 717 returns, the month's revenue and stock, the day's visits, joining records of a patient registered twice, missed reviews, the "balance Friday" note.
+- **After go-live, with no date yet:** SMS reminders and invitations by text (once Africa's Talking is on), licence expiry reminders, reorder suggestions, expiry alerts beyond the list, KHIS export, a doctor asking for a waiver, wastage of controlled drugs.
+- **Licences:** the API already refuses clinical work once a licence has lapsed, so the expiry dates entered at set-up must be right, or someone is locked out on day one.
+
+### Decided after the session (the owner, 2026-12-07)
+
+- **The patient list is loaded before go-live,** where 2026-11-20 had decided to start afresh. It is a spreadsheet of about 5,000 patients, everyone with a paper file:
+  - **names** in one column, first name first. The first word is the first name, the last word the last name, and any between are middle names. Most have two. A row with one name is listed by the check, to be fixed before loading;
+  - **sex**;
+  - **age**, as recorded when they came in, and **the date they came in**. The date of birth is worked out from the age on that date, marked estimated, and is at most a year off;
+  - **phone**;
+  - **the patient number**, kept as it is. New patients' numbers continue above the highest;
+  - **where they live**, one optional line, kept for new patients too: it tells apart patients with the same name, and helps trace a missed review.
+  - Nobody owes money, so no balances or deposits come over.
+  - The list has no ID numbers, and some rows have no phone. The front desk fills them in at the patient's first visit. Until then, two patients with the same name are told apart by the age, the sex and where they live, which every search result shows: the clerk asks. An age worked out from an estimated date of birth may be a year out, so the search shows it as one ("about 34").
+  - If those still do not tell two patients apart, the clerk asks for the patient's card or OP number, then has the paper file found. The clerk never picks one by guessing.
+  - The list is checked first, which lists every bad row and likely duplicates, then loaded all at once or not at all, as the item list is. It is real patient data, so it is loaded on the live system only, never in development, the repository or a test.
+- **New or revisit:** everyone on the list is a revisit at their first visit, and anyone else is new. Nobody is asked.
+- **Numbers during a blackout:** nobody knows the next number while the system is down, so new patients registered on paper take numbers from a pre-printed series, PO0001 onwards. They are entered afterwards with that number, which stays theirs. The system never gives out a PO number itself, and accepts each one once.
+
+### Still open
+
+- **Visits written on paper during an outage:** how they are entered afterwards, with their real time. New patients' numbers are settled (PO, above).
