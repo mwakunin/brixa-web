@@ -274,7 +274,7 @@ The API gaps the sketch found (`docs/outpatient-journey.md`, gaps 30 to 36):
   - The cashier pays a refund out after approval. The patient signs a voucher: date, name, amount, reason, signature. Cash from the drawer is right.
 - **Decision:** keep both, with these changes:
   - **Finding a payment (gap 35):** by receipt number, M-Pesa code, or patient (brixa-api).
-  - **Nobody reverses a payment they took.** The cashier asks, and the in-charge reverses it from Approvals. The API already refuses a reversal by whoever took the payment; the cashier's request, and the in-charge reversing it, are gap 54 in `docs/outpatient-journey.md`.
+  - **Nobody reverses a payment they took.** The cashier asks, and the in-charge or finance reverses it from Approvals, as decided above. The API already refuses a reversal by whoever took the payment; the cashier's request, and the in-charge reversing it, are gap 54 in `docs/outpatient-journey.md`.
   - **A doctor asking for a waiver** comes later. Until then the doctor tells the cashier, who asks.
   - **The refund slip** prints the date, the patient, the amount, the reason and a line for the patient's signature. A refund names its patient (gap 32).
 
