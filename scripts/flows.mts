@@ -2812,6 +2812,230 @@ const labFlow: Flow = {
   },
 };
 
+const rejectFlow: Flow = {
+  name: "reject",
+  about: "the lab rejects a made-up patient's blood through a lost answer and takes it again, its new number large; a second's waits under To take again until the lab comes back to it; a specimen another desk gave a result is refused rejection, and offers it no more",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    // The front desk, at another computer: made-up patients come with tests asked for themselves.
+    const clerk = await request.newContext();
+    const familyName = `Flows${RUN}`;
+    const first = `Pendo ${familyName}`;
+    const second = `Tatu ${familyName}`;
+    let facilityId = "";
+    const visits: string[] = [];
+    const items: string[] = [];
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    let labIn = false;
+    const rejectKeys: string[] = [];
+    page.on("request", (sent) => {
+      if (sent.method() === "POST" && /^\/specimens\/[\w-]+\/reject$/.test(new URL(sent.url()).pathname))
+        rejectKeys.push(sent.headers()["idempotency-key"] ?? "");
+    });
+    const work = page.getByRole("region", { name: "The lab's work" });
+    const collectButton = page.getByRole("button", { name: "Collect the blood and give it a lab number" });
+    const nextRead = { timeout: 45_000 };
+    interface Listed { id: string; encounterId: string; accessionNumber: string; status: string; rejectionReason: string | null; rejectionNote: string | null; recollectionOf: string | null; tests: { orderItemId: string; name: string; result: unknown; analytes: { id: string; required: boolean; choices: string[] | null; range: { low: number | null } | null }[] }[] }
+    const worklist = async (who: APIRequestContext) => (await who.get(`${API_URL}/lab/worklist`, { headers: { "x-facility-id": facilityId } })).json() as Promise<{ toRecollect: Listed[]; inLab: Listed[]; toVerify: { id: string; encounterId: string; hasCritical: boolean; told: unknown }[] }>;
+    // The number a collection gave, from what the panel says.
+    const collected = async () => {
+      const said = page.getByRole("status").filter({ hasText: /^Collected: L-\d{8}-\d{3}\. Write it on the tube\.$/ });
+      await said.waitFor();
+      return (await said.innerText()).match(/L-\d{8}-\d{3}/)?.[0] ?? "";
+    };
+    let firstNumber = "";
+    let againNumber = "";
+
+    await step("the front desk registers two made-up patients, one with a phone number, and enters the tests they asked for themselves", async () => {
+      await apiSignIn(clerk, seeded("frontdesk"), SEED_PASSWORD);
+      const { facilities } = await (await clerk.get(`${API_URL}/me/facilities`)).json() as { facilities: { id: string; name: string }[] };
+      facilityId = facilities.find(facility => facility.name === "Sample Hospital")?.id ?? "";
+      const { tests } = await (await clerk.get(`${API_URL}/lab-tests`, { headers: { "x-facility-id": facilityId } })).json() as { tests: { id: string; name: string }[] };
+      const testId = (name: string) => tests.find(test => test.name === name)?.id ?? "";
+      for (const [givenName, reached, asked] of [["Pendo", { phone: "+254700100200" }, ["Full blood count", "Malaria rapid test"]], ["Tatu", { noPhoneReason: "no_phone" }, ["Malaria rapid test"]]] as const) {
+        const registered = await clerk.post(`${API_URL}/patients`, { headers: as(), data: { givenName, familyName, sex: "female", dateOfBirth: "1993-08-21", noIdReason: "not_carried", ...reached } });
+        expect("registering the patient", registered.status(), 201);
+        const opened = await clerk.post(`${API_URL}/encounters`, { headers: as(), data: { patientId: (await registered.json() as { id: string }).id, kind: "opd", queueAt: null } });
+        expect("opening the visit", opened.status(), 201);
+        const visitId = (await opened.json() as { id: string }).id;
+        visits.push(visitId);
+        const entered = await clerk.post(`${API_URL}/encounters/${visitId}/walk-in-orders`, { headers: as(), data: { selfRequested: true, labTestIds: asked.map(testId) } });
+        expect("entering the tests", entered.status(), 201);
+        items.push(...(await entered.json() as { items: { id: string }[] }).items.map(item => item.id));
+      }
+    });
+
+    await step("blood collected with nothing resulted yet offers to reject it, beside the results", async () => {
+      await authRoom(1);
+      await signInAs(page, seeded("lab"), SEED_PASSWORD);
+      labIn = true;
+      await page.waitForURL("**/lab");
+      await page.getByRole("button", { name: `Collect from ${first}` }).click();
+      await heading(page).filter({ hasText: first }).waitFor();
+      await collectButton.click();
+      firstNumber = await collected();
+      await page.getByText("Clotted, not enough, or in the wrong container?").waitFor();
+      await page.getByRole("button", { name: "Reject the specimen" }).click();
+      await heading(page).filter({ hasText: first }).waitFor();
+      expect("the keyboard, at who was opened", await focused(heading(page)), true);
+    });
+
+    await step("rejecting shows the number and the tests, says who must give the sample again and how to reach them, and asks what is wrong, sending nothing until it is said", async () => {
+      await page.getByText(firstNumber, { exact: true }).waitFor();
+      await page.getByText(/^Blood, collected by you at \d\d:\d\d\. Asked for by the patient\.$/).waitFor();
+      await page.getByText("Blood for Full blood count, Malaria rapid test").waitFor();
+      const note = page.getByRole("note");
+      // The number is read with the patient's record, once the panel opens.
+      await note.getByText("If they have left, phone 0700 100 200.").waitFor();
+      expect("who must give it again, and how to reach them", (await note.innerText()).split("\n").filter(Boolean), [
+        `${first} must give the sample again.`,
+        "If they have left, phone 0700 100 200.",
+        "Cannot reach them? Ask a nurse or the front desk to try.",
+      ]);
+      const reject = page.getByRole("button", { name: `Reject ${firstNumber}` });
+      await reject.click();
+      await page.getByText("Choose what is wrong with it.").waitFor();
+      await page.getByRole("button", { name: "Something else" }).click();
+      await reject.click();
+      await page.getByText("Say what is wrong, for Something else.").waitFor();
+      expect("the keyboard, at what must be said", await focused(page.getByLabel("Anything to add (needed for Something else)")), true);
+      expect("rejections sent", rejectKeys.length, 0);
+    });
+
+    await step("rejected as clotted through a lost answer under one key, the reason held as sent though the worklist lists it rejected meanwhile; then its number is not used again", async () => {
+      await page.getByRole("button", { name: "Clotted" }).click();
+      await page.getByLabel("Anything to add (needed for Something else)").fill("Flows: clotted in the tube");
+      const rejectCall = (url: URL) => /^\/specimens\/[\w-]+\/reject$/.test(url.pathname);
+      let lost = false;
+      await page.route(rejectCall, async (route) => {
+        if (route.request().method() !== "POST" || lost)
+          return route.continue();
+        lost = true;
+        const answered = await route.fetch();
+        if (!answered.ok())
+          return route.fulfill({ response: answered });
+        await route.abort("connectionreset");
+      });
+      await page.getByRole("button", { name: `Reject ${firstNumber}` }).click();
+      await page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
+      // The worklist, read again, lists it to take again: Try again still sends the rejection it waits for.
+      await work.getByRole("listitem").filter({ hasText: `${firstNumber} · blood · Clotted: Flows: clotted in the tube` }).waitFor(nextRead);
+      const clotted = page.getByRole("button", { name: "Clotted" });
+      expect("the reason sent, held as sent", [await clotted.getAttribute("aria-pressed"), await clotted.isDisabled()], ["true", true]);
+      expect("going back, while only Try again goes on", await page.getByRole("button", { name: "Back to the results" }).count(), 0);
+      await page.getByRole("button", { name: "Try again: reject" }).click();
+      await page.getByRole("status").filter({ hasText: `Rejected: ${firstNumber}. Its number is not used again.` }).waitFor();
+      await page.unroute(rejectCall);
+      expect("one key, sent twice", [rejectKeys.length, rejectKeys[0] !== "" && rejectKeys[0] === rejectKeys[1]], [2, true]);
+      await page.getByText(/^Rejected today at \d\d:\d\d: Clotted: Flows: clotted in the tube$/).waitFor();
+      // Under How this works, folded away.
+      await page.getByText(`The number ${firstNumber} is never used again.`, { exact: false }).waitFor({ state: "attached" });
+      const kept = (await worklist(context.request)).toRecollect.find(specimen => specimen.accessionNumber === firstNumber);
+      expect("why the API keeps it rejected", [kept?.rejectionReason, kept?.rejectionNote], ["clotted", "Flows: clotted in the tube"]);
+    });
+
+    await step("taking it again gives the day's next number, large, to write on the tube, for the same tests, and it is no longer to take again", async () => {
+      await page.getByRole("button", { name: "Take it again now" }).click();
+      againNumber = await collected();
+      expect("a new number", againNumber !== firstNumber && againNumber !== "", true);
+      await page.getByText("Lab number, to write on the tube").waitFor();
+      await page.getByText(againNumber, { exact: true }).first().waitFor();
+      await page.getByLabel("Haemoglobin").waitFor();
+      await work.getByRole("listitem").filter({ hasText: firstNumber }).waitFor({ state: "detached", ...nextRead });
+      const again = (await worklist(context.request)).inLab.find(specimen => specimen.accessionNumber === againNumber);
+      expect("the same tests, on the new specimen", [again?.recollectionOf !== null, again?.tests.map(test => test.name).sort()], [true, ["Full blood count", "Malaria rapid test"]]);
+    });
+
+    await step("a second patient's blood, rejected as haemolysed, waits under To take again with why, and is taken again from there", async () => {
+      await page.getByRole("button", { name: `Collect from ${second}` }).click();
+      await heading(page).filter({ hasText: second }).waitFor();
+      await collectButton.click();
+      const number = await collected();
+      await page.getByRole("button", { name: "Reject the specimen" }).click();
+      await page.getByRole("note").filter({ hasText: "If they have left: no phone number is recorded for them." }).waitFor();
+      await page.getByRole("button", { name: "Haemolysed" }).click();
+      await page.getByRole("button", { name: `Reject ${number}` }).click();
+      await page.getByRole("status").filter({ hasText: `Rejected: ${number}.` }).waitFor();
+      // Not here yet: the lab turns to other work, and the sample waits.
+      await page.getByRole("button", { name: `Result for ${first}` }).click();
+      await heading(page).filter({ hasText: first }).waitFor();
+      const waiting = work.getByRole("listitem").filter({ hasText: second });
+      await waiting.filter({ hasText: `${number} · blood · Haemolysed` }).waitFor();
+      await work.getByRole("heading", { name: /^To take again \d+$/ }).waitFor();
+      await page.getByRole("button", { name: `Take the sample again from ${second}` }).click();
+      await heading(page).filter({ hasText: second }).waitFor();
+      await page.getByText(/^Rejected today at \d\d:\d\d: Haemolysed$/).waitFor();
+      expect("what is wrong, asked again", await page.getByText("What is wrong with it?").count(), 0);
+      await page.getByRole("button", { name: "Take it again now" }).click();
+      const again = await collected();
+      expect("a new number", again !== number, true);
+      await waiting.filter({ hasText: number }).waitFor({ state: "detached", ...nextRead });
+    });
+
+    await step("a specimen another desk gave a result meanwhile is refused rejection, in the API's words; back at its results, it offers rejection no more", async () => {
+      await page.getByRole("button", { name: `Result for ${first}` }).click();
+      await heading(page).filter({ hasText: first }).waitFor();
+      await page.getByRole("button", { name: "Reject the specimen" }).click();
+      await page.getByRole("button", { name: "Clotted" }).click();
+      // Another lab member enters the malaria result while this one decides.
+      const again = (await worklist(context.request)).inLab.find(specimen => specimen.accessionNumber === againNumber);
+      const malaria = again?.tests.find(test => test.name === "Malaria rapid test");
+      const values = malaria?.analytes.filter(analyte => analyte.required).map(analyte => ({ analyteId: analyte.id, value: analyte.choices?.[0] ?? 1 }));
+      expect("a result entered elsewhere", (await context.request.post(`${API_URL}/specimens/${again?.id}/results`, { headers: as(), data: { orderItemId: malaria?.orderItemId, values } })).status(), 201);
+      await page.getByRole("button", { name: `Reject ${againNumber}` }).click();
+      await page.getByRole("alert").filter({ hasText: `The specimen from ${first} was not rejected` }).filter({ hasText: "This specimen has results; correct them rather than rejecting it" }).waitFor();
+      await page.getByRole("button", { name: "Back to the results" }).click();
+      await page.getByLabel("Haemoglobin").waitFor();
+      await page.getByRole("button", { name: "Reject the specimen" }).waitFor({ state: "detached", ...nextRead });
+    });
+
+    await step("no test is left to collect, to take again or half done at the lab: each is cancelled, taken again or given a result, and the supervisor verifies them", async () => {
+      for (const item of items) {
+        const cancelled = await clerk.post(`${API_URL}/order-items/${item}/cancel`, { headers: as(), data: { reason: "Entered by pnpm flows" } });
+        // Collected already: its result is given below.
+        expect("cancelling a test not collected", [200, 409].includes(cancelled.status()), true);
+      }
+      if (!labIn)
+        return;
+      const ours = (row: { encounterId: string }) => visits.includes(row.encounterId);
+      for (const specimen of (await worklist(context.request)).toRecollect.filter(ours))
+        expect("taking a sample again", (await context.request.post(`${API_URL}/specimens/${specimen.id}/recollect`, { headers: as() })).status(), 201);
+      for (const specimen of (await worklist(context.request)).inLab.filter(ours)) {
+        for (const test of specimen.tests.filter(test => !test.result)) {
+          const values = test.analytes.filter(analyte => analyte.required).map(analyte => ({ analyteId: analyte.id, value: analyte.choices?.[0] ?? analyte.range?.low ?? 1 }));
+          expect("entering a result left out", (await context.request.post(`${API_URL}/specimens/${specimen.id}/results`, { headers: as(), data: { orderItemId: test.orderItemId, values } })).status(), 201);
+        }
+      }
+      const supervisor = await request.newContext();
+      await apiSignIn(supervisor, seeded("labsupervisor"), SEED_PASSWORD);
+      for (const result of (await worklist(supervisor)).toVerify.filter(ours)) {
+        const told = result.hasCritical && !result.told ? { told: { name: "Made up, by pnpm flows", how: "phone" } } : {};
+        expect("verifying a result left out", (await supervisor.post(`${API_URL}/lab-results/${result.id}/verify`, { headers: as(), data: told })).status(), 200);
+      }
+      await supervisor.dispose();
+    }, { always: true });
+
+    await step("the tests' charges are cancelled, and the visits closed, so no list keeps a made-up patient", async () => {
+      const finance = await request.newContext();
+      await apiSignIn(finance, seeded("finance"), SEED_PASSWORD);
+      for (const visitId of visits) {
+        const { charges } = await (await finance.get(`${API_URL}/encounters/${visitId}/charges`, { headers: { "x-facility-id": facilityId } })).json() as { charges: { id: string; cancelledAt: string | null }[] };
+        for (const charge of charges.filter(standing => standing.cancelledAt === null)) {
+          const cancelled = await finance.post(`${API_URL}/charges/${charge.id}/cancel`, { headers: as(), data: { reason: "Charged by pnpm flows" } });
+          expect("cancelling a charge", cancelled.status(), 200);
+        }
+        const closed = await clerk.post(`${API_URL}/encounters/${visitId}/close`, { headers: as() });
+        expect("closing the visit", closed.status(), 200);
+      }
+      await finance.dispose();
+    }, { always: true });
+
+    await clerk.dispose();
+    await context.close();
+  },
+};
+
 /** The results a doctor has not marked read, every page of them. */
 async function unreadOf(doctor: APIRequestContext, headers: Record<string, string>): Promise<{ resultId: string; encounterId: string }[]> {
   const unread: { resultId: string; encounterId: string }[] = [];
@@ -4115,7 +4339,7 @@ const pharmacyFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, triageFlow, consultationFlow, labFlow, resultsFlow, pharmacyFlow, cashierFlow, waiversFlow];
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, triageFlow, consultationFlow, labFlow, rejectFlow, resultsFlow, pharmacyFlow, cashierFlow, waiversFlow];
 
 // ---------------------------------------------------------------------------
 // The run

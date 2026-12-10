@@ -6,7 +6,6 @@ import type { Acted, AnalyteToGive, LabResult, Specimen, Typed } from "@/lib/lab
 import type { EnterSent, LabDone, Problems, ReleaseSent, ResultDraft, resultWork as ResultWork } from "@/lib/lab-press";
 
 import { Foot, HowItWorks, PatientHead, Pressed, Shell, showFirstProblem, Work } from "@/components/desk-panel";
-import { useWorking } from "@/components/facility-gate";
 import { ResultValues } from "@/components/lab-result";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -14,14 +13,13 @@ import { useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
-import { clockTime } from "@/lib/dates";
-import { askedByWords, rangeWords, releaseLabel } from "@/lib/lab";
+import { rangeWords, releaseLabel } from "@/lib/lab";
 import { typedAsSent, pressOutcome, pressResults, resultWork } from "@/lib/lab-press";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
 import { DoneMessages, slipAnswered } from "./done";
-import { LAB_WATCH, NotPaidBadge, PrintSlip, ReasonForm, StepProblem, ToldForm, UrgentBadge } from "./parts";
+import { LAB_WATCH, NotPaidBadge, PrintSlip, ReasonForm, SpecimenLine, StepProblem, ToldForm } from "./parts";
 
 const words = en.lab;
 
@@ -38,7 +36,7 @@ export const releaseAction = (specimenId: string) => `release:${specimenId}`;
  * the release until who was told is recorded. The flags are the API's. What
  * a press does is in `lib/lab-press.ts`.
  */
-export function ResultPanel({ specimen, latest, draft, setDraft, did, onShown, onPress, onPressed, onDid }: {
+export function ResultPanel({ specimen, latest, draft, setDraft, did, onShown, onPress, onPressed, onDid, onReject }: {
   specimen: Specimen;
   /** The specimen as the list has it at the time of asking, for a press the list is read during. */
   latest: (known: ResultDraft["results"]) => Specimen;
@@ -53,8 +51,9 @@ export function ResultPanel({ specimen, latest, draft, setDraft, did, onShown, o
   /** A press has ended, whichever way: what the worklist says may have changed. */
   onPressed: (outcome: "done" | "refused" | "no_answer") => void;
   onDid: (did: LabDone[]) => void;
+  /** The specimen cannot be tested: the lab turns to rejecting it. */
+  onReject: () => void;
 }) {
-  const { facility } = useWorking();
   const name = specimen.patient.name;
   const head = useRef<HTMLHeadingElement>(null);
   const main = useRef<HTMLButtonElement>(null);
@@ -127,19 +126,13 @@ export function ResultPanel({ specimen, latest, draft, setDraft, did, onShown, o
       ? words.tryAgainRelease
       : askTold ? words.releaseTold : releaseLabel(count > 0 ? count : Math.max(open.length, 1));
   const saveLabel = sending && !releasing ? words.saving : tryAgain === "save" ? words.tryAgainSave : words.save;
-  const collectedBy = specimen.collectedBy.membershipId === facility.membershipId
-    ? words.collectedByYou(words.specimenTitle[specimen.specimenType], clockTime(new Date(specimen.collectedAt)))
-    : words.collectedBy(words.specimenTitle[specimen.specimenType], specimen.collectedBy.name, clockTime(new Date(specimen.collectedAt)));
+  // Nothing on it has a result, from here or elsewhere: a specimen that cannot be tested is rejected, and taken again.
+  const rejectable = open.length === specimen.tests.length && !held && !sending;
 
   return (
     <Shell>
       <PatientHead patient={specimen.patient} headingRef={head}>
-        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-          <span className="text-sm text-muted-foreground">{words.labNumber}</span>
-          <span className="text-name font-extrabold tracking-[0.02em]">{specimen.accessionNumber}</span>
-          <span className="text-secondary-foreground">{`${collectedBy} ${askedByWords(specimen.requestedBy)}.`}</span>
-          {specimen.urgency === "urgent" && <UrgentBadge />}
-        </div>
+        <SpecimenLine specimen={specimen} />
       </PatientHead>
       <Work workRef={work}>
         <DoneMessages did={did} />
@@ -173,6 +166,12 @@ export function ResultPanel({ specimen, latest, draft, setDraft, did, onShown, o
           </div>
         )}
         {!finished && <ReasonForm reason={draft.reason} problem={problems.reason} held={held} onChange={reason => setDraft(known => ({ ...known, reason }))} />}
+        {rejectable && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-secondary pt-[18px]">
+            <span className="text-secondary-foreground">{words.rejectAsk}</span>
+            <Button variant="second" onClick={onReject}>{words.rejectOpen}</Button>
+          </div>
+        )}
         <HowItWorks lines={[words.howRelease, words.howVerify, words.howCritical, words.howBlank]} />
       </Work>
       <Foot>

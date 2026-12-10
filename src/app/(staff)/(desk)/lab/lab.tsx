@@ -3,8 +3,9 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
-import type { CheckGroup, Specimen, ToCollect, Worklist } from "@/lib/lab";
+import type { CheckGroup, Rejection, Specimen, ToCollect, Worklist } from "@/lib/lab";
 import type { CheckDraft, LabDone, ResultDraft } from "@/lib/lab-press";
+import type { ReasonPick } from "@/lib/reasons";
 
 import { Shell } from "@/components/desk-panel";
 import { useWorking } from "@/components/facility-gate";
@@ -16,14 +17,16 @@ import { useAwaitedAmong } from "@/hooks/use-repeat-safe";
 import { apiNow } from "@/lib/api/clock";
 import { failureText } from "@/lib/api/refusal";
 import { businessDate, dayWithin } from "@/lib/dates";
-import { asListed, checkGroups, enteredByWords } from "@/lib/lab";
+import { asListed, checkGroups, enteredByWords, rejectedWhy } from "@/lib/lab";
 import { actedHere, emptyCheckDraft, emptyResultDraft } from "@/lib/lab-press";
 import { pressEnded, pressing, type PressedWork, pressSeen } from "@/lib/pressed-work";
+import { NO_REASON } from "@/lib/reasons";
 import { en } from "@/strings/en";
 
 import { checkAction, CheckPanel } from "./check-panel";
 import { collectAction, CollectPanel } from "./collect-panel";
 import { WorkBadges } from "./parts";
+import { rejectAction, RejectPanel, retakeAction } from "./reject-panel";
 import { enterAction, releaseAction, ResultPanel } from "./result-panel";
 
 const words = en.lab;
@@ -34,30 +37,39 @@ const FINISHED_KEPT = 5;
 /** Results, of a specimen or to check: work that is pressed, and finished. */
 type Results = { kind: "specimen"; specimen: Specimen } | { kind: "check"; group: CheckGroup };
 
-/** What the lab has chosen to work on: tests to collect, a specimen to result, or results to check. */
-type Chosen = { kind: "collect"; due: ToCollect } | Results;
+/** What the lab has chosen to work on: tests to collect, a specimen to result or to reject and take again, or results to check. */
+type Chosen = { kind: "collect"; due: ToCollect } | Results | { kind: "reject"; specimen: Specimen };
 
 const collectKey = (due: ToCollect) => `collect:${due.orderId}:${due.specimenType}`;
 const specimenKey = (id: string) => `specimen:${id}`;
 const checkKey = (group: CheckGroup) => `check:${group.specimenId}:${group.mode}`;
+const rejectKey = (id: string) => `reject:${id}`;
 
 function keyOf(chosen: Chosen): string {
-  return chosen.kind === "collect" ? collectKey(chosen.due) : chosen.kind === "specimen" ? specimenKey(chosen.specimen.id) : checkKey(chosen.group);
+  switch (chosen.kind) {
+    case "collect": return collectKey(chosen.due);
+    case "specimen": return specimenKey(chosen.specimen.id);
+    case "reject": return rejectKey(chosen.specimen.id);
+    case "check": return checkKey(chosen.group);
+  }
 }
 
 /** Whose work it is, and its line in the list: the lab number once it has one, else the specimen, and the tests. */
 function described(work: Chosen): { name: string; line: string[] } {
   if (work.kind === "collect")
     return { name: work.due.patient.name, line: [words.specimen[work.due.specimenType], work.due.tests.map(test => test.name).join(", ")] };
-  const head = work.kind === "specimen" ? work.specimen : work.group.results[0];
-  return { name: head.patient.name, line: [head.accessionNumber, (work.kind === "specimen" ? work.specimen.tests : work.group.results).map(test => test.name).join(", ")] };
+  const head = work.kind === "check" ? work.group.results[0] : work.specimen;
+  return { name: head.patient.name, line: [head.accessionNumber, (work.kind === "check" ? work.group.results : work.specimen.tests).map(test => test.name).join(", ")] };
 }
 
 /** The repeat-safe actions a press on this work sends. */
 function actionsOf(work: Chosen): string[] {
-  if (work.kind === "collect")
-    return [collectAction(work.due)];
-  return work.kind === "specimen" ? [enterAction(work.specimen.id), releaseAction(work.specimen.id)] : [checkAction(work.group)];
+  switch (work.kind) {
+    case "collect": return [collectAction(work.due)];
+    case "specimen": return [enterAction(work.specimen.id), releaseAction(work.specimen.id)];
+    case "reject": return [rejectAction(work.specimen.id), retakeAction(work.specimen.id)];
+    case "check": return [checkAction(work.group)];
+  }
 }
 
 /**
@@ -87,6 +99,7 @@ export function LabDesk() {
   const awaited = useAwaitedAmong(Object.values(pressedWork).flatMap(({ work }) => actionsOf(work)));
   const [results, setResults] = useState<Record<string, ResultDraft>>({});
   const [checks, setChecks] = useState<Record<string, CheckDraft>>({});
+  const [whys, setWhys] = useState<Record<string, ReasonPick<Rejection>>>({});
   // What is chosen now, for an answer that comes after the lab turned to another.
   const chosenNow = useRef<string | null>(null);
   const key = chosen ? keyOf(chosen) : null;
@@ -94,10 +107,12 @@ export function LabDesk() {
     chosenNow.current = key;
   }, [key]);
 
-  // A specimen chosen is kept as the worklist last listed it.
-  const fresh = chosen?.kind === "specimen" ? list?.inLab.find(specimen => specimen.id === chosen.specimen.id) : undefined;
-  if (chosen?.kind === "specimen" && fresh && fresh !== chosen.specimen)
-    setChosen({ kind: "specimen", specimen: fresh });
+  // A specimen chosen is kept as the worklist last listed it: one to reject, in the lab or, once rejected, to take again.
+  const fresh = chosen?.kind === "specimen"
+    ? list?.inLab.find(specimen => specimen.id === chosen.specimen.id)
+    : chosen?.kind === "reject" ? [...list?.toRecollect ?? [], ...list?.inLab ?? []].find(specimen => specimen.id === chosen.specimen.id) : undefined;
+  if ((chosen?.kind === "specimen" || chosen?.kind === "reject") && fresh && fresh !== chosen.specimen)
+    setChosen({ kind: chosen.kind, specimen: fresh });
   // The specimens the worklist has listed: one it no longer has was dropped, not one just collected that it has yet to list.
   const [listedOnce, setListedOnce] = useState<ReadonlySet<string>>(new Set());
   const newlyListed = list?.inLab.filter(specimen => !listedOnce.has(specimen.id)) ?? [];
@@ -122,6 +137,18 @@ export function LabDesk() {
     setDones(known => ({ ...known, [specimenKey(specimen.id)]: [{ kind: "collected", number: specimen.accessionNumber }] }));
     // Collected after the lab turned to another: the specimen is in the lab's list, and what is shown stays.
     if (chosenNow.current === collectKey(due))
+      choose({ kind: "specimen", specimen });
+  }
+
+  function rejected(specimen: Specimen) {
+    if (chosenNow.current === rejectKey(specimen.id))
+      choose({ kind: "reject", specimen });
+  }
+
+  /** Taken again: the new specimen has the day's next number, shown large to write on the tube, as after collecting. */
+  function retaken(from: Specimen, specimen: Specimen) {
+    setDones(known => ({ ...known, [specimenKey(specimen.id)]: [{ kind: "collected", number: specimen.accessionNumber }] }));
+    if (chosenNow.current === rejectKey(from.id))
       choose({ kind: "specimen", specimen });
   }
 
@@ -151,7 +178,12 @@ export function LabDesk() {
   const shownDid = key ? dones[key] ?? [] : [];
   const checkShown = chosen?.kind === "check" ? groups.toCheck.find(group => checkKey(group) === key) ?? chosen.group : null;
   // Finished work the worklist no longer lists: still listed it is opened from there.
-  const listed = new Set([...(list?.toCollect.map(collectKey) ?? []), ...(list?.inLab.map(specimen => specimenKey(specimen.id)) ?? []), ...groups.toCheck.map(checkKey)]);
+  const listed = new Set([
+    ...(list?.toCollect.map(collectKey) ?? []),
+    ...(list?.toRecollect.map(specimen => rejectKey(specimen.id)) ?? []),
+    ...(list?.inLab.map(specimen => specimenKey(specimen.id)) ?? []),
+    ...groups.toCheck.map(checkKey),
+  ]);
   const unanswered = Object.entries(pressedWork).flatMap(([at, { work }]): [string, Chosen][] => (!listed.has(at) && actionsOf(work).some(name => awaited.includes(name)) ? [[at, work]] : []));
   const notDone = Object.entries(pressedWork).flatMap(([at, { work, refused }]): [string, Chosen][] => (refused ? [[at, work]] : []));
   const finishedShown = finishedWork
@@ -205,9 +237,25 @@ export function LabDesk() {
                   onPress={() => pressed(chosen)}
                   onPressed={outcome => ending(specimenKey(chosen.specimen.id), outcome)}
                   onDid={what => did(chosen, what)}
+                  onReject={() => choose({ kind: "reject", specimen: chosen.specimen })}
                 />
               )
-            : (
+            : chosen.kind === "reject"
+              ? (
+                  <RejectPanel
+                    key={key}
+                    specimen={chosen.specimen}
+                    why={whys[chosen.specimen.id] ?? NO_REASON}
+                    setWhy={why => setWhys(known => ({ ...known, [chosen.specimen.id]: why }))}
+                    onShown={() => seen(rejectKey(chosen.specimen.id))}
+                    onPress={() => pressed(chosen)}
+                    onPressed={outcome => ending(rejectKey(chosen.specimen.id), outcome)}
+                    onRejected={rejected}
+                    onRetaken={specimen => retaken(chosen.specimen, specimen)}
+                    onBack={chosen.specimen.status === "rejected" ? null : () => choose({ kind: "specimen", specimen: chosen.specimen })}
+                  />
+                )
+              : (
                 <CheckPanel
                   key={key}
                   group={checkShown ?? chosen.group}
@@ -246,6 +294,22 @@ function WorkList({ list, toCheck, waiting, chosenKey, failure, onRetry, onChoos
             <>
               <Kept title={words.notDone} kept={notDone} chosenKey={chosenKey} actionLabel={words.openNotDone} onChoose={onChoose} />
               <Kept title={words.noAnswerYet} kept={unanswered} chosenKey={chosenKey} actionLabel={words.openWaiting} onChoose={onChoose} />
+              {list.toRecollect.length > 0 && (
+                <Part title={words.toRecollect} count={list.toRecollect.length}>
+                  {list.toRecollect.map(specimen => (
+                    <Row
+                      key={specimen.id}
+                      chosen={chosenKey === rejectKey(specimen.id)}
+                      name={specimen.patient.name}
+                      line={[specimen.accessionNumber, words.specimen[specimen.specimenType], rejectedWhy(specimen)].join(" · ")}
+                      badges={<WorkBadges work={specimen} />}
+                      action={words.takeAgain}
+                      actionLabel={words.takeAgainWho(specimen.patient.name)}
+                      onChoose={() => onChoose({ kind: "reject", specimen })}
+                    />
+                  ))}
+                </Part>
+              )}
               <Part title={words.toCollect} count={list.toCollect.length}>
                 {list.toCollect.map(due => (
                   <Row

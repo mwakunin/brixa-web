@@ -7,6 +7,7 @@ import type { LabResult, Reason, Specimen, ToCollect, ToldDraft, ToldField } fro
 import type { Refused } from "@/lib/lab-press";
 
 import { Pressed } from "@/components/desk-panel";
+import { useWorking } from "@/components/facility-gate";
 import { FlagBadge } from "@/components/lab-result";
 import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -18,7 +19,7 @@ import { unwrap } from "@/lib/api/refusal";
 import { type WriteState } from "@/lib/api/repeat-safe";
 import { clockTime } from "@/lib/dates";
 import { documentFailureText, documentTab, openDocument } from "@/lib/documents";
-import { callDayShown, labRefusalText, valueWords, withDay } from "@/lib/lab";
+import { askedByWords, callDayShown, labRefusalText, valueWords, withDay } from "@/lib/lab";
 import { refusalSaid } from "@/lib/lab-press";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
@@ -40,6 +41,25 @@ export function WorkBadges({ work }: { work: Pick<ToCollect | Specimen, "urgency
       {work.urgency === "urgent" && <UrgentBadge />}
       {work.tests.some(test => test.unpaid) && <NotPaidBadge />}
     </>
+  );
+}
+
+/**
+ * A specimen's lab number, large, for the tube; who collected it and when,
+ * and who asked. `rejecting`: its number is not written on anything again.
+ */
+export function SpecimenLine({ specimen, rejecting = false }: { specimen: Specimen; rejecting?: boolean }) {
+  const { facility } = useWorking();
+  const kind = words.specimenTitle[specimen.specimenType];
+  const at = clockTime(new Date(specimen.collectedAt));
+  const collectedBy = specimen.collectedBy.membershipId === facility.membershipId ? words.collectedByYou(kind, at) : words.collectedBy(kind, specimen.collectedBy.name, at);
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+      <span className="text-sm text-muted-foreground">{rejecting ? words.labNumberShort : words.labNumber}</span>
+      <span className="text-name font-extrabold tracking-[0.02em]">{specimen.accessionNumber}</span>
+      <span className="text-secondary-foreground">{`${collectedBy} ${askedByWords(specimen.requestedBy)}.`}</span>
+      {specimen.urgency === "urgent" && <UrgentBadge />}
+    </div>
   );
 }
 
