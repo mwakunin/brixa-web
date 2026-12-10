@@ -100,7 +100,7 @@ export const READY: WriteState<never, never> = { kind: "ready" };
  */
 export class ActionStore {
   private readonly states = new Map<string, { state: WriteState<unknown, unknown>; seen: boolean }>();
-  private readonly watchers = new Map<string, Set<{ changed: () => void; shows: boolean }>>();
+  private readonly watchers = new Map<string, Set<Watcher>>();
 
   get(name: string): WriteState<unknown, unknown> {
     return this.states.get(name)?.state ?? READY;
@@ -108,7 +108,7 @@ export class ActionStore {
 
   set(name: string, state: WriteState<unknown, unknown>): void {
     const watching = [...(this.watchers.get(name) ?? [])];
-    this.states.set(name, { state, seen: watching.some(watcher => watcher.shows) });
+    this.states.set(name, { state, seen: watching.some(watcher => sees(watcher, state)) });
     watching.forEach(watcher => watcher.changed());
   }
 
@@ -118,19 +118,29 @@ export class ActionStore {
     return kept !== undefined && !kept.seen;
   }
 
+  /** A screen said the refusal `state`: it is seen. Nothing if the action has moved on since. */
+  said(name: string, state: WriteState<unknown, unknown>): void {
+    const kept = this.states.get(name);
+    if (kept?.state === state)
+      kept.seen = true;
+  }
+
   /**
    * Tells `changed` of each change to the action `name`, until the returned
    * function is called. A screen that shows the action sees what it came to;
    * a list that only keeps the work within reach (`shows: false`) does not,
    * so a refusal that came while only the list watched is kept for a screen.
+   * A screen that says a refusal only when its own work lets it
+   * (`tellsRefusal: false`) sees one only once it says it (`said`): one it
+   * kept quiet is kept for the next screen that shows the action.
    */
-  watch(name: string, changed: () => void, { shows = true }: { shows?: boolean } = {}): () => void {
-    const watcher = { changed, shows };
+  watch(name: string, changed: () => void, { shows = true, tellsRefusal = true }: { shows?: boolean; tellsRefusal?: boolean } = {}): () => void {
+    const watcher = { changed, shows, tellsRefusal };
     const watching = this.watchers.get(name) ?? new Set();
     watching.add(watcher);
     this.watchers.set(name, watching);
     const kept = this.states.get(name);
-    if (kept && shows)
+    if (kept && sees(watcher, kept.state))
       kept.seen = true;
     return () => {
       watching.delete(watcher);
@@ -142,6 +152,18 @@ export class ActionStore {
         this.states.delete(name);
     };
   }
+}
+
+/** One that watches an action: a screen, or a list (`ActionStore.watch`). */
+interface Watcher {
+  changed: () => void;
+  shows: boolean;
+  tellsRefusal: boolean;
+}
+
+/** Whether `watcher`, watching the action as it came to `state`, has shown it: a refusal only if it says every one it shows. */
+function sees(watcher: Watcher, state: WriteState<unknown, unknown>): boolean {
+  return watcher.shows && (state.kind !== "refused" || watcher.tellsRefusal);
 }
 
 /**

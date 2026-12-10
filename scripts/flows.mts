@@ -2602,6 +2602,51 @@ const labFlow: Flow = {
       expect("another desk's release", released.status(), 200);
     });
 
+    await step("a release refused while the lab is back on the same patient's results, whose last press was refused nothing, is listed as not done, and says why when opened, once", async () => {
+      // The fourth patient's malaria result, saved for a second person, is released from the list; the answer is held until the lab is back on their results.
+      await page.getByRole("button", { name: `Release the results for ${fourth}` }).click();
+      await heading(page).filter({ hasText: fourth }).waitFor();
+      await page.getByRole("button", { name: "Alone on duty" }).click();
+      const releaseCall = (url: URL) => /^\/lab-results\/[\w-]+\/release$/.test(url.pathname);
+      let go = () => {};
+      const held = new Promise<void>((resolve) => {
+        go = resolve;
+      });
+      const refusal = { message: "Made up by pnpm flows: this result cannot be released now", code: "flows_refused" };
+      await page.route(releaseCall, async (route) => {
+        if (route.request().method() !== "POST")
+          return route.continue();
+        await held;
+        await route.fulfill({ status: 409, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" }, json: refusal });
+      });
+      try {
+        await page.getByRole("button", { name: "Release the result to the doctor" }).click();
+        await page.getByRole("button", { name: `Open the finished work for ${fourth}` }).click();
+        await page.getByRole("status").filter({ hasText: "Saved for a second person to check: Malaria rapid test." }).waitFor();
+        const answered = page.waitForResponse(response => response.request().method() === "POST" && releaseCall(new URL(response.url())));
+        go();
+        await answered;
+      }
+      finally {
+        go();
+      }
+      await page.unroute(releaseCall);
+      // The results share the release, but say nothing of it: the list keeps it as not done, and the release says why.
+      const said = page.getByRole("alert").filter({ hasText: refusal.message });
+      await work.getByRole("heading", { name: "Not done 1" }).waitFor();
+      expect("said with the results", await said.count(), 0);
+      await page.getByRole("button", { name: `Open what was not done for ${fourth}` }).click();
+      await heading(page).filter({ hasText: fourth }).waitFor();
+      await said.filter({ hasText: "Malaria rapid test was not released" }).waitFor();
+      await work.getByRole("heading", { name: /^Not done/ }).waitFor({ state: "detached" });
+      // Said, it is not said again when the lab leaves and comes back.
+      await page.getByRole("button", { name: `Open the finished work for ${first}` }).click();
+      await heading(page).filter({ hasText: first }).waitFor();
+      await page.getByRole("button", { name: `Release the results for ${fourth}` }).click();
+      await page.getByRole("button", { name: "Release the result to the doctor" }).waitFor();
+      expect("what was said, said again", await said.count(), 0);
+    });
+
     let slipBefore: string | undefined;
     await step("the lab supervisor verifies the results another saved, which then reach the doctor, and those released alone earlier, with no second question about the critical value", async () => {
       // The technician releases a third patient's only test, and leaves that panel open, as it was, meanwhile.

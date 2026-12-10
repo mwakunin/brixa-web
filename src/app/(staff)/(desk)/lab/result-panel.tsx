@@ -21,7 +21,7 @@ import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
 import { DoneMessages, slipAnswered } from "./done";
-import { NotPaidBadge, PrintSlip, ReasonForm, StepProblem, ToldForm, UrgentBadge } from "./parts";
+import { LAB_WATCH, NotPaidBadge, PrintSlip, ReasonForm, StepProblem, ToldForm, UrgentBadge } from "./parts";
 
 const words = en.lab;
 
@@ -63,9 +63,9 @@ export function ResultPanel({ specimen, latest, draft, setDraft, did, onShown, o
   const [problems, setProblems] = useState<Problems>({});
 
   const enter = useRepeatSafe<EnterSent, LabResult>(enterAction(specimen.id), async ({ key, body }, signal) =>
-    unwrap(api.POST("/specimens/{id}/results", { params: { path: { id: body.specimenId } }, body: body.body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
+    unwrap(api.POST("/specimens/{id}/results", { params: { path: { id: body.specimenId } }, body: body.body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })), LAB_WATCH);
   const release = useRepeatSafe<ReleaseSent, Acted>(releaseAction(specimen.id), async ({ key, body }, signal) =>
-    unwrap(api.POST("/lab-results/{id}/release", { params: { path: { id: body.resultId } }, body: body.body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
+    unwrap(api.POST("/lab-results/{id}/release", { params: { path: { id: body.resultId } }, body: body.body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })), LAB_WATCH);
   const steps = [enter.state, release.state] as WriteState<unknown, unknown>[];
   const sending = draft.pressing || steps.some(state => state.kind === "sending");
   const waiting = { enter: waitingIn(enter.state)?.body ?? null, release: waitingIn(release.state)?.body ?? null };
@@ -176,7 +176,7 @@ export function ResultPanel({ specimen, latest, draft, setDraft, did, onShown, o
         <HowItWorks lines={[words.howRelease, words.howVerify, words.howCritical, words.howBlank]} />
       </Work>
       <Foot>
-        <StepProblem states={steps} refused={draft.refused} unseen={enter.unseen || release.unseen} title={releasing ? words.notReleased(name) : words.notSaved(name)} after={toRelease.length > 0 ? words.enteredSoFar(toRelease.length) : null} />
+        <StepProblem actions={[enter, release]} refused={draft.refused} title={releasing ? words.notReleased(name) : words.notSaved(name)} after={toRelease.length > 0 ? words.enteredSoFar(toRelease.length) : null} />
         {problems.nothing && (
           <Alert variant="problem">
             <AlertDescription>{problems.nothing}</AlertDescription>

@@ -13,7 +13,7 @@ import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
 import { askedByWords } from "@/lib/lab";
 import { en } from "@/strings/en";
 
-import { NotPaidBadge, StepProblem, UrgentBadge } from "./parts";
+import { LAB_WATCH, NotPaidBadge, StepProblem, UrgentBadge } from "./parts";
 
 const words = en.lab;
 
@@ -42,7 +42,7 @@ export function CollectPanel({ due: listed, onShown, onPress, onPressed, onColle
       body: { specimenType: body.specimenType, orderItemIds: body.tests.map(test => test.orderItemId) },
       headers: { [IDEMPOTENCY_HEADER]: key },
       signal,
-    })));
+    })), LAB_WATCH);
   const { state } = collect;
   // While a collection has no answer, the tests it was sent with are shown, whatever the worklist lists meanwhile.
   const due = waitingIn(state)?.body ?? listed;
@@ -91,7 +91,7 @@ export function CollectPanel({ due: listed, onShown, onPress, onPressed, onColle
         <HowItWorks lines={[words.howCollect]} />
       </Work>
       <Foot>
-        <StepProblem states={[state]} refused={null} unseen={collect.unseen} title={words.notCollected(name)} />
+        <StepProblem actions={[collect]} refused={null} title={words.notCollected(name)} />
         <Button ref={main} disabled={state.kind === "sending"} onClick={() => void press()}>
           {state.kind === "sending" ? words.collecting : state.kind === "no_answer" ? words.tryAgainCollect : words.collectButton(specimen)}
         </Button>

@@ -1,7 +1,7 @@
 "use client";
 
 import { Clock, TriangleAlert } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import type { LabResult, Reason, Specimen, ToCollect, ToldDraft, ToldField } from "@/lib/lab";
 import type { Refused } from "@/lib/lab-press";
@@ -144,22 +144,32 @@ export function ToldForm({ told, problems, held, help, results, onChange }: {
   );
 }
 
+/** How a lab panel watches what it sends: a refusal is seen once `StepProblem` says it. */
+export const LAB_WATCH = { tellsRefusal: false };
+
 /**
  * What the last press met, beside the main button: no answer yet (Try
  * again), or a refusal in the API's words, naming the test it is about,
- * said once (`refusalSaid`).
+ * said once (`refusalSaid`), and marked said. One it keeps quiet stays for
+ * the other panel sending the same action.
  */
-export function StepProblem({ states, refused, unseen, title, after }: {
-  states: WriteState<unknown, unknown>[];
+export function StepProblem({ actions, refused, title, after }: {
+  /** What a press here sends, as `useRepeatSafe` gives it, watched with `tellsRefusal: false`. */
+  actions: { state: WriteState<unknown, unknown>; unseen: boolean; said: () => void }[];
   refused: Refused;
-  /** What a press came to was kept with no screen showing it, as the panel opened: refused while the lab was elsewhere. */
-  unseen: boolean;
   title: string;
   after?: string | null;
 }) {
+  const states = actions.map(action => action.state);
   // As things were when the panel opened, to tell a refusal seen before from one that comes now.
-  const [opened] = useState(() => ({ states, refused, unseen }));
-  if (states.some(state => state.kind === "no_answer")) {
+  const [opened] = useState(() => ({ states, refused, unseen: actions.map(action => action.unseen) }));
+  const noAnswer = states.some(state => state.kind === "no_answer");
+  const shown = noAnswer ? null : refusalSaid({ states, refused }, opened);
+  const said = shown ? actions[shown.at]?.said : undefined;
+  useEffect(() => {
+    said?.();
+  }, [said]);
+  if (noAnswer) {
     return (
       <Alert variant="problem">
         <AlertTitle>{en.writes.noAnswerTitle}</AlertTitle>
@@ -167,7 +177,6 @@ export function StepProblem({ states, refused, unseen, title, after }: {
       </Alert>
     );
   }
-  const shown = refusalSaid({ states, refused }, opened);
   if (!shown)
     return null;
   const named = { enter: words.testNotSaved, release: words.testNotReleased, verify: words.testNotVerified };
