@@ -26,9 +26,9 @@ describe("the desks a person has", () => {
     expect(desksFor([])).toEqual([]);
   });
 
-  it("send a doctor or a clinical officer to the consultation desk", () => {
-    expect(desksFor(["doctor"]).map(desk => desk.id)).toEqual(["consultation"]);
-    expect(desksFor(["clinical_officer"]).map(desk => desk.id)).toEqual(["consultation"]);
+  it("send a doctor or a clinical officer to the consultation desk, with the results to review beside it", () => {
+    expect(desksFor(["doctor"]).map(desk => desk.id)).toEqual(["consultation", "results"]);
+    expect(desksFor(["clinical_officer"]).map(desk => desk.id)).toEqual(["consultation", "results"]);
   });
 
   it("send a lab technician or the lab supervisor to the lab", () => {
@@ -52,6 +52,7 @@ describe("the desk a page belongs to", () => {
     expect(deskAt("/triage")?.id).toBe("triage");
     expect(deskAt("/lab")?.id).toBe("lab");
     expect(deskAt("/pharmacy")?.id).toBe("pharmacy");
+    expect(deskAt("/results-to-review")?.id).toBe("results");
   });
 
   it("is none for another page, even one whose name begins the same", () => {
