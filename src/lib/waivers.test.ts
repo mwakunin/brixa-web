@@ -22,6 +22,8 @@ function adjustment(over: Partial<Adjustment>): Adjustment {
     decidedBy: null,
     decidedByName: null,
     decidedAt: null,
+    rejectionReason: null,
+    rejectionNote: null,
     reversedAt: null,
     reversalReason: null,
     ...over,

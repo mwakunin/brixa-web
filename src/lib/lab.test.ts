@@ -14,7 +14,9 @@ import {
   flagShown,
   labRefusalText,
   rangeWords,
+  reachWords,
   reasonText,
+  rejectedWhy,
   releaseLabel,
   testsTyped,
   toldBody,
@@ -325,6 +327,21 @@ describe("who asked for the tests", () => {
     expect(askedByWords({ name: "Daniel Kamau", facility: null })).toBe("Asked for by Daniel Kamau");
     expect(askedByWords({ name: "Dr W. Kamau", facility: "Mji Mpya Clinic" })).toBe("Asked for by Dr W. Kamau, Mji Mpya Clinic");
     expect(askedByWords(null)).toBe("Asked for by the patient");
+  });
+});
+
+describe("a sample to take again", () => {
+  it("asks the clinician who asked for help to reach the patient, and the desks when the tests came from outside", () => {
+    expect(reachWords({ name: "Daniel Kamau", facility: null })).toBe("Cannot reach them? Ask Daniel Kamau, a nurse or the front desk to try.");
+    expect(reachWords({ name: "Dr W. Kamau", facility: "Mji Mpya Clinic" })).toBe("Cannot reach them? Ask a nurse or the front desk to try.");
+    expect(reachWords(null)).toBe("Cannot reach them? Ask a nurse or the front desk to try.");
+  });
+
+  it("says why it was rejected: the reason with what was added, or for something else what was typed", () => {
+    expect(rejectedWhy({ rejectionReason: "clotted", rejectionNote: null })).toBe("Clotted");
+    expect(rejectedWhy({ rejectionReason: "insufficient", rejectionNote: "Half the tube" })).toBe("Not enough: Half the tube");
+    expect(rejectedWhy({ rejectionReason: "other", rejectionNote: "Dropped on the floor" })).toBe("Dropped on the floor");
+    expect(rejectedWhy({ rejectionReason: null, rejectionNote: null })).toBe("");
   });
 });
 

@@ -3,10 +3,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 
+import type { CancelSent, CancelTarget } from "@/lib/cancel-order";
 import type { ConsultDraft, Finished, FinishSent, OrderBody } from "@/lib/consult-press";
 import type { Consultation, Diagnosis, MedicineProblems, Note, NoteDraft, Order, Orderable, PrescriptionBody, Result } from "@/lib/consultation";
+import type { ReasonProblem } from "@/lib/reasons";
 import type { QueueEntry } from "@/lib/triage";
 
+import { showFirstProblem } from "@/components/desk-panel";
 import { useWorking } from "@/components/facility-gate";
 import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -20,7 +23,8 @@ import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { apiNow } from "@/lib/api/clock";
 import { IDEMPOTENCY_HEADER, READY, sentIn, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
-import { withDiagnosis, withMain, withNewDiagnosis, withOrder, withRecorded, withSigned } from "@/lib/consult-answers";
+import { afterCancelled, cancellableTest, cancelledWords, cancelOver, cancelProblem, cancelReason, sameTarget, takenByLab } from "@/lib/cancel-order";
+import { withCancelled, withDiagnosis, withMain, withNewDiagnosis, withOrder, withRecorded, withSigned } from "@/lib/consult-answers";
 import { finishShown, pressConsult, readShown, sentAgain, type SentTo, type Step } from "@/lib/consult-press";
 import {
   allergicCodes,
@@ -44,12 +48,14 @@ import {
 } from "@/lib/consultation";
 import { businessDate, clockTime } from "@/lib/dates";
 import { formatKes } from "@/lib/money";
+import { NO_REASON } from "@/lib/reasons";
 import { cn } from "@/lib/utils";
 import { ageWords, emptyAllergy } from "@/lib/triage";
 import { testsMatching } from "@/lib/walk-in";
 import { en } from "@/strings/en";
 
 import { AllergyForm } from "./allergy-form";
+import { CancelBox } from "./cancel";
 import { EarlierVisits } from "./earlier-visits";
 import { Prescription } from "./prescription";
 import { type Checking, Results } from "./results";
@@ -188,6 +194,30 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
   // While a step waits for its answer, what it sent is held as sent: the note, the tests and the medicines cannot change.
   const held = running || steps.some(state => waitingIn(state) !== null);
   const problem = stepProblem(steps);
+
+  // Cancelling a test or a prescription (board 11b): one at a time, with the foot's buttons while it is open.
+  const cancel = useRepeatSafe<CancelSent, Order>(`cancel:${encounterId}`, async ({ key, body }, signal) => {
+    const headers = { [IDEMPOTENCY_HEADER]: key };
+    const why = { reason: body.reason };
+    const { target } = body;
+    return (target.kind === "test"
+      ? await unwrap(api.POST("/order-items/{id}/cancel", { params: { path: { id: target.itemId } }, body: why, headers, signal }))
+      : await unwrap(api.POST("/prescriptions/{id}/cancel", { params: { path: { id: target.orderId } }, body: why, headers, signal }))) as Order;
+  });
+  // While a cancel waits for its answer, it is shown as sent, and only Try again goes on.
+  const cancelSent = waitingIn(cancel.state)?.body ?? null;
+  const cancelling = cancelSent?.target ?? draft.cancel?.target ?? null;
+  const cancelKey = cancelling && (cancelling.kind === "test" ? cancelling.itemId : cancelling.orderId);
+  const cancelLocked = held || cancelSent !== null || cancel.state.kind === "sending";
+  const cancelRefused = cancel.state.kind === "refused" && cancelling && sameTarget(cancel.state.action.body.target, cancelling) ? cancel.state.error : null;
+  // Taken or cancelled at another computer: nothing is left to press, and the visit is read again to show it.
+  const cancelEnded = cancelRefused !== null && cancelOver(cancelRefused);
+  const [cancelShownProblem, setCancelShownProblem] = useState<ReasonProblem | null>(null);
+  // Each press that finds something to put right points to it again.
+  const [cancelPointed, setCancelPointed] = useState(0);
+  const [cancelledNow, setCancelledNow] = useState<string | null>(null);
+  const cancelHeading = useRef<HTMLHeadingElement>(null);
+  const wasCancelling = useRef(cancelKey !== null);
   const doneSoFar = [
     progress.ordered > 0 ? words.doneSteps.ordered(progress.ordered) : null,
     progress.recorded > 0 ? words.doneSteps.recorded(progress.recorded) : null,
@@ -215,6 +245,26 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
       main.current?.focus();
   }, [problem?.kind]);
 
+  // The cancel opened takes the keyboard, in view; closed, the keyboard goes back to the main button.
+  useEffect(() => {
+    if (cancelKey !== null) {
+      cancelHeading.current?.scrollIntoView({ block: "center" });
+      cancelHeading.current?.focus({ preventScroll: true });
+    }
+    else if (wasCancelling.current) {
+      main.current?.focus();
+    }
+    wasCancelling.current = cancelKey !== null;
+  }, [cancelKey]);
+  useEffect(() => {
+    if (cancel.state.kind === "no_answer" || cancelEnded)
+      main.current?.focus();
+  }, [cancel.state.kind, cancelEnded]);
+  useEffect(() => {
+    if (cancelPointed > 0)
+      showFirstProblem(work.current);
+  }, [cancelPointed]);
+
   // What must be put right on a medicine is brought into view, and the keyboard taken to its field, as at triage.
   useEffect(() => {
     if (Object.keys(medicineProblems).length === 0)
@@ -228,8 +278,39 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
     setDraft(known => ({ ...known, note: { ...(known.note ?? note), ...update } }));
   }
 
+  function openCancel(target: CancelTarget) {
+    setCancelShownProblem(null);
+    setCancelledNow(null);
+    setDraft(known => (known.cancel && sameTarget(known.cancel.target, target) ? known : { ...known, cancel: { target, pick: NO_REASON } }));
+  }
+
+  /** Cancels what is open, with why; once it is cancelled, the visit shows it so without another read. */
+  async function pressCancel() {
+    let body = cancelSent;
+    if (body === null) {
+      if (!draft.cancel)
+        return;
+      const { target, pick } = draft.cancel;
+      const found = cancelProblem(pick);
+      setCancelShownProblem(found);
+      if (found !== null || pick.code === null) {
+        setCancelPointed(count => count + 1);
+        return;
+      }
+      body = { target, reason: cancelReason(target.kind, { code: pick.code, note: pick.note }) };
+    }
+    const { target } = body;
+    const ended = await cancel.press(body);
+    if (ended.kind === "done") {
+      changeConsultation(queryClient, encounterId, known => withCancelled(known, ended.result));
+      setDraft(known => ({ ...known, cancel: null, progress: afterCancelled(known.progress, target) }));
+      setCancelledNow(cancelledWords(target));
+    }
+  }
+
   /** Sends the patient on, one step after another; a step done is shown as done and not done again. */
   async function press() {
+    setCancelledNow(null);
     if (draft.allergy && (allergyAwaited || draft.allergy.allergen.trim().length > 0)) {
       setAllergyFirst(true);
       allergySave.current?.scrollIntoView({ block: "center" });
@@ -324,6 +405,8 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
       results={consultation.results}
       held={held}
       onChange={update => setDraft(known => ({ ...known, ...update(known) }))}
+      cancelLocked={cancelLocked}
+      onCancel={openCancel}
     />
   );
   const prescriptionOpen = back || draft.prescribing || draft.medicines.length > 0 || prescriptions.length > 0;
@@ -337,6 +420,8 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
       held={held}
       allergies={allergyWords}
       written={prescriptions}
+      cancelLocked={cancelLocked}
+      onCancel={openCancel}
     />
   );
   const canWait = waiting.length > 0 && (send.kind === "wait" || send.kind === "pharmacy" || send.kind === "finish");
@@ -417,6 +502,21 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
                   {prescriptionPart}
                 </>
               )}
+          {cancelling && (
+            <CancelBox
+              key={cancelKey}
+              target={cancelling}
+              patient={name}
+              pick={draft.cancel?.pick ?? NO_REASON}
+              problem={cancelShownProblem}
+              held={cancelSent !== null || cancel.state.kind === "sending" || cancelEnded}
+              onChange={(pick) => {
+                setDraft(known => ({ ...known, cancel: known.cancel && { ...known.cancel, pick } }));
+                setCancelShownProblem(null);
+              }}
+              headingRef={cancelHeading}
+            />
+          )}
           <details className="border-t border-secondary pt-1">
             <summary className="flex min-h-11 cursor-pointer items-center font-semibold text-link">{words.howItWorks}</summary>
             <div className="flex flex-col gap-2 pb-2 text-secondary-foreground">
@@ -424,54 +524,124 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
               <p>{words.howProcedures}</p>
               <p>{words.howNote}</p>
               <p>{words.howPrescription}</p>
+              <p>{words.howCancelCharge}</p>
+              <p>{words.howCancelWhen}</p>
             </div>
           </details>
         </div>
       </div>
       <div className={cn("flex-none flex-col gap-2 border-t border-border bg-card px-6 py-3.5 shadow-[0_-6px_16px_rgba(15,23,42,0.06)]", earlier ? "hidden" : "flex")}>
-        {toRead && (
-          <Alert variant="problem">
-            <AlertTitle>{problem ? words.results.changed : words.notSent(name)}</AlertTitle>
-            <AlertDescription>{[words.results.since[toRead.why], toRead.read ? words.results.readAgain : words.results.notReadAgain, ...doneSoFar].join(" ")}</AlertDescription>
-          </Alert>
-        )}
-        {problem?.kind === "no_answer" && (
-          <Alert variant="problem">
-            <AlertTitle>{en.writes.noAnswerTitle}</AlertTitle>
-            <AlertDescription>{en.writes.noAnswer}</AlertDescription>
-          </Alert>
-        )}
-        {problem?.kind === "refused" && (
-          <Alert variant="problem">
-            <AlertTitle>{words.notSent(name)}</AlertTitle>
-            <AlertDescription>{[failureText(problem.error), ...doneSoFar].join(" ")}</AlertDescription>
-          </Alert>
-        )}
-        {!problem && saving.status.kind === "unsaved" && (
-          <Alert variant="problem">
-            <AlertTitle>{words.noteNotSaved}</AlertTitle>
-            <AlertDescription>{saving.status.why}</AlertDescription>
-          </Alert>
-        )}
-        {canWait && (
-          <label className="flex min-h-11 items-center gap-2.5">
-            <input type="checkbox" checked={draft.noNeedToComeBack} disabled={held} onChange={event => setDraft(known => ({ ...known, noNeedToComeBack: event.target.checked }))} className="size-[22px] accent-selected" />
-            {words.results.noNeed(name)}
-          </label>
-        )}
-        <div className="flex flex-wrap gap-3">
-          <Button ref={main} className="flex-[1_1_300px]" disabled={sending} onClick={() => void press()}>{mainLabel}</Button>
-          {!prescriptionOpen && (
-            <Button variant="second" className="flex-[0_1_260px]" disabled={sending} onClick={() => setDraft(known => ({ ...known, prescribing: true }))}>{words.writePrescription}</Button>
-          )}
-        </div>
-        <p className="text-sm text-muted-foreground">
-          {[
-            said.kind === "lab" ? words.underLab(name) : said.kind === "pharmacy" ? words.underPharmacy : said.kind === "to_lab" ? words.underToLab(name) : said.kind === "wait" ? words.results.underWait(name) : words.underFinish,
-            consultation.results.length > 0 ? words.results.underRead : null,
-            draft.procedures.length > 0 ? words.underProcedures(draft.procedures.length) : null,
-          ].filter(Boolean).join(" ")}
-        </p>
+        {cancelling
+          ? (
+              <>
+                {cancel.state.kind === "no_answer" && (
+                  <Alert variant="problem">
+                    <AlertTitle>{en.writes.noAnswerTitle}</AlertTitle>
+                    <AlertDescription>{en.writes.noAnswer}</AlertDescription>
+                  </Alert>
+                )}
+                {cancelRefused !== null && (
+                  <Alert variant="problem">
+                    <AlertTitle>{words.cancelling.notCancelled}</AlertTitle>
+                    <AlertDescription>{failureText(cancelRefused)}</AlertDescription>
+                  </Alert>
+                )}
+                {cancelEnded
+                  ? (
+                      <>
+                        <Button
+                          ref={main}
+                          onClick={() => {
+                            setDraft(known => ({ ...known, cancel: null }));
+                            void readResults();
+                          }}
+                        >
+                          {words.cancelling.readAgain}
+                        </Button>
+                        <p className="text-sm text-muted-foreground">{words.cancelling.underOver}</p>
+                      </>
+                    )
+                  : (
+                      <>
+                        <div className="flex flex-wrap gap-3">
+                          <Button ref={main} className="flex-[1_1_300px]" disabled={cancel.state.kind === "sending"} onClick={() => void pressCancel()}>
+                            {cancel.state.kind === "sending"
+                              ? words.cancelling.pressing
+                              : cancelling.kind === "test"
+                                ? (cancelSent ? words.cancelling.tryAgainTest : words.cancelling.pressTest)
+                                : (cancelSent ? words.cancelling.tryAgainPrescription : words.cancelling.pressPrescription)}
+                          </Button>
+                          {cancelSent === null && (
+                            <Button
+                              variant="second"
+                              className="flex-[0_1_260px]"
+                              disabled={cancel.state.kind === "sending"}
+                              onClick={() => {
+                                setCancelShownProblem(null);
+                                setDraft(known => ({ ...known, cancel: null }));
+                              }}
+                            >
+                              {words.cancelling.keep}
+                            </Button>
+                          )}
+                        </div>
+                        <p className="text-sm text-muted-foreground">{words.cancelling.under}</p>
+                      </>
+                    )}
+              </>
+            )
+          : (
+              <>
+                {cancelledNow && (
+                  <Alert variant="done">
+                    <AlertTitle>{cancelledNow}</AlertTitle>
+                  </Alert>
+                )}
+                {toRead && (
+                  <Alert variant="problem">
+                    <AlertTitle>{problem ? words.results.changed : words.notSent(name)}</AlertTitle>
+                    <AlertDescription>{[words.results.since[toRead.why], toRead.read ? words.results.readAgain : words.results.notReadAgain, ...doneSoFar].join(" ")}</AlertDescription>
+                  </Alert>
+                )}
+                {problem?.kind === "no_answer" && (
+                  <Alert variant="problem">
+                    <AlertTitle>{en.writes.noAnswerTitle}</AlertTitle>
+                    <AlertDescription>{en.writes.noAnswer}</AlertDescription>
+                  </Alert>
+                )}
+                {problem?.kind === "refused" && (
+                  <Alert variant="problem">
+                    <AlertTitle>{words.notSent(name)}</AlertTitle>
+                    <AlertDescription>{[failureText(problem.error), ...doneSoFar].join(" ")}</AlertDescription>
+                  </Alert>
+                )}
+                {!problem && saving.status.kind === "unsaved" && (
+                  <Alert variant="problem">
+                    <AlertTitle>{words.noteNotSaved}</AlertTitle>
+                    <AlertDescription>{saving.status.why}</AlertDescription>
+                  </Alert>
+                )}
+                {canWait && (
+                  <label className="flex min-h-11 items-center gap-2.5">
+                    <input type="checkbox" checked={draft.noNeedToComeBack} disabled={held} onChange={event => setDraft(known => ({ ...known, noNeedToComeBack: event.target.checked }))} className="size-[22px] accent-selected" />
+                    {words.results.noNeed(name)}
+                  </label>
+                )}
+                <div className="flex flex-wrap gap-3">
+                  <Button ref={main} className="flex-[1_1_300px]" disabled={sending} onClick={() => void press()}>{mainLabel}</Button>
+                  {!prescriptionOpen && (
+                    <Button variant="second" className="flex-[0_1_260px]" disabled={sending} onClick={() => setDraft(known => ({ ...known, prescribing: true }))}>{words.writePrescription}</Button>
+                  )}
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  {[
+                    said.kind === "lab" ? words.underLab(name) : said.kind === "pharmacy" ? words.underPharmacy : said.kind === "to_lab" ? words.underToLab(name) : said.kind === "wait" ? words.results.underWait(name) : words.underFinish,
+                    consultation.results.length > 0 ? words.results.underRead : null,
+                    draft.procedures.length > 0 ? words.underProcedures(draft.procedures.length) : null,
+                  ].filter(Boolean).join(" ")}
+                </p>
+              </>
+            )}
       </div>
     </Shell>
   );
@@ -702,12 +872,15 @@ function WriteProblem({ state, tryAgain }: { state: WriteState<unknown, unknown>
  * price: those on this visit, and those picked. The main button orders the
  * tests, and records the procedures as done by the doctor.
  */
-function Tests({ draft, ordered, results, held, onChange }: {
+function Tests({ draft, ordered, results, held, onChange, cancelLocked, onCancel }: {
   draft: ConsultDraft;
   ordered: Order[];
   results: Result[];
   held: boolean;
   onChange: (update: (known: ConsultDraft) => Partial<ConsultDraft>) => void;
+  /** Whether a cancel cannot be opened now: a write waits for its answer. */
+  cancelLocked: boolean;
+  onCancel: (target: CancelTarget) => void;
 }) {
   const [find, setFind] = useState("");
   const tests = useLabTests();
@@ -781,7 +954,15 @@ function Tests({ draft, ordered, results, held, onChange }: {
                   {item.kind === "service" ? words.procedureStatus[item.status] : [testStatus(item, results), item.urgency === "urgent" ? words.urgentShort : null].filter(Boolean).join(" · ")}
                 </span>
               </span>
-              {item.amountCents !== null && <span>{formatKes(item.amountCents)}</span>}
+              <span className="flex flex-none items-center gap-3">
+                {item.amountCents !== null && <span>{formatKes(item.amountCents)}</span>}
+                {cancellableTest(item) && (
+                  <Button variant="quiet" aria-label={words.cancelling.testWho(item.name)} disabled={cancelLocked} onClick={() => onCancel({ kind: "test", itemId: item.id, name: item.name })}>
+                    {words.cancelling.test}
+                  </Button>
+                )}
+                {takenByLab(item, results) && <span className="text-sm text-secondary-foreground">{words.cancelling.taken}</span>}
+              </span>
             </li>
           ))}
         </ul>

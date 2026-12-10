@@ -11,6 +11,8 @@ export const DESKS = [
   { id: "front-desk", path: "/front-desk", roles: ["records_clerk"] },
   { id: "triage", path: "/triage", roles: ["nurse"] },
   { id: "consultation", path: "/consultation", roles: ["doctor", "clinical_officer"] },
+  // Results back after the patient went home, read by whichever clinician is on duty.
+  { id: "results", path: "/results-to-review", roles: ["doctor", "clinical_officer"] },
   { id: "lab", path: "/lab", roles: ["lab_tech", "lab_supervisor"] },
   { id: "pharmacy", path: "/pharmacy", roles: ["pharmacist", "pharm_tech"] },
   { id: "cashier", path: "/cashier", roles: ["cashier"] },

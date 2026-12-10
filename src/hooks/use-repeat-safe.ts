@@ -31,10 +31,15 @@ function atFacility(name: string): string {
  * again, the screen finds it sending, or with no answer and Try again. An
  * answer that comes while a screen shows the action is its to act on, from
  * `state`: the press that sent it may have been left with its screen.
+ *
+ * A screen that says a refusal only when its own work lets it, as the lab's
+ * panels do, passes `tellsRefusal: false` and calls `said` when it says
+ * one: a refusal it kept quiet is then kept for another screen sending the
+ * same action, which finds it `unseen`.
  */
-export function useRepeatSafe<Body, Result>(name: string, send: (action: Action<Body>, signal: AbortSignal) => Promise<Result>) {
+export function useRepeatSafe<Body, Result>(name: string, send: (action: Action<Body>, signal: AbortSignal) => Promise<Result>, { tellsRefusal = true }: { tellsRefusal?: boolean } = {}) {
   const scoped = atFacility(name);
-  const watch = useCallback((changed: () => void) => actions.watch(scoped, changed), [scoped]);
+  const watch = useCallback((changed: () => void) => actions.watch(scoped, changed, { tellsRefusal }), [scoped, tellsRefusal]);
   const read = useCallback(() => actions.get(scoped) as WriteState<Body, Result>, [scoped]);
   const state = useSyncExternalStore(watch, read, () => READY);
   // Read as the screen opens, before it watches the action: whether what it came to was kept with no screen showing it.
@@ -59,7 +64,10 @@ export function useRepeatSafe<Body, Result>(name: string, send: (action: Action<
     return ended;
   }
 
-  return { state, press, unseen };
+  /** The refusal `state` came to was said: seen, so forgotten once the screen is left. */
+  const said = useCallback(() => actions.said(scoped, state), [scoped, state]);
+
+  return { state, press, unseen, said };
 }
 
 /**

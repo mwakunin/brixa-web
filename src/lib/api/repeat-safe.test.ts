@@ -145,6 +145,50 @@ describe("the actions a tab keeps", () => {
     expect(store.get("collect:o-1").kind).toBe("refused");
   });
 
+  it("keep a refusal a screen showing it kept quiet, for the next screen, until one says it", () => {
+    const store = new ActionStore();
+    const quiet = { tellsRefusal: false };
+    const leaveResults = store.watch("release:s-1", () => {}, quiet);
+    store.set("release:s-1", settle(sent, { ok: false, error: notCollectable }));
+    expect(store.unseen("release:s-1")).toBe(true);
+    leaveResults();
+
+    expect(store.get("release:s-1").kind).toBe("refused");
+    const leaveRelease = store.watch("release:s-1", () => {}, quiet);
+    expect(store.unseen("release:s-1")).toBe(true);
+    store.said("release:s-1", store.get("release:s-1"));
+    expect(store.unseen("release:s-1")).toBe(false);
+    leaveRelease();
+
+    expect(store.get("release:s-1").kind).toBe("ready");
+  });
+
+  it("count as seen what such a screen shows that is not a refusal, and a refusal any other screen shows", () => {
+    const store = new ActionStore();
+    const quiet = { tellsRefusal: false };
+    const leave = store.watch("release:s-1", () => {}, quiet);
+    store.set("release:s-1", settle(sent, { ok: true, result: null }));
+    expect(store.unseen("release:s-1")).toBe(false);
+    store.set("release:s-1", settle(sent, { ok: false, error: notCollectable }));
+    const leaveOther = store.watch("release:s-1", () => {});
+    expect(store.unseen("release:s-1")).toBe(false);
+    leaveOther();
+    leave();
+
+    expect(store.get("release:s-1").kind).toBe("ready");
+  });
+
+  it("not count as said a refusal the action has moved on from", () => {
+    const store = new ActionStore();
+    store.set("release:s-1", settle(sent, { ok: false, error: notCollectable }));
+    const earlier = store.get("release:s-1");
+    store.set("release:s-1", settle(sent, { ok: false, error: notCollectable }));
+
+    store.said("release:s-1", earlier);
+
+    expect(store.unseen("release:s-1")).toBe(true);
+  });
+
   it("tell whether an answer kept was shown: one that came while a screen watched was, one that came after it was left is not, until a screen watches it", () => {
     const store = new ActionStore();
     const leave = store.watch("collect:o-1", () => {});

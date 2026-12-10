@@ -1,0 +1,123 @@
+"use client";
+
+import { CircleAlert, TriangleAlert } from "lucide-react";
+import { useState } from "react";
+
+import type { ReasonPick } from "@/lib/reasons";
+import type { ReviewAction, ToReview, Whose } from "@/lib/reviews";
+
+import { Shell } from "@/components/desk-panel";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Row } from "@/components/work-list";
+import { useResultsToReview } from "@/hooks/use-reviews";
+import { apiNow } from "@/lib/api/clock";
+import { failureText } from "@/lib/api/refusal";
+import { businessDate } from "@/lib/dates";
+import { NO_REASON } from "@/lib/reasons";
+import { resultedWhen } from "@/lib/reviews";
+import { cn } from "@/lib/utils";
+import { en } from "@/strings/en";
+
+import { ReviewPanel } from "./review-panel";
+
+const words = en.reviews;
+
+/**
+ * Results to review: lab results released or verified and not marked read,
+ * everyone's first, since whoever is on duty reads them (the walkthrough).
+ * The list on the left; the result chosen on the right, with the visit it is
+ * of and how to reach the patient, and one dark button that marks it read.
+ * What was chosen as done is kept here, so turning to another loses nothing.
+ */
+export function ReviewDesk() {
+  const [whose, setWhose] = useState<Whose>("all");
+  const list = useResultsToReview(whose);
+  const [chosen, setChosen] = useState<ToReview | null>(null);
+  const [picks, setPicks] = useState<Record<string, ReasonPick<ReviewAction>>>({});
+  const today = businessDate(apiNow());
+  const tab = (to: Whose, label: string) => {
+    const shown = whose === to;
+    return (
+      <button
+        type="button"
+        aria-pressed={shown}
+        onClick={() => setWhose(to)}
+        className={cn("min-h-11 flex-1 rounded-full border px-3", shown ? "border-input bg-card font-bold text-foreground" : "border-transparent font-semibold text-secondary-foreground")}
+      >
+        {/* The count is the shown list's: the other is read only when it is asked for. */}
+        {shown && list.data ? words.counted(label, list.data.results.length) : label}
+      </button>
+    );
+  };
+
+  return (
+    <main className="flex min-h-0 w-full flex-1 gap-5 px-6 py-4">
+      <section aria-label={words.list} className="flex min-h-0 w-[300px] shrink-0 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-5 lg:w-[320px] xl:w-[360px] 2xl:w-[400px]">
+        <div role="group" aria-label={words.whose} className="flex gap-1 rounded-full bg-secondary p-1">
+          {tab("all", words.everyone)}
+          {tab("mine", words.yours)}
+        </div>
+        {list.data
+          ? list.data.results.length === 0
+            ? <p className="text-muted-foreground">{words.none}</p>
+            : (
+                <ul aria-label={whose === "all" ? words.everyone : words.yours} className="flex flex-col gap-2">
+                  {list.data.results.map(row => (
+                    <Row
+                      key={row.resultId}
+                      chosen={chosen?.resultId === row.resultId}
+                      name={row.patient.name}
+                      line={[row.test.name, resultedWhen(row.resultedAt, today)].join(" · ")}
+                      badges={<ReviewBadges row={row} />}
+                      action={words.open}
+                      actionLabel={words.openWho(row.test.name, row.patient.name)}
+                      onChoose={() => setChosen(row)}
+                    />
+                  ))}
+                </ul>
+              )
+          : !list.error && <p role="status" className="text-muted-foreground">{words.checking}</p>}
+        {list.data && list.data.restricted > 0 && <p className="text-sm text-secondary-foreground">{words.restricted(list.data.restricted)}</p>}
+        {list.error && (
+          <Alert variant="problem">
+            <AlertDescription>{words.readFailed(failureText(list.error))}</AlertDescription>
+            <Button variant="link" className="self-start" onClick={() => void list.refetch()}>{en.errors.tryAgain}</Button>
+          </Alert>
+        )}
+      </section>
+      {chosen
+        ? (
+            <ReviewPanel
+              key={chosen.resultId}
+              row={chosen}
+              pick={picks[chosen.resultId] ?? NO_REASON}
+              setPick={pick => setPicks(known => ({ ...known, [chosen.resultId]: pick }))}
+              onAnswered={() => void list.refetch()}
+            />
+          )
+        : (
+            <Shell>
+              <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
+                <h1 className="text-title font-bold">{words.nobodyChosen}</h1>
+                <p className="max-w-[460px] text-secondary-foreground">{words.nobodyChosenHelp}</p>
+              </div>
+            </Shell>
+          )}
+    </main>
+  );
+}
+
+/** What the list says of a result at a glance, by word: critical or not normal, corrected, and whether the patient is still here. */
+export function ReviewBadges({ row }: { row: ToReview }) {
+  return (
+    <>
+      {row.hasCritical
+        ? <Badge kind="now"><TriangleAlert aria-hidden="true" />{words.critical}</Badge>
+        : row.abnormal && <Badge kind="range"><CircleAlert aria-hidden="true" />{words.notNormal}</Badge>}
+      {row.correctionReason !== null && <Badge kind="desk">{words.corrected}</Badge>}
+      <Badge kind="desk">{row.visitOpen ? words.stillHere : words.goneHome}</Badge>
+    </>
+  );
+}

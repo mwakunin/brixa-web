@@ -1,12 +1,13 @@
 "use client";
 
 import { Clock, TriangleAlert } from "lucide-react";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import type { LabResult, Reason, Specimen, ToCollect, ToldDraft, ToldField } from "@/lib/lab";
 import type { Refused } from "@/lib/lab-press";
 
 import { Pressed } from "@/components/desk-panel";
+import { useWorking } from "@/components/facility-gate";
 import { FlagBadge } from "@/components/lab-result";
 import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -18,7 +19,7 @@ import { unwrap } from "@/lib/api/refusal";
 import { type WriteState } from "@/lib/api/repeat-safe";
 import { clockTime } from "@/lib/dates";
 import { documentFailureText, documentTab, openDocument } from "@/lib/documents";
-import { callDayShown, labRefusalText, valueWords, withDay } from "@/lib/lab";
+import { askedByWords, callDayShown, labRefusalText, valueWords, withDay } from "@/lib/lab";
 import { refusalSaid } from "@/lib/lab-press";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
@@ -40,6 +41,25 @@ export function WorkBadges({ work }: { work: Pick<ToCollect | Specimen, "urgency
       {work.urgency === "urgent" && <UrgentBadge />}
       {work.tests.some(test => test.unpaid) && <NotPaidBadge />}
     </>
+  );
+}
+
+/**
+ * A specimen's lab number, large, for the tube; who collected it and when,
+ * and who asked. `rejecting`: its number is not written on anything again.
+ */
+export function SpecimenLine({ specimen, rejecting = false }: { specimen: Specimen; rejecting?: boolean }) {
+  const { facility } = useWorking();
+  const kind = words.specimenTitle[specimen.specimenType];
+  const at = clockTime(new Date(specimen.collectedAt));
+  const collectedBy = specimen.collectedBy.membershipId === facility.membershipId ? words.collectedByYou(kind, at) : words.collectedBy(kind, specimen.collectedBy.name, at);
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+      <span className="text-sm text-muted-foreground">{rejecting ? words.labNumberShort : words.labNumber}</span>
+      <span className="text-name font-extrabold tracking-[0.02em]">{specimen.accessionNumber}</span>
+      <span className="text-secondary-foreground">{`${collectedBy} ${askedByWords(specimen.requestedBy)}.`}</span>
+      {specimen.urgency === "urgent" && <UrgentBadge />}
+    </div>
   );
 }
 
@@ -144,22 +164,32 @@ export function ToldForm({ told, problems, held, help, results, onChange }: {
   );
 }
 
+/** How a lab panel watches what it sends: a refusal is seen once `StepProblem` says it. */
+export const LAB_WATCH = { tellsRefusal: false };
+
 /**
  * What the last press met, beside the main button: no answer yet (Try
  * again), or a refusal in the API's words, naming the test it is about,
- * said once (`refusalSaid`).
+ * said once (`refusalSaid`), and marked said. One it keeps quiet stays for
+ * the other panel sending the same action.
  */
-export function StepProblem({ states, refused, unseen, title, after }: {
-  states: WriteState<unknown, unknown>[];
+export function StepProblem({ actions, refused, title, after }: {
+  /** What a press here sends, as `useRepeatSafe` gives it, watched with `tellsRefusal: false`. */
+  actions: { state: WriteState<unknown, unknown>; unseen: boolean; said: () => void }[];
   refused: Refused;
-  /** What a press came to was kept with no screen showing it, as the panel opened: refused while the lab was elsewhere. */
-  unseen: boolean;
   title: string;
   after?: string | null;
 }) {
+  const states = actions.map(action => action.state);
   // As things were when the panel opened, to tell a refusal seen before from one that comes now.
-  const [opened] = useState(() => ({ states, refused, unseen }));
-  if (states.some(state => state.kind === "no_answer")) {
+  const [opened] = useState(() => ({ states, refused, unseen: actions.map(action => action.unseen) }));
+  const noAnswer = states.some(state => state.kind === "no_answer");
+  const shown = noAnswer ? null : refusalSaid({ states, refused }, opened);
+  const said = shown ? actions[shown.at]?.said : undefined;
+  useEffect(() => {
+    said?.();
+  }, [said]);
+  if (noAnswer) {
     return (
       <Alert variant="problem">
         <AlertTitle>{en.writes.noAnswerTitle}</AlertTitle>
@@ -167,7 +197,6 @@ export function StepProblem({ states, refused, unseen, title, after }: {
       </Alert>
     );
   }
-  const shown = refusalSaid({ states, refused }, opened);
   if (!shown)
     return null;
   const named = { enter: words.testNotSaved, release: words.testNotReleased, verify: words.testNotVerified };

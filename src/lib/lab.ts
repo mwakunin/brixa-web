@@ -2,6 +2,7 @@ import type { paths } from "@/lib/api/schema";
 
 import { ApiError, failureText } from "@/lib/api/refusal";
 import { businessDate, clockTime, dayWithin, printedDate } from "@/lib/dates";
+import { reasonLine } from "@/lib/reasons";
 import { mayBeThousands, tooManyDigits } from "@/lib/typed-number";
 import { en } from "@/strings/en";
 
@@ -21,6 +22,10 @@ export type Acted = paths["/lab-results/{id}/release"]["post"]["responses"][200]
 export type EnterBody = NonNullable<paths["/specimens/{id}/results"]["post"]["requestBody"]>["content"]["application/json"];
 export type Told = NonNullable<NonNullable<paths["/lab-results/{id}/release"]["post"]["requestBody"]>["content"]["application/json"]["told"]>;
 export type SpecimenType = ToCollect["specimenType"];
+/** Why a specimen cannot be tested. */
+export type Rejection = NonNullable<Specimen["rejectionReason"]>;
+/** A specimen rejected (`POST /specimens/{id}/reject`): what is sent. */
+export type RejectBody = NonNullable<paths["/specimens/{id}/reject"]["post"]["requestBody"]>["content"]["application/json"];
 export type Flag = NonNullable<LabResult["values"][number]["flag"]>;
 
 const words = en.lab;
@@ -265,6 +270,18 @@ export function askedByWords(requestedBy: ToCollect["requestedBy"]): string {
   if (requestedBy === null)
     return words.askedBySelf;
   return requestedBy.facility ? words.askedByOutside(requestedBy.name, requestedBy.facility) : words.askedBy(requestedBy.name);
+}
+
+/** Whom to ask when the patient cannot be reached to give a sample again: the clinician who asked, if one of ours, a nurse or the front desk. */
+export function reachWords(requestedBy: ToCollect["requestedBy"]): string {
+  return requestedBy && !requestedBy.facility ? words.reachAsk(requestedBy.name) : words.reachAskDesk;
+}
+
+/** Why a specimen was rejected, in words: the reason, with what was added, or for Something else what was typed alone. */
+export function rejectedWhy({ rejectionReason, rejectionNote }: Pick<Specimen, "rejectionReason" | "rejectionNote">): string {
+  if (rejectionReason === null)
+    return "";
+  return reasonLine({ code: rejectionReason, note: rejectionNote ?? "" }, "other", code => words.rejections[code]);
 }
 
 /** The main button, by how many results it releases. */

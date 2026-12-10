@@ -12,6 +12,7 @@ function visit(overrides: Partial<Visit>): Visit {
     status: "closed",
     startedAt: "2026-03-03T06:10:00.000Z",
     endedAt: "2026-03-03T12:00:00.000Z",
+    closedHow: null,
     cancelReason: null,
     parentEncounterId: null,
     queue: null,

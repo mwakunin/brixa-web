@@ -24,6 +24,23 @@ export function withRecorded(known: Consultation, answered: Order, itemId: strin
   return { ...known, orders: replaced(known.orders, answered.id, recorded) };
 }
 
+/**
+ * A test or a prescription cancelled. The answer names the whole order:
+ * what it cancelled is put in, and nothing a newer read has moved on, such
+ * as a medicine given meanwhile, is undone.
+ */
+export function withCancelled(known: Consultation, answered: Order): Consultation {
+  const cancelled = (order: Order): Order => ({
+    ...order,
+    prescription: order.prescription && { ...order.prescription, voided: order.prescription.voided || answered.prescription?.voided === true },
+    items: order.items.map((item) => {
+      const now = answered.items.find(one => one.id === item.id);
+      return item.status === "ordered" && now?.status === "cancelled" ? now : item;
+    }),
+  });
+  return { ...known, orders: replaced(known.orders, answered.id, cancelled) };
+}
+
 /** The doctor's draft as saved: the newest words, by the API's time. One signed since stays signed. */
 export function withNote(known: Consultation, saved: Note): Consultation {
   if (!known.notes.some(note => note.id === saved.id))
