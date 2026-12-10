@@ -1471,6 +1471,13 @@ const waiversFlow: Flow = {
         offset += visits.length;
       }
     };
+    // One of the made-up visit's waivers, as the API keeps it now.
+    const waiverNow = async (id: string) => {
+      const answered = await cashier.get(`${API_URL}/adjustments?encounterId=${visitId}`, { headers: { "x-facility-id": facilityId } });
+      expect("reading the visit's waivers", answered.status(), 200);
+      const { adjustments } = await answered.json() as { adjustments: { id: string; status: string; rejectionReason: string | null; rejectionNote: string | null }[] };
+      return adjustments.find(adjustment => adjustment.id === id);
+    };
 
     await step("the front desk sends a made-up patient to the lab, and the cashier bills the test and asks for two waivers on it", async () => {
       await apiSignIn(clerk, seeded("frontdesk"), SEED_PASSWORD);
@@ -1539,9 +1546,21 @@ const waiversFlow: Flow = {
       await page.getByRole("region", { name: /^Waiting for you/ }).getByRole("button", { name: new RegExp(`^${name}.*KES 50$`) }).click();
       expect("the address", new URL(page.url()).search, `?waiver=${waivers[1].id}`);
       await page.locator("dt", { hasText: "Why" }).locator("xpath=following-sibling::dd").filter({ hasText: "Flows: to reject" }).waitFor();
+      // Rejected without a reason, the screen asks for one and sends nothing.
+      await page.getByRole("button", { name: "Reject the waiver" }).click();
+      await page.getByText("Choose why you reject it.").waitFor();
+      expect("the waiver still waiting, nothing sent", (await waiverNow(waivers[1].id))?.status, "pending");
+      // Other needs words typed.
+      await page.getByRole("button", { name: "Other", exact: true }).click();
+      await page.getByRole("button", { name: "Reject the waiver" }).click();
+      await page.getByText("Say why, for Other.").waitFor();
+      await page.getByRole("button", { name: "Talk to me first" }).click();
+      await page.getByLabel("Anything to add (needed for Other)").fill("Flows: come and see me");
       await page.getByRole("button", { name: "Reject the waiver" }).click();
       await page.getByRole("status").filter({ hasText: /^Rejected: what is unpaid on INV-\S+ stays due/ }).waitFor();
       expect("what the API says is due, the waiver rejected", await dueOnVisit(), 20_000);
+      const rejected = await waiverNow(waivers[1].id);
+      expect("why the API keeps it rejected", [rejected?.rejectionReason, rejected?.rejectionNote], ["talk_first", "Flows: come and see me"]);
     });
 
     await step("the waivers left waiting are withdrawn, and what the visit owes is paid, or the visit cancelled if never billed, so no list keeps a made-up patient", async () => {

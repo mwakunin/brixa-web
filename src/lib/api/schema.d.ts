@@ -153,6 +153,11 @@ export interface paths {
                                 /** Format: uuid */
                                 membershipId: string;
                                 roles: ("facility_admin" | "auditor" | "records_clerk" | "doctor" | "clinical_officer" | "nurse" | "ward_nurse" | "lab_tech" | "lab_supervisor" | "pharmacist" | "pharm_tech" | "storekeeper" | "cashier" | "billing_clerk" | "claims_officer" | "finance_manager")[];
+                                standingIn: {
+                                    /** @enum {string} */
+                                    forRole: "finance_manager" | "facility_admin";
+                                    endsOn: string;
+                                }[];
                             }[];
                         };
                     };
@@ -264,7 +269,8 @@ export interface paths {
                          *       "outpatientPrefix": "OP",
                          *       "inpatientPrefix": "IP",
                          *       "nextOutpatientNumber": 1,
-                         *       "nextInpatientNumber": 1
+                         *       "nextInpatientNumber": 1,
+                         *       "paperNumberPrefix": "PO"
                          *     }
                          */
                         numbering?: {
@@ -276,6 +282,8 @@ export interface paths {
                             nextOutpatientNumber?: number;
                             /** @default 1 */
                             nextInpatientNumber?: number;
+                            /** @default PO */
+                            paperNumberPrefix?: string;
                         };
                         admin: {
                             name: string;
@@ -1333,12 +1341,18 @@ export interface paths {
                             /** Format: uuid */
                             membershipId: string;
                             roles: ("facility_admin" | "auditor" | "records_clerk" | "doctor" | "clinical_officer" | "nurse" | "ward_nurse" | "lab_tech" | "lab_supervisor" | "pharmacist" | "pharm_tech" | "storekeeper" | "cashier" | "billing_clerk" | "claims_officer" | "finance_manager")[];
+                            standingIn: {
+                                /** @enum {string} */
+                                forRole: "finance_manager" | "facility_admin";
+                                endsOn: string;
+                            }[];
                             kmhfrCode: string;
                             kephLevel: number;
                             county: string | null;
                             phone: string | null;
                             address: string | null;
                             smsSenderId: string | null;
+                            paperNumberPrefix: string;
                         };
                     };
                 };
@@ -1434,12 +1448,18 @@ export interface paths {
                             /** Format: uuid */
                             membershipId: string;
                             roles: ("facility_admin" | "auditor" | "records_clerk" | "doctor" | "clinical_officer" | "nurse" | "ward_nurse" | "lab_tech" | "lab_supervisor" | "pharmacist" | "pharm_tech" | "storekeeper" | "cashier" | "billing_clerk" | "claims_officer" | "finance_manager")[];
+                            standingIn: {
+                                /** @enum {string} */
+                                forRole: "finance_manager" | "facility_admin";
+                                endsOn: string;
+                            }[];
                             kmhfrCode: string;
                             kephLevel: number;
                             county: string | null;
                             phone: string | null;
                             address: string | null;
                             smsSenderId: string | null;
+                            paperNumberPrefix: string;
                         };
                     };
                 };
@@ -1990,7 +2010,7 @@ export interface paths {
                                 name: string;
                                 email: string;
                                 roles: ("facility_admin" | "auditor" | "records_clerk" | "doctor" | "clinical_officer" | "nurse" | "ward_nurse" | "lab_tech" | "lab_supervisor" | "pharmacist" | "pharm_tech" | "storekeeper" | "cashier" | "billing_clerk" | "claims_officer" | "finance_manager")[];
-                                sensitiveCategories: ("hiv" | "mental_health" | "gbv")[];
+                                sensitiveCategories: ("hiv" | "mental_health" | "gbv" | "reproductive_health")[];
                                 licence: {
                                     /** @enum {string} */
                                     profession: "medical_practitioner" | "clinical_officer" | "nurse" | "laboratory" | "pharmacy";
@@ -2001,6 +2021,100 @@ export interface paths {
                                     /** @enum {string} */
                                     state: "valid" | "expiring" | "expired";
                                 } | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/staff/names": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every member's name, to choose a checker or a witness
+         * @description Every active member here, by name, with their membership's id: for any member to name who checked a delivery or witnessed a controlled drug. Names only, so not audited.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description By name */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            staff: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
                             }[];
                         };
                     };
@@ -2104,7 +2218,7 @@ export interface paths {
                             name: string;
                             email: string;
                             roles: ("facility_admin" | "auditor" | "records_clerk" | "doctor" | "clinical_officer" | "nurse" | "ward_nurse" | "lab_tech" | "lab_supervisor" | "pharmacist" | "pharm_tech" | "storekeeper" | "cashier" | "billing_clerk" | "claims_officer" | "finance_manager")[];
-                            sensitiveCategories: ("hiv" | "mental_health" | "gbv")[];
+                            sensitiveCategories: ("hiv" | "mental_health" | "gbv" | "reproductive_health")[];
                             licence: {
                                 /** @enum {string} */
                                 profession: "medical_practitioner" | "clinical_officer" | "nurse" | "laboratory" | "pharmacy";
@@ -2272,7 +2386,7 @@ export interface paths {
                             name: string;
                             email: string;
                             roles: ("facility_admin" | "auditor" | "records_clerk" | "doctor" | "clinical_officer" | "nurse" | "ward_nurse" | "lab_tech" | "lab_supervisor" | "pharmacist" | "pharm_tech" | "storekeeper" | "cashier" | "billing_clerk" | "claims_officer" | "finance_manager")[];
-                            sensitiveCategories: ("hiv" | "mental_health" | "gbv")[];
+                            sensitiveCategories: ("hiv" | "mental_health" | "gbv" | "reproductive_health")[];
                             licence: {
                                 /** @enum {string} */
                                 profession: "medical_practitioner" | "clinical_officer" | "nurse" | "laboratory" | "pharmacy";
@@ -2555,7 +2669,7 @@ export interface paths {
             requestBody: {
                 content: {
                     "application/json": {
-                        categories: ("hiv" | "mental_health" | "gbv")[];
+                        categories: ("hiv" | "mental_health" | "gbv" | "reproductive_health")[];
                     };
                 };
             };
@@ -2569,7 +2683,7 @@ export interface paths {
                         "application/json": {
                             /** Format: uuid */
                             id: string;
-                            sensitiveCategories: ("hiv" | "mental_health" | "gbv")[];
+                            sensitiveCategories: ("hiv" | "mental_health" | "gbv" | "reproductive_health")[];
                         };
                     };
                 };
@@ -2667,6 +2781,385 @@ export interface paths {
             };
         };
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stand-ins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Who stands in, and for whom
+         * @description The latest named first, 200 at most, each upcoming, current or ended.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Stand-ins */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            standIns: components["schemas"]["StandIn"][];
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Name a stand-in
+         * @description Someone to decide, from `startsOn` to `endsOn` (at most 31 days, starting today or later), everything a finance manager or the facility admin decides in Approvals: waivers, credit notes, write-offs and their reversals, refunds, payment reversals, price changes, stock adjustments and break-glass reviews. Never their own request. Not oneself, nor someone who holds the role already.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            /** @description Who, for whom, and when */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        membershipId: string;
+                        /** @enum {string} */
+                        forRole: "finance_manager" | "facility_admin";
+                        /** Format: date */
+                        startsOn: string;
+                        /** Format: date */
+                        endsOn: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Named */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StandIn"];
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not possible as asked; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            code: string;
+                        };
+                    };
+                };
+                /** @description Invalid request */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "membershipId"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         },
+                             *         {
+                             *           "code": "invalid_value",
+                             *           "path": [
+                             *             "forRole"
+                             *           ],
+                             *           "message": "Invalid option: expected one of \"finance_manager\"|\"facility_admin\""
+                             *         },
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "startsOn"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         },
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "endsOn"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stand-ins/{id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End a stand-in early
+         * @description From now: what they decided stands.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Ended */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["StandIn"];
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Already ended; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            code: string;
+                        };
+                    };
+                };
+                /** @description Not a stand-in id */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "id"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -2810,7 +3303,7 @@ export interface paths {
         };
         /**
          * Find a patient
-         * @description At most 20 matches, in name order. Each search is audited and rate limited per person.
+         * @description At most 20 matches, in name order. Each search is audited and rate limited per person. A record marked as the same person as another is still found, saying which is kept (`sameAs`).
          */
         get: {
             parameters: {
@@ -2847,7 +3340,15 @@ export interface paths {
                                 sex: "male" | "female" | "intersex" | null;
                                 dateOfBirth: string;
                                 age: number;
+                                dobIsEstimated: boolean;
                                 phone: string | null;
+                                residence: string | null;
+                                /** @description Registered twice: this record is marked as the same person as the one kept. Open that one; no new visit or booking starts on this. */
+                                sameAs: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    opNumber: string | null;
+                                } | null;
                                 /** @description The identity document added most recently; of several added together, as at one registration, the first of national ID, passport, birth certificate, alien ID and refugee ID. An SHA or registry number does not count. */
                                 idDocument: {
                                     /** @enum {string} */
@@ -2953,7 +3454,7 @@ export interface paths {
         put?: never;
         /**
          * Register a patient
-         * @description Issues the OP number. If the patient looks like one already on file (same ID number, same name and phone, or same names and date of birth), answers 409 with the candidates: open the existing record, or send again with `confirmNotDuplicate` if this is someone else.
+         * @description Issues the OP number, unless a `paperNumber` was given on paper during a blackout, which becomes it (`paper_number_taken` if another patient has it). If the patient looks like one already on file (same ID number, same name and phone, or same names and date of birth), answers 409 with the candidates: open the existing record, or send again with `confirmNotDuplicate` if this is someone else.
          */
         post: {
             parameters: {
@@ -2992,6 +3493,9 @@ export interface paths {
                         noIdReason?: "none_held" | "not_carried" | "unidentified";
                         /** @default false */
                         unidentified?: boolean;
+                        residence?: string;
+                        /** @description The number given on paper while the system was down, from the facility's pre-printed series (`paperNumberPrefix` on `GET /facility`, PO0001 onwards), as typed: `po 12` is `PO0012`. It becomes the patient's OP number and none is issued. Each is accepted once. */
+                        paperNumber?: string;
                         /**
                          * @description At most three at registration; add more afterwards with `POST /patients/{id}/contacts`.
                          * @default []
@@ -3028,15 +3532,25 @@ export interface paths {
                             sex: "male" | "female" | "intersex" | null;
                             dateOfBirth: string;
                             age: number;
-                            phone: string | null;
                             dobIsEstimated: boolean;
+                            phone: string | null;
+                            residence: string | null;
+                            /** @description Registered twice: this record is marked as the same person as the one kept. Open that one; no new visit or booking starts on this. */
+                            sameAs: {
+                                /** Format: uuid */
+                                id: string;
+                                opNumber: string | null;
+                            } | null;
                             /** @enum {string|null} */
-                            noPhoneReason: "no_phone" | "unidentified" | null;
+                            noPhoneReason: "no_phone" | "unidentified" | "not_recorded" | null;
                             /** @enum {string|null} */
-                            noIdReason: "none_held" | "not_carried" | "unidentified" | null;
+                            noIdReason: "none_held" | "not_carried" | "unidentified" | "not_recorded" | null;
                             unidentified: boolean;
                             smsReminders: boolean | null;
+                            /** @enum {string|null} */
+                            recordLock: "staff" | "relative" | "known_person" | null;
                             registeredAt: string;
+                            importedAt: string | null;
                             numbers: {
                                 /** @enum {string} */
                                 kind: "outpatient" | "inpatient";
@@ -3109,7 +3623,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Possibly already registered, or an Idempotency-Key already used for another request; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                /** @description Possibly already registered, a paper number another patient has, or an Idempotency-Key already used for another request; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -3130,7 +3644,15 @@ export interface paths {
                                 sex: "male" | "female" | "intersex" | null;
                                 dateOfBirth: string;
                                 age: number;
+                                dobIsEstimated: boolean;
                                 phone: string | null;
+                                residence: string | null;
+                                /** @description Registered twice: this record is marked as the same person as the one kept. Open that one; no new visit or booking starts on this. */
+                                sameAs: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    opNumber: string | null;
+                                } | null;
                                 /** @description The identity document added most recently; of several added together, as at one registration, the first of national ID, passport, birth certificate, alien ID and refugee ID. An SHA or registry number does not count. */
                                 idDocument: {
                                     /** @enum {string} */
@@ -3142,11 +3664,15 @@ export interface paths {
                         } | {
                             message: string;
                             /** @enum {string} */
+                            code: "paper_number_taken";
+                        } | {
+                            message: string;
+                            /** @enum {string} */
                             code: "idempotency_key_reused";
                         };
                     };
                 };
-                /** @description Missing or invalid details */
+                /** @description Missing or invalid details, or not a paper number */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -3202,6 +3728,533 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patients/import/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check the paper register's patient list before loading it
+         * @description Each row as it would be loaded, with every problem in the file and rows that are probably the same person, writing nothing. The header is `name,sex,age,seen_on,phone,op_number,residence`, at most 10,000 rows. `name` is split by word, given name first and family name last; `sex` is M, F or I; `age` is whole years on `seen_on` (written 2024-03-31), which make an estimated date of birth; `phone` and `residence` may be empty. An `op_number` written as the facility's series writes them (`op 1234` for `OP1234`) is stored that way and the series continues above the highest; any other is kept as written, in capitals; an empty one is given the series' next. An OP number on two rows, or already a patient's, is a problem. Every imported patient's ID, and any missing phone, is `not_recorded`. The list is loaded once: after it, both answer `already_imported`.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            /** @description The list */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        csv: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Row by row */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            rows: {
+                                row: number;
+                                givenName: string | null;
+                                middleNames: string | null;
+                                familyName: string | null;
+                                /** @enum {string|null} */
+                                sex: "male" | "female" | "intersex" | null;
+                                dateOfBirth: string | null;
+                                phone: string | null;
+                                opNumber: string | null;
+                                opNumberKept: boolean;
+                                residence: string | null;
+                                warnings: string[];
+                                problems: string[];
+                            }[];
+                            nextOpNumber: string;
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not a file this reads, the list already loaded, or an Idempotency-Key already used for another request; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "unreadable" | "has_problems" | "changed_meanwhile" | "already_imported";
+                            rows?: {
+                                row: number;
+                                givenName: string | null;
+                                middleNames: string | null;
+                                familyName: string | null;
+                                /** @enum {string|null} */
+                                sex: "male" | "female" | "intersex" | null;
+                                dateOfBirth: string | null;
+                                phone: string | null;
+                                opNumber: string | null;
+                                opNumberKept: boolean;
+                                residence: string | null;
+                                warnings: string[];
+                                problems: string[];
+                            }[];
+                        } | {
+                            message: string;
+                            /** @enum {string} */
+                            code: "idempotency_key_reused";
+                        };
+                    };
+                };
+                /** @description No file */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "csv"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patients/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Load the paper register's patient list
+         * @description Whole or not at all: one row with a problem refuses the file, listing every such row. Each row becomes a patient marked `importedAt`; rows that are probably the same person are loaded, for the desk to mark once seen. One audit entry counts them, naming nobody. The header is `name,sex,age,seen_on,phone,op_number,residence`, at most 10,000 rows. `name` is split by word, given name first and family name last; `sex` is M, F or I; `age` is whole years on `seen_on` (written 2024-03-31), which make an estimated date of birth; `phone` and `residence` may be empty. An `op_number` written as the facility's series writes them (`op 1234` for `OP1234`) is stored that way and the series continues above the highest; any other is kept as written, in capitals; an empty one is given the series' next. An OP number on two rows, or already a patient's, is a problem. Every imported patient's ID, and any missing phone, is `not_recorded`. The list is loaded once: after it, both answer `already_imported`.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            /** @description The list */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        csv: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Loaded */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            imported: number;
+                            numbersKept: number;
+                            numbersIssued: number;
+                            nextOpNumber: string;
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not loaded, or an Idempotency-Key already used for another request; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "unreadable" | "has_problems" | "changed_meanwhile" | "already_imported";
+                            rows?: {
+                                row: number;
+                                givenName: string | null;
+                                middleNames: string | null;
+                                familyName: string | null;
+                                /** @enum {string|null} */
+                                sex: "male" | "female" | "intersex" | null;
+                                dateOfBirth: string | null;
+                                phone: string | null;
+                                opNumber: string | null;
+                                opNumberKept: boolean;
+                                residence: string | null;
+                                warnings: string[];
+                                problems: string[];
+                            }[];
+                        } | {
+                            message: string;
+                            /** @enum {string} */
+                            code: "idempotency_key_reused";
+                        };
+                    };
+                };
+                /** @description No file */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "csv"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patients/same-person": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Records marked as the same person as another
+         * @description Oldest mark first, 50 at a time: each marked record, the one kept, who marked it and when. For the facility admin, who joins them; audited.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    offset?: number | null;
+                };
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The marks */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            marks: {
+                                patient: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    opNumber: string | null;
+                                    givenName: string;
+                                    middleNames: string | null;
+                                    familyName: string;
+                                    /** @enum {string|null} */
+                                    sex: "male" | "female" | "intersex" | null;
+                                    dateOfBirth: string;
+                                    age: number;
+                                    dobIsEstimated: boolean;
+                                    phone: string | null;
+                                    residence: string | null;
+                                    /** @description Registered twice: this record is marked as the same person as the one kept. Open that one; no new visit or booking starts on this. */
+                                    sameAs: {
+                                        /** Format: uuid */
+                                        id: string;
+                                        opNumber: string | null;
+                                    } | null;
+                                    /** @description The identity document added most recently; of several added together, as at one registration, the first of national ID, passport, birth certificate, alien ID and refugee ID. An SHA or registry number does not count. */
+                                    idDocument: {
+                                        /** @enum {string} */
+                                        type: "national_id" | "passport" | "birth_certificate" | "alien_id" | "refugee_id";
+                                        value: string;
+                                    } | null;
+                                };
+                                kept: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    opNumber: string | null;
+                                    givenName: string;
+                                    middleNames: string | null;
+                                    familyName: string;
+                                    /** @enum {string|null} */
+                                    sex: "male" | "female" | "intersex" | null;
+                                    dateOfBirth: string;
+                                    age: number;
+                                    dobIsEstimated: boolean;
+                                    phone: string | null;
+                                    residence: string | null;
+                                    /** @description Registered twice: this record is marked as the same person as the one kept. Open that one; no new visit or booking starts on this. */
+                                    sameAs: {
+                                        /** Format: uuid */
+                                        id: string;
+                                        opNumber: string | null;
+                                    } | null;
+                                    /** @description The identity document added most recently; of several added together, as at one registration, the first of national ID, passport, birth certificate, alien ID and refugee ID. An SHA or registry number does not count. */
+                                    idDocument: {
+                                        /** @enum {string} */
+                                        type: "national_id" | "passport" | "birth_certificate" | "alien_id" | "refugee_id";
+                                        value: string;
+                                    } | null;
+                                };
+                                markedAt: string;
+                                markedBy: string;
+                            }[];
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Invalid offset */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "fieldName"
+                             *           ],
+                             *           "message": "Expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/patients/{id}": {
         parameters: {
             query?: never;
@@ -3245,15 +4298,25 @@ export interface paths {
                             sex: "male" | "female" | "intersex" | null;
                             dateOfBirth: string;
                             age: number;
-                            phone: string | null;
                             dobIsEstimated: boolean;
+                            phone: string | null;
+                            residence: string | null;
+                            /** @description Registered twice: this record is marked as the same person as the one kept. Open that one; no new visit or booking starts on this. */
+                            sameAs: {
+                                /** Format: uuid */
+                                id: string;
+                                opNumber: string | null;
+                            } | null;
                             /** @enum {string|null} */
-                            noPhoneReason: "no_phone" | "unidentified" | null;
+                            noPhoneReason: "no_phone" | "unidentified" | "not_recorded" | null;
                             /** @enum {string|null} */
-                            noIdReason: "none_held" | "not_carried" | "unidentified" | null;
+                            noIdReason: "none_held" | "not_carried" | "unidentified" | "not_recorded" | null;
                             unidentified: boolean;
                             smsReminders: boolean | null;
+                            /** @enum {string|null} */
+                            recordLock: "staff" | "relative" | "known_person" | null;
                             registeredAt: string;
+                            importedAt: string | null;
                             numbers: {
                                 /** @enum {string} */
                                 kind: "outpatient" | "inpatient";
@@ -3404,6 +4467,7 @@ export interface paths {
                         noIdReason?: "none_held" | "not_carried" | "unidentified" | null;
                         /** @enum {boolean} */
                         unidentified?: false;
+                        residence?: string | null;
                     };
                 };
             };
@@ -3424,15 +4488,25 @@ export interface paths {
                             sex: "male" | "female" | "intersex" | null;
                             dateOfBirth: string;
                             age: number;
-                            phone: string | null;
                             dobIsEstimated: boolean;
+                            phone: string | null;
+                            residence: string | null;
+                            /** @description Registered twice: this record is marked as the same person as the one kept. Open that one; no new visit or booking starts on this. */
+                            sameAs: {
+                                /** Format: uuid */
+                                id: string;
+                                opNumber: string | null;
+                            } | null;
                             /** @enum {string|null} */
-                            noPhoneReason: "no_phone" | "unidentified" | null;
+                            noPhoneReason: "no_phone" | "unidentified" | "not_recorded" | null;
                             /** @enum {string|null} */
-                            noIdReason: "none_held" | "not_carried" | "unidentified" | null;
+                            noIdReason: "none_held" | "not_carried" | "unidentified" | "not_recorded" | null;
                             unidentified: boolean;
                             smsReminders: boolean | null;
+                            /** @enum {string|null} */
+                            recordLock: "staff" | "relative" | "known_person" | null;
                             registeredAt: string;
+                            importedAt: string | null;
                             numbers: {
                                 /** @enum {string} */
                                 kind: "outpatient" | "inpatient";
@@ -3610,15 +4684,25 @@ export interface paths {
                             sex: "male" | "female" | "intersex" | null;
                             dateOfBirth: string;
                             age: number;
-                            phone: string | null;
                             dobIsEstimated: boolean;
+                            phone: string | null;
+                            residence: string | null;
+                            /** @description Registered twice: this record is marked as the same person as the one kept. Open that one; no new visit or booking starts on this. */
+                            sameAs: {
+                                /** Format: uuid */
+                                id: string;
+                                opNumber: string | null;
+                            } | null;
                             /** @enum {string|null} */
-                            noPhoneReason: "no_phone" | "unidentified" | null;
+                            noPhoneReason: "no_phone" | "unidentified" | "not_recorded" | null;
                             /** @enum {string|null} */
-                            noIdReason: "none_held" | "not_carried" | "unidentified" | null;
+                            noIdReason: "none_held" | "not_carried" | "unidentified" | "not_recorded" | null;
                             unidentified: boolean;
                             smsReminders: boolean | null;
+                            /** @enum {string|null} */
+                            recordLock: "staff" | "relative" | "known_person" | null;
                             registeredAt: string;
+                            importedAt: string | null;
                             numbers: {
                                 /** @enum {string} */
                                 kind: "outpatient" | "inpatient";
@@ -3712,7 +4796,15 @@ export interface paths {
                                 sex: "male" | "female" | "intersex" | null;
                                 dateOfBirth: string;
                                 age: number;
+                                dobIsEstimated: boolean;
                                 phone: string | null;
+                                residence: string | null;
+                                /** @description Registered twice: this record is marked as the same person as the one kept. Open that one; no new visit or booking starts on this. */
+                                sameAs: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    opNumber: string | null;
+                                } | null;
                                 /** @description The identity document added most recently; of several added together, as at one registration, the first of national ID, passport, birth certificate, alien ID and refugee ID. An SHA or registry number does not count. */
                                 idDocument: {
                                     /** @enum {string} */
@@ -3836,15 +4928,25 @@ export interface paths {
                             sex: "male" | "female" | "intersex" | null;
                             dateOfBirth: string;
                             age: number;
-                            phone: string | null;
                             dobIsEstimated: boolean;
+                            phone: string | null;
+                            residence: string | null;
+                            /** @description Registered twice: this record is marked as the same person as the one kept. Open that one; no new visit or booking starts on this. */
+                            sameAs: {
+                                /** Format: uuid */
+                                id: string;
+                                opNumber: string | null;
+                            } | null;
                             /** @enum {string|null} */
-                            noPhoneReason: "no_phone" | "unidentified" | null;
+                            noPhoneReason: "no_phone" | "unidentified" | "not_recorded" | null;
                             /** @enum {string|null} */
-                            noIdReason: "none_held" | "not_carried" | "unidentified" | null;
+                            noIdReason: "none_held" | "not_carried" | "unidentified" | "not_recorded" | null;
                             unidentified: boolean;
                             smsReminders: boolean | null;
+                            /** @enum {string|null} */
+                            recordLock: "staff" | "relative" | "known_person" | null;
                             registeredAt: string;
+                            importedAt: string | null;
                             numbers: {
                                 /** @enum {string} */
                                 kind: "outpatient" | "inpatient";
@@ -4036,15 +5138,25 @@ export interface paths {
                             sex: "male" | "female" | "intersex" | null;
                             dateOfBirth: string;
                             age: number;
-                            phone: string | null;
                             dobIsEstimated: boolean;
+                            phone: string | null;
+                            residence: string | null;
+                            /** @description Registered twice: this record is marked as the same person as the one kept. Open that one; no new visit or booking starts on this. */
+                            sameAs: {
+                                /** Format: uuid */
+                                id: string;
+                                opNumber: string | null;
+                            } | null;
                             /** @enum {string|null} */
-                            noPhoneReason: "no_phone" | "unidentified" | null;
+                            noPhoneReason: "no_phone" | "unidentified" | "not_recorded" | null;
                             /** @enum {string|null} */
-                            noIdReason: "none_held" | "not_carried" | "unidentified" | null;
+                            noIdReason: "none_held" | "not_carried" | "unidentified" | "not_recorded" | null;
                             unidentified: boolean;
                             smsReminders: boolean | null;
+                            /** @enum {string|null} */
+                            recordLock: "staff" | "relative" | "known_person" | null;
                             registeredAt: string;
+                            importedAt: string | null;
                             numbers: {
                                 /** @enum {string} */
                                 kind: "outpatient" | "inpatient";
@@ -4166,6 +5278,372 @@ export interface paths {
         };
         trace?: never;
     };
+    "/patients/{id}/same-person": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark two records as one person registered twice
+         * @description The older record is kept, whichever the clerk starts from, and the other is marked as the same person as it. Searches still find the marked one, saying which is kept; no new visit or booking starts on it (`same_person`), while a visit already open carries on. A record already marked stands for the one kept, and records marked as the same person as the one now marked move along to it. Joining the two comes later. By the roles that register patients; audited.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            /** @description The other record */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /**
+                         * Format: uuid
+                         * @description The other record: the older of the two is kept, whichever this is
+                         */
+                        otherPatientId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Marked */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            kept: {
+                                /** Format: uuid */
+                                id: string;
+                                opNumber: string | null;
+                            };
+                            marked: {
+                                /** Format: uuid */
+                                id: string;
+                                opNumber: string | null;
+                            };
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Already marked as the same person, or an Idempotency-Key already used for another request; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "already_same";
+                        } | {
+                            message: string;
+                            /** @enum {string} */
+                            code: "idempotency_key_reused";
+                        };
+                    };
+                };
+                /** @description Not another record */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "otherPatientId"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patients/{id}/same-person/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo a mark made in error
+         * @description The record is no longer the same person as the one kept. Records that moved along to the kept record when this one was marked stay with it. By the roles that register patients, with the reason; audited.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            /** @description Why */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description Why the two are not the same person after all */
+                        reason: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Undone */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            givenName: string;
+                            middleNames: string | null;
+                            familyName: string;
+                            /** @enum {string|null} */
+                            sex: "male" | "female" | "intersex" | null;
+                            dateOfBirth: string;
+                            age: number;
+                            dobIsEstimated: boolean;
+                            phone: string | null;
+                            residence: string | null;
+                            /** @description Registered twice: this record is marked as the same person as the one kept. Open that one; no new visit or booking starts on this. */
+                            sameAs: {
+                                /** Format: uuid */
+                                id: string;
+                                opNumber: string | null;
+                            } | null;
+                            /** @enum {string|null} */
+                            noPhoneReason: "no_phone" | "unidentified" | "not_recorded" | null;
+                            /** @enum {string|null} */
+                            noIdReason: "none_held" | "not_carried" | "unidentified" | "not_recorded" | null;
+                            unidentified: boolean;
+                            smsReminders: boolean | null;
+                            /** @enum {string|null} */
+                            recordLock: "staff" | "relative" | "known_person" | null;
+                            registeredAt: string;
+                            importedAt: string | null;
+                            numbers: {
+                                /** @enum {string} */
+                                kind: "outpatient" | "inpatient";
+                                number: string;
+                                issuedAt: string;
+                            }[];
+                            identifiers: {
+                                /** @enum {string} */
+                                type: "national_id" | "passport" | "birth_certificate" | "alien_id" | "refugee_id" | "sha_number" | "client_registry_id" | "other";
+                                value: string;
+                                addedAt: string;
+                            }[];
+                            contacts: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                relationship: string | null;
+                                phone: string | null;
+                                idDocument: {
+                                    /** @enum {string} */
+                                    type: "national_id" | "passport" | "birth_certificate" | "alien_id" | "refugee_id";
+                                    value: string;
+                                } | null;
+                                addedAt: string;
+                            }[];
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not marked, or an Idempotency-Key already used for another request; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "not_marked";
+                        } | {
+                            message: string;
+                            /** @enum {string} */
+                            code: "idempotency_key_reused";
+                        };
+                    };
+                };
+                /** @description No reason */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "reason"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/encounters": {
         parameters: {
             query?: never;
@@ -4212,6 +5690,11 @@ export interface paths {
                                 status: "open" | "closed" | "cancelled";
                                 startedAt: string;
                                 endedAt: string | null;
+                                /**
+                                 * @description How a closed visit closed: by a member of staff, by itself once nothing was pending, as the patient left without being seen, or by itself (`auto_closed`: 24 hours after it opened with nothing left to do, or as the patient began a new visit on a later day). Null unless closed.
+                                 * @enum {string|null}
+                                 */
+                                closedHow: "by_staff" | "finished" | "left_unseen" | "auto_closed" | null;
                                 cancelReason: string | null;
                                 /** Format: uuid */
                                 parentEncounterId: string | null;
@@ -4378,6 +5861,11 @@ export interface paths {
                             status: "open" | "closed" | "cancelled";
                             startedAt: string;
                             endedAt: string | null;
+                            /**
+                             * @description How a closed visit closed: by a member of staff, by itself once nothing was pending, as the patient left without being seen, or by itself (`auto_closed`: 24 hours after it opened with nothing left to do, or as the patient began a new visit on a later day). Null unless closed.
+                             * @enum {string|null}
+                             */
+                            closedHow: "by_staff" | "finished" | "left_unseen" | "auto_closed" | null;
                             cancelReason: string | null;
                             /** Format: uuid */
                             parentEncounterId: string | null;
@@ -4459,13 +5947,22 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Not possible in the encounter's current state; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                /** @description Not possible as things stand; `same_person` names the record kept of a patient registered twice; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
                 409: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
                         "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "same_person";
+                            keptPatient: {
+                                /** Format: uuid */
+                                id: string;
+                                opNumber: string | null;
+                            };
+                        } | {
                             message: string;
                             code: string;
                         };
@@ -4520,6 +6017,167 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/encounters/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The visits still open
+         * @description Every open outpatient visit, from any day, oldest first, 200 at a time (`offset` for the next page): the front desk's list at closing. `state` is `unfinished` while the patient is being seen, work is unfinished or money is owed: it never closes by itself. `waiting`: the patient waits in a queue, nobody has called them in there, and nothing else is left. `nothing_left`: in no queue, and nothing left. A `nothing_left` visit whose patient was seen or tested closes at the next finish check, within 15 minutes, marked `finished`. Any other `waiting` or `nothing_left` visit closes by itself at `closesAt`, 24 hours after it opened, marked `auto_closed`, a patient still waiting marked as having left. Audited.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    offset?: number | null;
+                };
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The visits still open */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            visits: {
+                                /** Format: uuid */
+                                encounterId: string;
+                                startedAt: string;
+                                patient: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    opNumber: string | null;
+                                };
+                                queue: {
+                                    /** Format: uuid */
+                                    entryId: string;
+                                    /** Format: uuid */
+                                    servicePointId: string;
+                                    servicePointName: string;
+                                    /** @enum {string} */
+                                    status: "waiting" | "serving";
+                                    joinedAt: string;
+                                    servingAt: string | null;
+                                } | null;
+                                /** @description When the patient was last seen at a desk or tested; null if never. */
+                                seenAt: string | null;
+                                /** @description What the visit still waits for, by kind; never which test or medicine, which may be private. */
+                                unfinished: {
+                                    testsToCollect: number;
+                                    resultsToCome: number;
+                                    medicinesToGive: number;
+                                    servicesToDo: number;
+                                };
+                                /** @description What the patient owes on the visit, as the cashier's list counts it, less a fee of the clinic they wait at that no bill asks for yet: marking them as having left cancels it. */
+                                owedCents: number;
+                                /** @enum {string} */
+                                state: "unfinished" | "waiting" | "nothing_left";
+                                closesAt: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Invalid request */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "fieldName"
+                             *           ],
+                             *           "message": "Expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/encounters/{id}": {
         parameters: {
             query?: never;
@@ -4561,6 +6219,11 @@ export interface paths {
                             status: "open" | "closed" | "cancelled";
                             startedAt: string;
                             endedAt: string | null;
+                            /**
+                             * @description How a closed visit closed: by a member of staff, by itself once nothing was pending, as the patient left without being seen, or by itself (`auto_closed`: 24 hours after it opened with nothing left to do, or as the patient began a new visit on a later day). Null unless closed.
+                             * @enum {string|null}
+                             */
+                            closedHow: "by_staff" | "finished" | "left_unseen" | "auto_closed" | null;
                             cancelReason: string | null;
                             /** Format: uuid */
                             parentEncounterId: string | null;
@@ -4686,6 +6349,203 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/encounters/{id}/left-unseen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark a patient who has gone as having left without being seen
+         * @description Ends the patient's turn in the queue they are in as `left`, cancelling the clinic's fee while no bill asks for it, and closes the visit (`closedHow: left_unseen`) unless work is unfinished or money owed: then it stays open, and the answer says what is left. A patient already called in is marked by a nurse or clinician only (`being_seen` for others), and not once vital signs, a note, a diagnosis or an order was recorded since the call (`seen_already`): they were seen, and are finished with instead. `not_queued` for a patient in no queue.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Marked; the encounter says whether the visit closed */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            encounter: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                patientId: string;
+                                /** @enum {string} */
+                                kind: "opd" | "emergency" | "ipd";
+                                /** @enum {string} */
+                                status: "open" | "closed" | "cancelled";
+                                startedAt: string;
+                                endedAt: string | null;
+                                /**
+                                 * @description How a closed visit closed: by a member of staff, by itself once nothing was pending, as the patient left without being seen, or by itself (`auto_closed`: 24 hours after it opened with nothing left to do, or as the patient began a new visit on a later day). Null unless closed.
+                                 * @enum {string|null}
+                                 */
+                                closedHow: "by_staff" | "finished" | "left_unseen" | "auto_closed" | null;
+                                cancelReason: string | null;
+                                /** Format: uuid */
+                                parentEncounterId: string | null;
+                                queue: {
+                                    /** Format: uuid */
+                                    entryId: string;
+                                    /** Format: uuid */
+                                    servicePointId: string;
+                                    servicePointName: string;
+                                    /** @enum {string} */
+                                    status: "waiting" | "serving";
+                                    joinedAt: string;
+                                    servingAt: string | null;
+                                } | null;
+                                attending: {
+                                    /** Format: uuid */
+                                    membershipId: string;
+                                    name: string;
+                                } | null;
+                                admission: {
+                                    admissionNumber: string;
+                                    admittedAt: string;
+                                    dischargedAt: string | null;
+                                    /** @enum {string|null} */
+                                    dischargeDisposition: "home" | "referred" | "died" | "absconded" | "against_advice" | null;
+                                    stays: {
+                                        /** Format: uuid */
+                                        bedId: string;
+                                        bedLabel: string;
+                                        wardName: string;
+                                        startedAt: string;
+                                        endedAt: string | null;
+                                    }[];
+                                } | null;
+                            };
+                            /** @description What the visit still waits for, by kind; never which test or medicine, which may be private. */
+                            unfinished: {
+                                testsToCollect: number;
+                                resultsToCome: number;
+                                medicinesToGive: number;
+                                servicesToDo: number;
+                            };
+                            /** @description What the patient owes on the visit, as the cashier's list counts it, less a fee of the clinic they wait at that no bill asks for yet: marking them as having left cancels it. */
+                            owedCents: number;
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not possible in the encounter's current state; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            code: string;
+                        };
+                    };
+                };
+                /** @description Not an encounter id */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "id"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/encounters/{id}/close": {
         parameters: {
             query?: never;
@@ -4732,6 +6592,11 @@ export interface paths {
                             status: "open" | "closed" | "cancelled";
                             startedAt: string;
                             endedAt: string | null;
+                            /**
+                             * @description How a closed visit closed: by a member of staff, by itself once nothing was pending, as the patient left without being seen, or by itself (`auto_closed`: 24 hours after it opened with nothing left to do, or as the patient began a new visit on a later day). Null unless closed.
+                             * @enum {string|null}
+                             */
+                            closedHow: "by_staff" | "finished" | "left_unseen" | "auto_closed" | null;
                             cancelReason: string | null;
                             /** Format: uuid */
                             parentEncounterId: string | null;
@@ -4917,6 +6782,11 @@ export interface paths {
                             status: "open" | "closed" | "cancelled";
                             startedAt: string;
                             endedAt: string | null;
+                            /**
+                             * @description How a closed visit closed: by a member of staff, by itself once nothing was pending, as the patient left without being seen, or by itself (`auto_closed`: 24 hours after it opened with nothing left to do, or as the patient began a new visit on a later day). Null unless closed.
+                             * @enum {string|null}
+                             */
+                            closedHow: "by_staff" | "finished" | "left_unseen" | "auto_closed" | null;
                             cancelReason: string | null;
                             /** Format: uuid */
                             parentEncounterId: string | null;
@@ -5108,6 +6978,11 @@ export interface paths {
                             status: "open" | "closed" | "cancelled";
                             startedAt: string;
                             endedAt: string | null;
+                            /**
+                             * @description How a closed visit closed: by a member of staff, by itself once nothing was pending, as the patient left without being seen, or by itself (`auto_closed`: 24 hours after it opened with nothing left to do, or as the patient began a new visit on a later day). Null unless closed.
+                             * @enum {string|null}
+                             */
+                            closedHow: "by_staff" | "finished" | "left_unseen" | "auto_closed" | null;
                             cancelReason: string | null;
                             /** Format: uuid */
                             parentEncounterId: string | null;
@@ -5301,6 +7176,11 @@ export interface paths {
                             status: "open" | "closed" | "cancelled";
                             startedAt: string;
                             endedAt: string | null;
+                            /**
+                             * @description How a closed visit closed: by a member of staff, by itself once nothing was pending, as the patient left without being seen, or by itself (`auto_closed`: 24 hours after it opened with nothing left to do, or as the patient began a new visit on a later day). Null unless closed.
+                             * @enum {string|null}
+                             */
+                            closedHow: "by_staff" | "finished" | "left_unseen" | "auto_closed" | null;
                             cancelReason: string | null;
                             /** Format: uuid */
                             parentEncounterId: string | null;
@@ -5487,6 +7367,11 @@ export interface paths {
                             status: "open" | "closed" | "cancelled";
                             startedAt: string;
                             endedAt: string | null;
+                            /**
+                             * @description How a closed visit closed: by a member of staff, by itself once nothing was pending, as the patient left without being seen, or by itself (`auto_closed`: 24 hours after it opened with nothing left to do, or as the patient began a new visit on a later day). Null unless closed.
+                             * @enum {string|null}
+                             */
+                            closedHow: "by_staff" | "finished" | "left_unseen" | "auto_closed" | null;
                             cancelReason: string | null;
                             /** Format: uuid */
                             parentEncounterId: string | null;
@@ -5663,7 +7548,7 @@ export interface paths {
                                 /** Format: uuid */
                                 consultationItemId: string | null;
                                 /** @enum {string|null} */
-                                sensitiveCategory: "hiv" | "mental_health" | "gbv" | null;
+                                sensitiveCategory: "hiv" | "mental_health" | "gbv" | "reproductive_health" | null;
                                 emergencyArea: boolean;
                                 isActive: boolean;
                                 waiting: number;
@@ -5760,7 +7645,7 @@ export interface paths {
                             /** Format: uuid */
                             consultationItemId: string | null;
                             /** @enum {string|null} */
-                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | null;
+                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | "reproductive_health" | null;
                             emergencyArea: boolean;
                             isActive: boolean;
                         };
@@ -5911,7 +7796,7 @@ export interface paths {
                         /** Format: uuid */
                         consultationItemId?: string | null;
                         /** @enum {string|null} */
-                        sensitiveCategory?: "hiv" | "mental_health" | "gbv" | null;
+                        sensitiveCategory?: "hiv" | "mental_health" | "gbv" | "reproductive_health" | null;
                         emergencyArea?: boolean;
                     };
                 };
@@ -5932,7 +7817,7 @@ export interface paths {
                             /** Format: uuid */
                             consultationItemId: string | null;
                             /** @enum {string|null} */
-                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | null;
+                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | "reproductive_health" | null;
                             emergencyArea: boolean;
                             isActive: boolean;
                         };
@@ -6073,7 +7958,7 @@ export interface paths {
                                 /** Format: uuid */
                                 consultationItemId: string | null;
                                 /** @enum {string|null} */
-                                sensitiveCategory: "hiv" | "mental_health" | "gbv" | null;
+                                sensitiveCategory: "hiv" | "mental_health" | "gbv" | "reproductive_health" | null;
                                 emergencyArea: boolean;
                                 isActive: boolean;
                             };
@@ -7336,13 +9221,22 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Not possible as things stand; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                /** @description Not possible as things stand; `same_person` names the record kept of a patient registered twice; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
                 409: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
                         "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "same_person";
+                            keptPatient: {
+                                /** Format: uuid */
+                                id: string;
+                                opNumber: string | null;
+                            };
+                        } | {
                             message: string;
                             code: string;
                         };
@@ -7853,13 +9747,22 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Not possible as things stand; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                /** @description Not possible as things stand; `same_person` names the record kept of a patient registered twice; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
                 409: {
                     headers: {
                         [name: string]: unknown;
                     };
                     content: {
                         "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "same_person";
+                            keptPatient: {
+                                /** Format: uuid */
+                                id: string;
+                                opNumber: string | null;
+                            };
+                        } | {
                             message: string;
                             code: string;
                         };
@@ -8223,7 +10126,7 @@ export interface paths {
         put?: never;
         /**
          * Break the glass on a patient's restricted records
-         * @description For 12 hours, the patient's restricted records (HIV, mental health, GBV) open for you, each read audited as one made through this. Those who recorded them are alerted, and the facility admin reviews it.
+         * @description Until the visit open now closes, or for 4 hours, whichever comes first, the patient's restricted records open for you: those in a sensitive category, or every clinical record of a locked patient. Each read is audited as one made through this. Those who recorded them are alerted, and the facility admin reviews it. Breaking it again, with a new reason, renews it: a new grant with its own end. Each grant keeps its own end, so breaking it again never shortens an earlier one.
          */
         post: {
             parameters: {
@@ -8260,6 +10163,8 @@ export interface paths {
                             /** Format: uuid */
                             patientId: string;
                             expiresAt: string;
+                            /** Format: uuid */
+                            encounterId: string | null;
                         };
                     };
                 };
@@ -8418,6 +10323,9 @@ export interface paths {
                                 reason: string;
                                 grantedAt: string;
                                 expiresAt: string;
+                                /** Format: uuid */
+                                encounterId: string | null;
+                                patientLocked: boolean;
                                 review: {
                                     at: string;
                                     by: {
@@ -8427,6 +10335,13 @@ export interface paths {
                                     };
                                     note: string | null;
                                 } | null;
+                            }[];
+                            byPerson: {
+                                /** Format: uuid */
+                                membershipId: string;
+                                name: string;
+                                unreviewed: number;
+                                locked: number;
                             }[];
                         };
                     };
@@ -8530,7 +10445,7 @@ export interface paths {
         put?: never;
         /**
          * Review a break-glass
-         * @description The facility admin's review, once, with a note if wanted.
+         * @description The facility admin's review, once, with a note if wanted; or their stand-in's (gap 47). Never of one's own.
          */
         post: {
             parameters: {
@@ -8613,7 +10528,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Already reviewed; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                /** @description Already reviewed, or one's own; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -8661,6 +10576,165 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/patients/{id}/record-lock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Lock or unlock a patient's whole record
+         * @description A staff member's, a relative's or a known person's record: every clinical record of the patient is then restricted, whatever its category, to all but who recorded it, until they break the glass. The facility admin's, always with a reason; audited.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            /** @description The lock, and why */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string|null} */
+                        recordLock: "staff" | "relative" | "known_person" | null;
+                        reason: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Locked or unlocked */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            patientId: string;
+                            /** @enum {string|null} */
+                            recordLock: "staff" | "relative" | "known_person" | null;
+                            setAt: string | null;
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description An Idempotency-Key already used for another request (`idempotency_key_reused`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "idempotency_key_reused";
+                        };
+                    };
+                };
+                /** @description Invalid request */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_value",
+                             *           "path": [
+                             *             "recordLock"
+                             *           ],
+                             *           "message": "Invalid option: expected one of \"staff\"|\"relative\"|\"known_person\""
+                             *         },
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "reason"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -9721,7 +11795,7 @@ export interface paths {
                                     reason: string;
                                 } | null;
                                 /** @enum {string|null} */
-                                sensitiveCategory: "hiv" | "mental_health" | "gbv" | null;
+                                sensitiveCategory: "hiv" | "mental_health" | "gbv" | "reproductive_health" | null;
                                 addenda: {
                                     /** Format: uuid */
                                     id: string;
@@ -11152,7 +13226,7 @@ export interface paths {
                                     reason: string;
                                 } | null;
                                 /** @enum {string|null} */
-                                sensitiveCategory: "hiv" | "mental_health" | "gbv" | null;
+                                sensitiveCategory: "hiv" | "mental_health" | "gbv" | "reproductive_health" | null;
                                 addenda: {
                                     /** Format: uuid */
                                     id: string;
@@ -11286,7 +13360,7 @@ export interface paths {
                         /** @enum {string} */
                         kind: "consultation" | "nursing";
                         /** @enum {string} */
-                        sensitiveCategory?: "hiv" | "mental_health" | "gbv";
+                        sensitiveCategory?: "hiv" | "mental_health" | "gbv" | "reproductive_health";
                     };
                 };
             };
@@ -11322,7 +13396,7 @@ export interface paths {
                                 reason: string;
                             } | null;
                             /** @enum {string|null} */
-                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | null;
+                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | "reproductive_health" | null;
                             addenda: {
                                 /** Format: uuid */
                                 id: string;
@@ -11513,7 +13587,7 @@ export interface paths {
                                 reason: string;
                             } | null;
                             /** @enum {string|null} */
-                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | null;
+                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | "reproductive_health" | null;
                             addenda: {
                                 /** Format: uuid */
                                 id: string;
@@ -11695,7 +13769,7 @@ export interface paths {
                                 reason: string;
                             } | null;
                             /** @enum {string|null} */
-                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | null;
+                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | "reproductive_health" | null;
                             addenda: {
                                 /** Format: uuid */
                                 id: string;
@@ -12024,7 +14098,7 @@ export interface paths {
                                 reason: string;
                             } | null;
                             /** @enum {string|null} */
-                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | null;
+                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | "reproductive_health" | null;
                             addenda: {
                                 /** Format: uuid */
                                 id: string;
@@ -12212,7 +14286,7 @@ export interface paths {
                                 reason: string;
                             } | null;
                             /** @enum {string|null} */
-                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | null;
+                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | "reproductive_health" | null;
                             addenda: {
                                 /** Format: uuid */
                                 id: string;
@@ -12365,7 +14439,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        category: "hiv" | "mental_health" | "gbv";
+                        category: "hiv" | "mental_health" | "gbv" | "reproductive_health";
                     };
                 };
             };
@@ -12401,7 +14475,7 @@ export interface paths {
                                 reason: string;
                             } | null;
                             /** @enum {string|null} */
-                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | null;
+                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | "reproductive_health" | null;
                             addenda: {
                                 /** Format: uuid */
                                 id: string;
@@ -12498,7 +14572,7 @@ export interface paths {
                              *           "path": [
                              *             "category"
                              *           ],
-                             *           "message": "Invalid option: expected one of \"hiv\"|\"mental_health\"|\"gbv\""
+                             *           "message": "Invalid option: expected one of \"hiv\"|\"mental_health\"|\"gbv\"|\"reproductive_health\""
                              *         }
                              *       ]
                              *     }
@@ -12565,7 +14639,7 @@ export interface paths {
                                 specimenType: "blood" | "urine" | "stool" | "sputum" | "swab" | "csf" | "body_fluid" | "other";
                                 isActive: boolean;
                                 /** @enum {string|null} */
-                                sensitiveCategory: "hiv" | "mental_health" | "gbv" | null;
+                                sensitiveCategory: "hiv" | "mental_health" | "gbv" | "reproductive_health" | null;
                                 analytes: {
                                     /** Format: uuid */
                                     id: string;
@@ -12664,7 +14738,7 @@ export interface paths {
                         /** @enum {string} */
                         specimenType: "blood" | "urine" | "stool" | "sputum" | "swab" | "csf" | "body_fluid" | "other";
                         /** @enum {string} */
-                        sensitiveCategory?: "hiv" | "mental_health" | "gbv";
+                        sensitiveCategory?: "hiv" | "mental_health" | "gbv" | "reproductive_health";
                         analytes: ({
                             code: string;
                             name: string;
@@ -12724,7 +14798,7 @@ export interface paths {
                             specimenType: "blood" | "urine" | "stool" | "sputum" | "swab" | "csf" | "body_fluid" | "other";
                             isActive: boolean;
                             /** @enum {string|null} */
-                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | null;
+                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | "reproductive_health" | null;
                             analytes: {
                                 /** Format: uuid */
                                 id: string;
@@ -12898,7 +14972,7 @@ export interface paths {
                         specimenType?: "blood" | "urine" | "stool" | "sputum" | "swab" | "csf" | "body_fluid" | "other";
                         isActive?: boolean;
                         /** @enum {string|null} */
-                        sensitiveCategory?: "hiv" | "mental_health" | "gbv" | null;
+                        sensitiveCategory?: "hiv" | "mental_health" | "gbv" | "reproductive_health" | null;
                     };
                 };
             };
@@ -12920,7 +14994,7 @@ export interface paths {
                             specimenType: "blood" | "urine" | "stool" | "sputum" | "swab" | "csf" | "body_fluid" | "other";
                             isActive: boolean;
                             /** @enum {string|null} */
-                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | null;
+                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | "reproductive_health" | null;
                             analytes: {
                                 /** Format: uuid */
                                 id: string;
@@ -13127,7 +15201,7 @@ export interface paths {
                             specimenType: "blood" | "urine" | "stool" | "sputum" | "swab" | "csf" | "body_fluid" | "other";
                             isActive: boolean;
                             /** @enum {string|null} */
-                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | null;
+                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | "reproductive_health" | null;
                             analytes: {
                                 /** Format: uuid */
                                 id: string;
@@ -13314,7 +15388,7 @@ export interface paths {
                             specimenType: "blood" | "urine" | "stool" | "sputum" | "swab" | "csf" | "body_fluid" | "other";
                             isActive: boolean;
                             /** @enum {string|null} */
-                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | null;
+                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | "reproductive_health" | null;
                             analytes: {
                                 /** Format: uuid */
                                 id: string;
@@ -13498,7 +15572,7 @@ export interface paths {
                             specimenType: "blood" | "urine" | "stool" | "sputum" | "swab" | "csf" | "body_fluid" | "other";
                             isActive: boolean;
                             /** @enum {string|null} */
-                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | null;
+                            sensitiveCategory: "hiv" | "mental_health" | "gbv" | "reproductive_health" | null;
                             analytes: {
                                 /** Format: uuid */
                                 id: string;
@@ -14685,6 +16759,7 @@ export interface paths {
                                 route: "oral" | "sublingual" | "iv" | "im" | "sc" | "intradermal" | "topical" | "rectal" | "vaginal" | "inhaled" | "nasal" | "ophthalmic" | "otic";
                                 /** @enum {string|null} */
                                 controlledSchedule: "I" | "II" | "III" | "IV" | null;
+                                controlled: boolean;
                             }[];
                         };
                     };
@@ -15295,7 +17370,7 @@ export interface paths {
                                 receivedAt: string | null;
                                 rejectedAt: string | null;
                                 /** @enum {string|null} */
-                                rejectionReason: "haemolysed" | "clotted" | "insufficient" | "wrong_container" | "mislabelled" | "leaked" | "too_old" | "other" | null;
+                                rejectionReason: "haemolysed" | "clotted" | "insufficient" | "wrong_container" | "mislabelled" | "leaked" | "too_old" | "request_mismatch" | "no_request_form" | "lipaemic_or_icteric" | "contaminated" | "wrong_timing" | "other" | null;
                                 rejectionNote: string | null;
                                 /** Format: uuid */
                                 recollectionOf: string | null;
@@ -15364,7 +17439,7 @@ export interface paths {
                                 receivedAt: string | null;
                                 rejectedAt: string | null;
                                 /** @enum {string|null} */
-                                rejectionReason: "haemolysed" | "clotted" | "insufficient" | "wrong_container" | "mislabelled" | "leaked" | "too_old" | "other" | null;
+                                rejectionReason: "haemolysed" | "clotted" | "insufficient" | "wrong_container" | "mislabelled" | "leaked" | "too_old" | "request_mismatch" | "no_request_form" | "lipaemic_or_icteric" | "contaminated" | "wrong_timing" | "other" | null;
                                 rejectionNote: string | null;
                                 /** Format: uuid */
                                 recollectionOf: string | null;
@@ -15433,7 +17508,7 @@ export interface paths {
                                 receivedAt: string | null;
                                 rejectedAt: string | null;
                                 /** @enum {string|null} */
-                                rejectionReason: "haemolysed" | "clotted" | "insufficient" | "wrong_container" | "mislabelled" | "leaked" | "too_old" | "other" | null;
+                                rejectionReason: "haemolysed" | "clotted" | "insufficient" | "wrong_container" | "mislabelled" | "leaked" | "too_old" | "request_mismatch" | "no_request_form" | "lipaemic_or_icteric" | "contaminated" | "wrong_timing" | "other" | null;
                                 rejectionNote: string | null;
                                 /** Format: uuid */
                                 recollectionOf: string | null;
@@ -15609,6 +17684,217 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/lab/specimens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Find a specimen
+         * @description From any day, so a result can be corrected once the worklist no longer shows it: by its lab number, which comes first, or by the patient's OP or IP number or names. Newest first, at most 20. Each search is audited, and rate limited per person together with the patient search.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /** @description A lab number, or the patient's OP or IP number or names */
+                    q: string;
+                };
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Matches */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            specimens: {
+                                /** Format: uuid */
+                                id: string;
+                                accessionNumber: string;
+                                /** Format: uuid */
+                                orderId: string;
+                                /** Format: uuid */
+                                encounterId: string;
+                                /** @enum {string} */
+                                urgency: "routine" | "urgent";
+                                /** @enum {string} */
+                                specimenType: "blood" | "urine" | "stool" | "sputum" | "swab" | "csf" | "body_fluid" | "other";
+                                /** @enum {string} */
+                                status: "collected" | "received" | "rejected";
+                                collectedAt: string;
+                                collectedBy: {
+                                    /** Format: uuid */
+                                    membershipId: string;
+                                    name: string;
+                                };
+                                receivedAt: string | null;
+                                rejectedAt: string | null;
+                                /** @enum {string|null} */
+                                rejectionReason: "haemolysed" | "clotted" | "insufficient" | "wrong_container" | "mislabelled" | "leaked" | "too_old" | "request_mismatch" | "no_request_form" | "lipaemic_or_icteric" | "contaminated" | "wrong_timing" | "other" | null;
+                                rejectionNote: string | null;
+                                /** Format: uuid */
+                                recollectionOf: string | null;
+                                patient: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    opNumber: string | null;
+                                    /** @enum {string|null} */
+                                    sex: "male" | "female" | "intersex" | null;
+                                    ageYears: number;
+                                };
+                                requestedBy: {
+                                    name: string;
+                                    facility: string | null;
+                                } | null;
+                                tests: {
+                                    /** Format: uuid */
+                                    orderItemId: string;
+                                    code: string;
+                                    name: string;
+                                    unpaid: boolean;
+                                    analytes: {
+                                        /** Format: uuid */
+                                        id: string;
+                                        code: string;
+                                        name: string;
+                                        /** @enum {string} */
+                                        resultType: "numeric" | "choice" | "text";
+                                        unit: string | null;
+                                        choices: string[] | null;
+                                        required: boolean;
+                                        range: {
+                                            low: number | null;
+                                            high: number | null;
+                                        } | null;
+                                    }[];
+                                    result: {
+                                        /** Format: uuid */
+                                        id: string;
+                                        /** @enum {string} */
+                                        status: "entered" | "released" | "verified" | "superseded";
+                                    } | null;
+                                }[];
+                            }[];
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, role not allowed, or a lapsed licence (`licence_expired`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "licence_expired";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Search too short */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "q"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Too many searches */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            retryAfterSeconds: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orders/{id}/specimens": {
         parameters: {
             query?: never;
@@ -15676,7 +17962,7 @@ export interface paths {
                             receivedAt: string | null;
                             rejectedAt: string | null;
                             /** @enum {string|null} */
-                            rejectionReason: "haemolysed" | "clotted" | "insufficient" | "wrong_container" | "mislabelled" | "leaked" | "too_old" | "other" | null;
+                            rejectionReason: "haemolysed" | "clotted" | "insufficient" | "wrong_container" | "mislabelled" | "leaked" | "too_old" | "request_mismatch" | "no_request_form" | "lipaemic_or_icteric" | "contaminated" | "wrong_timing" | "other" | null;
                             rejectionNote: string | null;
                             /** Format: uuid */
                             recollectionOf: string | null;
@@ -15881,7 +18167,7 @@ export interface paths {
                             receivedAt: string | null;
                             rejectedAt: string | null;
                             /** @enum {string|null} */
-                            rejectionReason: "haemolysed" | "clotted" | "insufficient" | "wrong_container" | "mislabelled" | "leaked" | "too_old" | "other" | null;
+                            rejectionReason: "haemolysed" | "clotted" | "insufficient" | "wrong_container" | "mislabelled" | "leaked" | "too_old" | "request_mismatch" | "no_request_form" | "lipaemic_or_icteric" | "contaminated" | "wrong_timing" | "other" | null;
                             rejectionNote: string | null;
                             /** Format: uuid */
                             recollectionOf: string | null;
@@ -16063,7 +18349,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         /** @enum {string} */
-                        reason: "haemolysed" | "clotted" | "insufficient" | "wrong_container" | "mislabelled" | "leaked" | "too_old" | "other";
+                        reason: "haemolysed" | "clotted" | "insufficient" | "wrong_container" | "mislabelled" | "leaked" | "too_old" | "request_mismatch" | "no_request_form" | "lipaemic_or_icteric" | "contaminated" | "wrong_timing" | "other";
                         note?: string;
                     };
                 };
@@ -16098,7 +18384,7 @@ export interface paths {
                             receivedAt: string | null;
                             rejectedAt: string | null;
                             /** @enum {string|null} */
-                            rejectionReason: "haemolysed" | "clotted" | "insufficient" | "wrong_container" | "mislabelled" | "leaked" | "too_old" | "other" | null;
+                            rejectionReason: "haemolysed" | "clotted" | "insufficient" | "wrong_container" | "mislabelled" | "leaked" | "too_old" | "request_mismatch" | "no_request_form" | "lipaemic_or_icteric" | "contaminated" | "wrong_timing" | "other" | null;
                             rejectionNote: string | null;
                             /** Format: uuid */
                             recollectionOf: string | null;
@@ -16224,7 +18510,7 @@ export interface paths {
                              *           "path": [
                              *             "reason"
                              *           ],
-                             *           "message": "Invalid option: expected one of \"haemolysed\"|\"clotted\"|\"insufficient\"|\"wrong_container\"|\"mislabelled\"|\"leaked\"|\"too_old\"|\"other\""
+                             *           "message": "Invalid option: expected one of \"haemolysed\"|\"clotted\"|\"insufficient\"|\"wrong_container\"|\"mislabelled\"|\"leaked\"|\"too_old\"|\"request_mismatch\"|\"no_request_form\"|\"lipaemic_or_icteric\"|\"contaminated\"|\"wrong_timing\"|\"other\""
                              *         }
                              *       ]
                              *     }
@@ -16306,7 +18592,7 @@ export interface paths {
                             receivedAt: string | null;
                             rejectedAt: string | null;
                             /** @enum {string|null} */
-                            rejectionReason: "haemolysed" | "clotted" | "insufficient" | "wrong_container" | "mislabelled" | "leaked" | "too_old" | "other" | null;
+                            rejectionReason: "haemolysed" | "clotted" | "insufficient" | "wrong_container" | "mislabelled" | "leaked" | "too_old" | "request_mismatch" | "no_request_form" | "lipaemic_or_icteric" | "contaminated" | "wrong_timing" | "other" | null;
                             rejectionNote: string | null;
                             /** Format: uuid */
                             recollectionOf: string | null;
@@ -18331,6 +20617,7 @@ export interface paths {
                                     doseUnit: string;
                                     /** @enum {string|null} */
                                     controlledSchedule: "I" | "II" | "III" | "IV" | null;
+                                    controlled: boolean;
                                 } | null;
                                 baseUnit: string;
                                 packSize: number;
@@ -18472,6 +20759,7 @@ export interface paths {
                                 doseUnit: string;
                                 /** @enum {string|null} */
                                 controlledSchedule: "I" | "II" | "III" | "IV" | null;
+                                controlled: boolean;
                             } | null;
                             baseUnit: string;
                             packSize: number;
@@ -18781,7 +21069,7 @@ export interface paths {
         put?: never;
         /**
          * Import an item list
-         * @description Whole or not at all: one row with a problem refuses the file, listing every such row. Each row becomes a billable item and its stock item; a code already set up is matched, never duplicated. The prices go into one price change for the finance manager to approve. Running a file again changes nothing.
+         * @description Whole or not at all: one row with a problem refuses the file, listing every such row. Each row becomes a billable item, of any category; a drug or consumable its stock item too, while any other leaves `drug_code`, `base_unit` and `pack_size` empty and is priced for one. A code already set up is matched, never duplicated. The prices go into one price change for the finance manager to approve. Running a file again changes nothing.
          */
         post: {
             parameters: {
@@ -19003,6 +21291,7 @@ export interface paths {
                                 doseUnit: string;
                                 /** @enum {string|null} */
                                 controlledSchedule: "I" | "II" | "III" | "IV" | null;
+                                controlled: boolean;
                             } | null;
                             baseUnit: string;
                             packSize: number;
@@ -19144,10 +21433,13 @@ export interface paths {
                                 /** Format: uuid */
                                 storeId: string;
                                 storeName: string;
-                                supplier: string;
+                                /** @enum {string} */
+                                kind: "delivery" | "opening";
+                                supplier: string | null;
                                 supplierReference: string | null;
                                 receivedOn: string;
                                 receivedByName: string;
+                                checkedByName: string | null;
                                 createdAt: string;
                                 lines: number;
                                 totalCostCents: number;
@@ -19238,7 +21530,7 @@ export interface paths {
         put?: never;
         /**
          * Receive a delivery into a store
-         * @description Numbered `GRN-`. Each line is its own batch at its own cost, on the store's shelf at once. A drug's line needs its batch number and expiry; an expired batch is refused, and one expiring within 90 days is taken with a warning. A refused line refuses the whole note, naming the line.
+         * @description Numbered `GRN-`. Each line is its own batch at its own cost, on the store's shelf at once. A drug's line needs its batch number and expiry; an expired batch is refused, and one expiring within 90 days is taken with a warning. A refused line refuses the whole note, naming the line. Another member here checks it against its note, never its receiver (`checker_is_receiver`, `checker_not_found`).
          */
         post: {
             parameters: {
@@ -19262,6 +21554,8 @@ export interface paths {
                         supplierReference?: string;
                         /** Format: date */
                         receivedOn?: string;
+                        /** Format: uuid */
+                        checkedBy: string;
                         lines: {
                             /** Format: uuid */
                             stockItemId: string;
@@ -19289,10 +21583,13 @@ export interface paths {
                             /** Format: uuid */
                             storeId: string;
                             storeName: string;
-                            supplier: string;
+                            /** @enum {string} */
+                            kind: "delivery" | "opening";
+                            supplier: string | null;
                             supplierReference: string | null;
                             receivedOn: string;
                             receivedByName: string;
+                            checkedByName: string | null;
                             createdAt: string;
                             lines: number;
                             totalCostCents: number;
@@ -19410,6 +21707,13 @@ export interface paths {
                              *         {
                              *           "code": "invalid_type",
                              *           "path": [
+                             *             "checkedBy"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         },
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
                              *             "lines"
                              *           ],
                              *           "message": "Invalid input: expected array, received undefined"
@@ -19473,10 +21777,13 @@ export interface paths {
                             /** Format: uuid */
                             storeId: string;
                             storeName: string;
-                            supplier: string;
+                            /** @enum {string} */
+                            kind: "delivery" | "opening";
+                            supplier: string | null;
                             supplierReference: string | null;
                             receivedOn: string;
                             receivedByName: string;
+                            checkedByName: string | null;
                             createdAt: string;
                             lines: number;
                             totalCostCents: number;
@@ -19600,7 +21907,7 @@ export interface paths {
         put?: never;
         /**
          * Reverse a mistyped line
-         * @description Takes the whole line back off the shelf, with a reason, while none of its stock has moved; it is then received again correctly. Answers with its note.
+         * @description Takes the whole line back off the shelf, with a reason, while none of its stock has moved; it is then received again correctly. Answers with its note. A line of opening stock is never reversed (`opening_stock`): see `POST /stores/{id}/opening-stock`.
          */
         post: {
             parameters: {
@@ -19638,10 +21945,13 @@ export interface paths {
                             /** Format: uuid */
                             storeId: string;
                             storeName: string;
-                            supplier: string;
+                            /** @enum {string} */
+                            kind: "delivery" | "opening";
+                            supplier: string | null;
                             supplierReference: string | null;
                             receivedOn: string;
                             receivedByName: string;
+                            checkedByName: string | null;
                             createdAt: string;
                             lines: number;
                             totalCostCents: number;
@@ -19740,6 +22050,381 @@ export interface paths {
                              *           "code": "invalid_type",
                              *           "path": [
                              *             "reason"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stores/{id}/opening-stock/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a store's opening stock before loading it
+         * @description Each row as it would be loaded, with its value, warnings and every problem in the file, writing nothing. The file's header is `code,batch_number,expires_on,quantity,unit_cost`, at most 5,000 rows: an item's code, as on the item list; its batch and expiry (needed for a drug); the quantity counted, in base units; and its cost, in shillings a base unit to four decimals. Once per store, before anything has moved there (`already_opened`, `store_has_stock`). Expired stock is loaded as counted, and flagged.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            /** @description The counted sheet */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        csv: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Row by row */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            rows: {
+                                row: number;
+                                code: string;
+                                name: string | null;
+                                batchNumber: string | null;
+                                expiresOn: string | null;
+                                quantity: number | null;
+                                baseUnit: string | null;
+                                totalCostCents: number | null;
+                                warnings: ("expired" | "expires_soon")[];
+                                problems: string[];
+                            }[];
+                            totalCostCents: number;
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not a file this reads, a store whose opening stock cannot be loaded, or an Idempotency-Key already used for another request; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "unreadable" | "has_problems" | "store_retired" | "already_opened" | "store_has_stock";
+                            rows?: {
+                                row: number;
+                                code: string;
+                                name: string | null;
+                                batchNumber: string | null;
+                                expiresOn: string | null;
+                                quantity: number | null;
+                                baseUnit: string | null;
+                                totalCostCents: number | null;
+                                warnings: ("expired" | "expires_soon")[];
+                                problems: string[];
+                            }[];
+                        } | {
+                            message: string;
+                            /** @enum {string} */
+                            code: "idempotency_key_reused";
+                        };
+                    };
+                };
+                /** @description No file */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "csv"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stores/{id}/opening-stock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Load a store's opening stock
+         * @description Whole or not at all: one row with a problem refuses the file, listing every such row. The stock goes on the store's shelf as one goods-received note of kind `opening`, numbered `GRN-`, each row its own batch at its own cost; a controlled drug's register page opens with it. A row is never reversed: a wrong quantity is corrected with an adjustment, which changes only quantities, so a wrong batch, expiry or cost is written off (`other`, saying why) and received again on a delivery. A batch that has expired is only written off, at the cost it was loaded with. The file's header is `code,batch_number,expires_on,quantity,unit_cost`, at most 5,000 rows: an item's code, as on the item list; its batch and expiry (needed for a drug); the quantity counted, in base units; and its cost, in shillings a base unit to four decimals. Once per store, before anything has moved there (`already_opened`, `store_has_stock`). Expired stock is loaded as counted, and flagged.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            /** @description The counted sheet */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        csv: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Loaded */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            number: string;
+                            /** Format: uuid */
+                            storeId: string;
+                            storeName: string;
+                            /** @enum {string} */
+                            kind: "delivery" | "opening";
+                            supplier: string | null;
+                            supplierReference: string | null;
+                            receivedOn: string;
+                            receivedByName: string;
+                            checkedByName: string | null;
+                            createdAt: string;
+                            lines: number;
+                            totalCostCents: number;
+                            items: {
+                                /** Format: uuid */
+                                batchId: string;
+                                line: number;
+                                /** Format: uuid */
+                                stockItemId: string;
+                                code: string;
+                                name: string;
+                                batchNumber: string | null;
+                                expiresOn: string | null;
+                                quantity: number;
+                                packSize: number;
+                                totalCostCents: number;
+                                reversal: {
+                                    at: string;
+                                    reason: string;
+                                } | null;
+                            }[];
+                            warnings: {
+                                line: number;
+                                /** @enum {string} */
+                                code: "expired" | "expires_soon";
+                                expiresOn: string;
+                            }[];
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not loaded, or an Idempotency-Key already used for another request; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "unreadable" | "has_problems" | "store_retired" | "already_opened" | "store_has_stock";
+                            rows?: {
+                                row: number;
+                                code: string;
+                                name: string | null;
+                                batchNumber: string | null;
+                                expiresOn: string | null;
+                                quantity: number | null;
+                                baseUnit: string | null;
+                                totalCostCents: number | null;
+                                warnings: ("expired" | "expires_soon")[];
+                                problems: string[];
+                            }[];
+                        } | {
+                            message: string;
+                            /** @enum {string} */
+                            code: "idempotency_key_reused";
+                        };
+                    };
+                };
+                /** @description No file */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "csv"
                              *           ],
                              *           "message": "Invalid input: expected string, received undefined"
                              *         }
@@ -20991,7 +23676,7 @@ export interface paths {
         put?: never;
         /**
          * Accept a shortfall's loss
-         * @description By the finance manager or a pharmacist other than its receiver (rule 24).
+         * @description By the in-charge or the finance manager (board 14), never its receiver (rule 24).
          */
         post: {
             parameters: {
@@ -21670,6 +24355,7 @@ export interface paths {
                                     givenOtherUnits: boolean;
                                     prepared: boolean;
                                     controlledSchedule: string | null;
+                                    controlled: boolean;
                                     /** @enum {string|null} */
                                     stockFlag: "low" | "out" | null;
                                 }[];
@@ -21911,6 +24597,7 @@ export interface paths {
                                 givenOtherUnits: boolean;
                                 prepared: boolean;
                                 controlledSchedule: string | null;
+                                controlled: boolean;
                                 /** @enum {string|null} */
                                 stockFlag: "low" | "out" | null;
                                 doseAmount: number;
@@ -22677,7 +25364,7 @@ export interface paths {
         put?: never;
         /**
          * Hand a prepared dispense over
-         * @description Finishes each medicine it completes. A controlled drug is handed over by a pharmacist with a pharmacy licence. Never held up over money: `unpaid` says whether it is paid for.
+         * @description Finishes each medicine it completes. A controlled drug is handed over by a pharmacist with a pharmacy licence, before a witness: another member, named in `witnessId` (`witness_needed`, `witness_is_actor`, `witness_not_found`). Never held up over money: `unpaid` says whether it is paid for.
          */
         post: {
             parameters: {
@@ -22693,7 +25380,15 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description Who witnessed it */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        witnessId?: string;
+                    };
+                };
+            };
             responses: {
                 /** @description Handed over */
                 200: {
@@ -22825,7 +25520,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Not a dispense id */
+                /** @description The witness is not an id */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -22841,9 +25536,9 @@ export interface paths {
                              *         {
                              *           "code": "invalid_type",
                              *           "path": [
-                             *             "id"
+                             *             "fieldName"
                              *           ],
-                             *           "message": "Invalid input: expected string, received undefined"
+                             *           "message": "Expected string, received undefined"
                              *         }
                              *       ]
                              *     }
@@ -23899,12 +26594,26 @@ export interface paths {
                                 /** Format: uuid */
                                 storeId: string;
                                 /** @enum {string} */
-                                kind: "expired" | "damaged" | "lost" | "found" | "correction";
-                                reason: string;
+                                kind: "expired" | "damaged" | "lost" | "found" | "correction" | "other";
+                                reason: string | null;
                                 /** @enum {string} */
                                 status: "pending" | "approved" | "rejected" | "withdrawn";
+                                /** Format: uuid */
+                                requestedBy: string;
+                                requestedByName: string | null;
                                 requestedAt: string;
+                                /** Format: uuid */
+                                decidedBy: string | null;
+                                decidedByName: string | null;
                                 decidedAt: string | null;
+                                /** @enum {string|null} */
+                                rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                                rejectionNote: string | null;
+                                /** Format: uuid */
+                                witnessId: string | null;
+                                witnessName: string | null;
+                                /** Format: uuid */
+                                disposalFormId: string | null;
                                 valueCents: number;
                                 lines: {
                                     /** Format: uuid */
@@ -23913,6 +26622,7 @@ export interface paths {
                                     expiresOn: string | null;
                                     code: string;
                                     name: string;
+                                    baseUnit: string;
                                     quantity: number;
                                     valueCents: number;
                                 }[];
@@ -24003,7 +26713,7 @@ export interface paths {
         put?: never;
         /**
          * Ask for a stock adjustment
-         * @description Naming batches and quantities, with a reason; `expired` only for batches past their date. Nothing moves until it is approved.
+         * @description Naming batches and quantities; a reason for `other`, optional otherwise (board 14); `expired` only for batches past their date; a witness (`witnessId`) when a controlled drug is taken off the shelf (gap 46: `witness_needed`, `witness_is_actor`, `witness_not_found`). Nothing moves until it is approved.
          */
         post: {
             parameters: {
@@ -24024,8 +26734,10 @@ export interface paths {
                         /** Format: uuid */
                         storeId: string;
                         /** @enum {string} */
-                        kind: "expired" | "damaged" | "lost" | "found" | "correction";
-                        reason: string;
+                        kind: "expired" | "damaged" | "lost" | "found" | "correction" | "other";
+                        reason?: string;
+                        /** Format: uuid */
+                        witnessId?: string;
                         lines: {
                             /** Format: uuid */
                             batchId: string;
@@ -24047,12 +26759,26 @@ export interface paths {
                             /** Format: uuid */
                             storeId: string;
                             /** @enum {string} */
-                            kind: "expired" | "damaged" | "lost" | "found" | "correction";
-                            reason: string;
+                            kind: "expired" | "damaged" | "lost" | "found" | "correction" | "other";
+                            reason: string | null;
                             /** @enum {string} */
                             status: "pending" | "approved" | "rejected" | "withdrawn";
+                            /** Format: uuid */
+                            requestedBy: string;
+                            requestedByName: string | null;
                             requestedAt: string;
+                            /** Format: uuid */
+                            decidedBy: string | null;
+                            decidedByName: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
+                            /** Format: uuid */
+                            witnessId: string | null;
+                            witnessName: string | null;
+                            /** Format: uuid */
+                            disposalFormId: string | null;
                             valueCents: number;
                             lines: {
                                 /** Format: uuid */
@@ -24061,6 +26787,7 @@ export interface paths {
                                 expiresOn: string | null;
                                 code: string;
                                 name: string;
+                                baseUnit: string;
                                 quantity: number;
                                 valueCents: number;
                             }[];
@@ -24153,14 +26880,7 @@ export interface paths {
                              *           "path": [
                              *             "kind"
                              *           ],
-                             *           "message": "Invalid option: expected one of \"expired\"|\"damaged\"|\"lost\"|\"found\"|\"correction\""
-                             *         },
-                             *         {
-                             *           "code": "invalid_type",
-                             *           "path": [
-                             *             "reason"
-                             *           ],
-                             *           "message": "Invalid input: expected string, received undefined"
+                             *           "message": "Invalid option: expected one of \"expired\"|\"damaged\"|\"lost\"|\"found\"|\"correction\"|\"other\""
                              *         },
                              *         {
                              *           "code": "invalid_type",
@@ -24202,7 +26922,7 @@ export interface paths {
         put?: never;
         /**
          * Approve a stock adjustment
-         * @description By someone other than its asker (rule 24) and, for a stock take's correction, than anyone whose count stands on a line of it (`counted_it`); its batches move now.
+         * @description By someone other than its asker (rule 24) and, for a stock take's correction, than anyone whose count stands on a line of it (`counted_it`), and than its witness (`witnessed_it`, gap 46); its batches move now. A write-off of a drug made controlled after it was asked for, so with no witness, is refused (`became_controlled`): reject it, and ask again naming one.
          */
         post: {
             parameters: {
@@ -24232,12 +26952,26 @@ export interface paths {
                             /** Format: uuid */
                             storeId: string;
                             /** @enum {string} */
-                            kind: "expired" | "damaged" | "lost" | "found" | "correction";
-                            reason: string;
+                            kind: "expired" | "damaged" | "lost" | "found" | "correction" | "other";
+                            reason: string | null;
                             /** @enum {string} */
                             status: "pending" | "approved" | "rejected" | "withdrawn";
+                            /** Format: uuid */
+                            requestedBy: string;
+                            requestedByName: string | null;
                             requestedAt: string;
+                            /** Format: uuid */
+                            decidedBy: string | null;
+                            decidedByName: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
+                            /** Format: uuid */
+                            witnessId: string | null;
+                            witnessName: string | null;
+                            /** Format: uuid */
+                            disposalFormId: string | null;
                             valueCents: number;
                             lines: {
                                 /** Format: uuid */
@@ -24246,6 +26980,7 @@ export interface paths {
                                 expiresOn: string | null;
                                 code: string;
                                 name: string;
+                                baseUnit: string;
                                 quantity: number;
                                 valueCents: number;
                             }[];
@@ -24362,7 +27097,7 @@ export interface paths {
         put?: never;
         /**
          * Reject a stock adjustment
-         * @description By someone other than its asker; nothing moves.
+         * @description By someone other than its asker, with why: one of four reasons, `other` with a note. Nothing moves; the asker sees why.
          */
         post: {
             parameters: {
@@ -24378,9 +27113,18 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description Why */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        reason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other";
+                        note?: string;
+                    };
+                };
+            };
             responses: {
-                /** @description Decided */
+                /** @description Rejected */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -24392,12 +27136,26 @@ export interface paths {
                             /** Format: uuid */
                             storeId: string;
                             /** @enum {string} */
-                            kind: "expired" | "damaged" | "lost" | "found" | "correction";
-                            reason: string;
+                            kind: "expired" | "damaged" | "lost" | "found" | "correction" | "other";
+                            reason: string | null;
                             /** @enum {string} */
                             status: "pending" | "approved" | "rejected" | "withdrawn";
+                            /** Format: uuid */
+                            requestedBy: string;
+                            requestedByName: string | null;
                             requestedAt: string;
+                            /** Format: uuid */
+                            decidedBy: string | null;
+                            decidedByName: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
+                            /** Format: uuid */
+                            witnessId: string | null;
+                            witnessName: string | null;
+                            /** Format: uuid */
+                            disposalFormId: string | null;
                             valueCents: number;
                             lines: {
                                 /** Format: uuid */
@@ -24406,6 +27164,7 @@ export interface paths {
                                 expiresOn: string | null;
                                 code: string;
                                 name: string;
+                                baseUnit: string;
                                 quantity: number;
                                 valueCents: number;
                             }[];
@@ -24469,7 +27228,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Not an adjustment id */
+                /** @description Not an adjustment id, or no reason */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -24483,11 +27242,11 @@ export interface paths {
                              *       "name": "ZodError",
                              *       "issues": [
                              *         {
-                             *           "code": "invalid_type",
+                             *           "code": "invalid_value",
                              *           "path": [
-                             *             "id"
+                             *             "reason"
                              *           ],
-                             *           "message": "Invalid input: expected string, received undefined"
+                             *           "message": "Invalid option: expected one of \"not_justified\"|\"wrong_amount_or_item\"|\"talk_first\"|\"other\""
                              *         }
                              *       ]
                              *     }
@@ -24552,12 +27311,26 @@ export interface paths {
                             /** Format: uuid */
                             storeId: string;
                             /** @enum {string} */
-                            kind: "expired" | "damaged" | "lost" | "found" | "correction";
-                            reason: string;
+                            kind: "expired" | "damaged" | "lost" | "found" | "correction" | "other";
+                            reason: string | null;
                             /** @enum {string} */
                             status: "pending" | "approved" | "rejected" | "withdrawn";
+                            /** Format: uuid */
+                            requestedBy: string;
+                            requestedByName: string | null;
                             requestedAt: string;
+                            /** Format: uuid */
+                            decidedBy: string | null;
+                            decidedByName: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
+                            /** Format: uuid */
+                            witnessId: string | null;
+                            witnessName: string | null;
+                            /** Format: uuid */
+                            disposalFormId: string | null;
                             valueCents: number;
                             lines: {
                                 /** Format: uuid */
@@ -24566,6 +27339,7 @@ export interface paths {
                                 expiresOn: string | null;
                                 code: string;
                                 name: string;
+                                baseUnit: string;
                                 quantity: number;
                                 valueCents: number;
                             }[];
@@ -24706,7 +27480,7 @@ export interface paths {
                                 strength: string;
                                 form: string;
                                 /** @enum {string} */
-                                category: "hiv" | "mental_health" | "gbv";
+                                category: "hiv" | "mental_health" | "gbv" | "reproductive_health";
                             }[];
                         };
                     };
@@ -24779,7 +27553,7 @@ export interface paths {
                     "application/json": {
                         drugCode: string;
                         /** @enum {string|null} */
-                        category: "hiv" | "mental_health" | "gbv" | null;
+                        category: "hiv" | "mental_health" | "gbv" | "reproductive_health" | null;
                     };
                 };
             };
@@ -24797,7 +27571,7 @@ export interface paths {
                                 strength: string;
                                 form: string;
                                 /** @enum {string} */
-                                category: "hiv" | "mental_health" | "gbv";
+                                category: "hiv" | "mental_health" | "gbv" | "reproductive_health";
                             }[];
                         };
                     };
@@ -24883,7 +27657,7 @@ export interface paths {
                              *           "path": [
                              *             "category"
                              *           ],
-                             *           "message": "Invalid option: expected one of \"hiv\"|\"mental_health\"|\"gbv\""
+                             *           "message": "Invalid option: expected one of \"hiv\"|\"mental_health\"|\"gbv\"|\"reproductive_health\""
                              *         }
                              *       ]
                              *     }
@@ -24962,7 +27736,7 @@ export interface paths {
                             lines: {
                                 at: string;
                                 /** @enum {string} */
-                                kind: "brought_forward" | "receipt" | "receipt_reversed" | "transfer_out" | "transfer_in" | "dispense" | "dispense_cancelled" | "dispense_returned" | "adjustment";
+                                kind: "brought_forward" | "receipt" | "receipt_reversed" | "opening_balance" | "transfer_out" | "transfer_in" | "dispense" | "dispense_cancelled" | "dispense_returned" | "adjustment" | "count";
                                 batchNumber: string | null;
                                 expiresOn: string | null;
                                 quantityIn: number;
@@ -24982,6 +27756,19 @@ export interface paths {
                                 recordedBy: {
                                     name: string;
                                     licence: string | null;
+                                } | null;
+                                supplier: string | null;
+                                supplierReference: string | null;
+                                adjustment: {
+                                    /** @enum {string} */
+                                    kind: "expired" | "damaged" | "lost" | "found" | "correction" | "other";
+                                    reason: string | null;
+                                } | null;
+                                witness: string | null;
+                                count: {
+                                    number: string;
+                                    counted: number;
+                                    expected: number;
                                 } | null;
                             }[];
                         };
@@ -25076,6 +27863,255 @@ export interface paths {
         };
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/controlled-drugs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The drugs controlled here
+         * @description Every drug the facility added to its controlled list, and every scheduled drug it stocks or has a register page for, by name: its schedule, or when and by whom it was added, and each store's balance on the register. The register's pages, without their lines, so not audited.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description By name */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            drugs: {
+                                code: string;
+                                genericName: string;
+                                strength: string;
+                                form: string;
+                                /** @enum {string|null} */
+                                schedule: "I" | "II" | "III" | "IV" | null;
+                                addedAt: string | null;
+                                addedByName: string | null;
+                                stores: {
+                                    /** Format: uuid */
+                                    storeId: string;
+                                    storeName: string;
+                                    balance: number;
+                                }[];
+                            }[];
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /**
+         * Add a drug to the controlled list
+         * @description By a pharmacist (gap 46, board 20), for good: a drug added is never removed. It is then controlled here as a scheduled drug is, and what each store holds of it is brought into the register. Refused for a drug already controlled (`already_controlled`), one not in the catalogue or retired (`drug_not_found`), and one stocked here in two base units (`two_units`). Audited.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            /** @description The drug */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        drugCode: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Added */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            code: string;
+                            genericName: string;
+                            strength: string;
+                            form: string;
+                            /** @enum {string|null} */
+                            schedule: "I" | "II" | "III" | "IV" | null;
+                            addedAt: string | null;
+                            addedByName: string | null;
+                            stores: {
+                                /** Format: uuid */
+                                storeId: string;
+                                storeName: string;
+                                balance: number;
+                            }[];
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, role not allowed, or a lapsed licence (`licence_expired`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "licence_expired";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not added; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            code: string;
+                        };
+                    };
+                };
+                /** @description Not a drug code */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "drugCode"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
         delete?: never;
         options?: never;
         head?: never;
@@ -25722,7 +28758,7 @@ export interface paths {
         put?: never;
         /**
          * Submit a count
-         * @description Once every line is counted. Fixes what each line expected at the moment it was counted, and asks for one correction for the differences, for a second person to approve.
+         * @description Once every line is counted. Fixes what each line expected at the moment it was counted, and asks for one correction for the differences, for a second person to approve. A count with a controlled drug is witnessed (`witnessId`, gap 46), and writes a count on its register page.
          */
         post: {
             parameters: {
@@ -25741,7 +28777,10 @@ export interface paths {
             /** @description The step */
             requestBody: {
                 content: {
-                    "application/json": Record<string, never>;
+                    "application/json": {
+                        /** Format: uuid */
+                        witnessId?: string;
+                    };
                 };
             };
             responses: {
@@ -26270,6 +29309,7 @@ export interface paths {
                                 hasCritical: boolean;
                                 abnormal: boolean;
                                 resultedAt: string;
+                                correctionReason: string | null;
                                 test: {
                                     code: string;
                                     name: string;
@@ -26396,7 +29436,7 @@ export interface paths {
         put?: never;
         /**
          * Mark a result reviewed
-         * @description Once per result: it leaves every results-to-review list. A corrected result is a new one, to review again. Refused for a result not yet released or verified (`not_reviewable`) and for one reviewed already (`already_reviewed`).
+         * @description Once per result: it leaves every results-to-review list. A corrected result is a new one, to review again. The body says what was done about it (optional): `other` needs a `note`. A result that is not normal, of a patient gone home (the visit closed), is refused without one (`action_needed`); a patient still here is seen about it. Refused for a result not yet released or verified (`not_reviewable`) and for one reviewed already (`already_reviewed`).
          */
         post: {
             parameters: {
@@ -26412,7 +29452,16 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description What was done about it */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        action?: "called_back" | "advised_by_phone" | "no_action_needed" | "other";
+                        note?: string;
+                    };
+                };
+            };
             responses: {
                 /** @description Reviewed */
                 201: {
@@ -26429,6 +29478,9 @@ export interface paths {
                                 name: string;
                             };
                             reviewedAt: string;
+                            /** @enum {string|null} */
+                            action: "called_back" | "advised_by_phone" | "no_action_needed" | "other" | null;
+                            note: string | null;
                         };
                     };
                 };
@@ -26492,7 +29544,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Invalid id */
+                /** @description Invalid id, no such action, or no note for other */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -26508,9 +29560,9 @@ export interface paths {
                              *         {
                              *           "code": "invalid_type",
                              *           "path": [
-                             *             "id"
+                             *             "fieldName"
                              *           ],
-                             *           "message": "Invalid input: expected string, received undefined"
+                             *           "message": "Expected string, received undefined"
                              *         }
                              *       ]
                              *     }
@@ -27502,8 +30554,17 @@ export interface paths {
                                 status: "pending" | "approved" | "rejected" | "withdrawn";
                                 effectiveFrom: string;
                                 reason: string;
+                                /** Format: uuid */
+                                requestedBy: string;
+                                requestedByName: string | null;
                                 requestedAt: string;
+                                /** Format: uuid */
+                                decidedBy: string | null;
+                                decidedByName: string | null;
                                 decidedAt: string | null;
+                                /** @enum {string|null} */
+                                rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                                rejectionNote: string | null;
                                 lines: {
                                     /** Format: uuid */
                                     billableItemId: string;
@@ -27641,8 +30702,17 @@ export interface paths {
                             status: "pending" | "approved" | "rejected" | "withdrawn";
                             effectiveFrom: string;
                             reason: string;
+                            /** Format: uuid */
+                            requestedBy: string;
+                            requestedByName: string | null;
                             requestedAt: string;
+                            /** Format: uuid */
+                            decidedBy: string | null;
+                            decidedByName: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
                             lines: {
                                 /** Format: uuid */
                                 billableItemId: string;
@@ -27807,8 +30877,17 @@ export interface paths {
                             status: "pending" | "approved" | "rejected" | "withdrawn";
                             effectiveFrom: string;
                             reason: string;
+                            /** Format: uuid */
+                            requestedBy: string;
+                            requestedByName: string | null;
                             requestedAt: string;
+                            /** Format: uuid */
+                            decidedBy: string | null;
+                            decidedByName: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
                             lines: {
                                 /** Format: uuid */
                                 billableItemId: string;
@@ -27928,7 +31007,7 @@ export interface paths {
         put?: never;
         /**
          * Reject a price change
-         * @description By someone other than its requester.
+         * @description By someone other than its requester, with why: one of four reasons, `other` with a note. The requester sees it.
          */
         post: {
             parameters: {
@@ -27944,9 +31023,18 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description Why */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        reason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other";
+                        note?: string;
+                    };
+                };
+            };
             responses: {
-                /** @description Decided */
+                /** @description Rejected */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -27959,8 +31047,17 @@ export interface paths {
                             status: "pending" | "approved" | "rejected" | "withdrawn";
                             effectiveFrom: string;
                             reason: string;
+                            /** Format: uuid */
+                            requestedBy: string;
+                            requestedByName: string | null;
                             requestedAt: string;
+                            /** Format: uuid */
+                            decidedBy: string | null;
+                            decidedByName: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
                             lines: {
                                 /** Format: uuid */
                                 billableItemId: string;
@@ -28027,7 +31124,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Not a price change id */
+                /** @description Not a price change id, or no reason */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -28041,11 +31138,11 @@ export interface paths {
                              *       "name": "ZodError",
                              *       "issues": [
                              *         {
-                             *           "code": "invalid_type",
+                             *           "code": "invalid_value",
                              *           "path": [
-                             *             "id"
+                             *             "reason"
                              *           ],
-                             *           "message": "Invalid input: expected string, received undefined"
+                             *           "message": "Invalid option: expected one of \"not_justified\"|\"wrong_amount_or_item\"|\"talk_first\"|\"other\""
                              *         }
                              *       ]
                              *     }
@@ -28111,8 +31208,17 @@ export interface paths {
                             status: "pending" | "approved" | "rejected" | "withdrawn";
                             effectiveFrom: string;
                             reason: string;
+                            /** Format: uuid */
+                            requestedBy: string;
+                            requestedByName: string | null;
                             requestedAt: string;
+                            /** Format: uuid */
+                            decidedBy: string | null;
+                            decidedByName: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
                             lines: {
                                 /** Format: uuid */
                                 billableItemId: string;
@@ -29899,6 +33005,9 @@ export interface paths {
                             decidedBy: string | null;
                             decidedByName: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
                             reversedAt: string | null;
                             reversalReason: string | null;
                         };
@@ -30083,6 +33192,9 @@ export interface paths {
                                 decidedBy: string | null;
                                 decidedByName: string | null;
                                 decidedAt: string | null;
+                                /** @enum {string|null} */
+                                rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                                rejectionNote: string | null;
                                 reversedAt: string | null;
                                 reversalReason: string | null;
                             }[];
@@ -30244,6 +33356,9 @@ export interface paths {
                             decidedBy: string | null;
                             decidedByName: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
                             reversedAt: string | null;
                             reversalReason: string | null;
                         };
@@ -30356,7 +33471,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reject an adjustment */
+        /**
+         * Reject an adjustment
+         * @description By someone other than the requester, with why: one of four reasons, `other` with a note. The requester sees it.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -30371,7 +33489,16 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description Why */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        reason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other";
+                        note?: string;
+                    };
+                };
+            };
             responses: {
                 /** @description Decided */
                 200: {
@@ -30411,6 +33538,9 @@ export interface paths {
                             decidedBy: string | null;
                             decidedByName: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
                             reversedAt: string | null;
                             reversalReason: string | null;
                         };
@@ -30472,7 +33602,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Not an adjustment id */
+                /** @description Not an adjustment id, or no reason */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -30486,11 +33616,11 @@ export interface paths {
                              *       "name": "ZodError",
                              *       "issues": [
                              *         {
-                             *           "code": "invalid_type",
+                             *           "code": "invalid_value",
                              *           "path": [
-                             *             "id"
+                             *             "reason"
                              *           ],
-                             *           "message": "Invalid input: expected string, received undefined"
+                             *           "message": "Invalid option: expected one of \"not_justified\"|\"wrong_amount_or_item\"|\"talk_first\"|\"other\""
                              *         }
                              *       ]
                              *     }
@@ -30578,6 +33708,9 @@ export interface paths {
                             decidedBy: string | null;
                             decidedByName: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
                             reversedAt: string | null;
                             reversalReason: string | null;
                         };
@@ -30742,6 +33875,9 @@ export interface paths {
                             /** Format: uuid */
                             decidedBy: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
                         };
                     };
                 };
@@ -30897,6 +34033,9 @@ export interface paths {
                                 /** Format: uuid */
                                 decidedBy: string | null;
                                 decidedAt: string | null;
+                                /** @enum {string|null} */
+                                rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                                rejectionNote: string | null;
                             }[];
                         };
                     };
@@ -31040,6 +34179,9 @@ export interface paths {
                             /** Format: uuid */
                             decidedBy: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
                         };
                     };
                 };
@@ -31150,7 +34292,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reject reversing an adjustment */
+        /**
+         * Reject reversing an adjustment
+         * @description By someone other than the asker, with why, as an adjustment is rejected.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -31165,7 +34310,16 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description Why */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        reason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other";
+                        note?: string;
+                    };
+                };
+            };
             responses: {
                 /** @description Decided */
                 200: {
@@ -31192,6 +34346,9 @@ export interface paths {
                             /** Format: uuid */
                             decidedBy: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
                         };
                     };
                 };
@@ -31251,7 +34408,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Not a reversal id */
+                /** @description Not a reversal id, or no reason */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -31265,11 +34422,11 @@ export interface paths {
                              *       "name": "ZodError",
                              *       "issues": [
                              *         {
-                             *           "code": "invalid_type",
+                             *           "code": "invalid_value",
                              *           "path": [
-                             *             "id"
+                             *             "reason"
                              *           ],
-                             *           "message": "Invalid input: expected string, received undefined"
+                             *           "message": "Invalid option: expected one of \"not_justified\"|\"wrong_amount_or_item\"|\"talk_first\"|\"other\""
                              *         }
                              *       ]
                              *     }
@@ -31344,6 +34501,9 @@ export interface paths {
                             /** Format: uuid */
                             decidedBy: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
                         };
                     };
                 };
@@ -31482,6 +34642,7 @@ export interface paths {
                                 id: string;
                                 /** Format: uuid */
                                 cashierId: string;
+                                cashierName: string | null;
                                 openedAt: string;
                                 openingFloatCents: number;
                                 closedAt: string | null;
@@ -31578,6 +34739,7 @@ export interface paths {
                             id: string;
                             /** Format: uuid */
                             cashierId: string;
+                            cashierName: string | null;
                             openedAt: string;
                             openingFloatCents: number;
                             closedAt: string | null;
@@ -31725,6 +34887,7 @@ export interface paths {
                                 id: string;
                                 /** Format: uuid */
                                 cashierId: string;
+                                cashierName: string | null;
                                 openedAt: string;
                                 openingFloatCents: number;
                                 closedAt: string | null;
@@ -31833,6 +34996,7 @@ export interface paths {
                             id: string;
                             /** Format: uuid */
                             cashierId: string;
+                            cashierName: string | null;
                             openedAt: string;
                             openingFloatCents: number;
                             closedAt: string | null;
@@ -31983,6 +35147,7 @@ export interface paths {
                             id: string;
                             /** Format: uuid */
                             cashierId: string;
+                            cashierName: string | null;
                             openedAt: string;
                             openingFloatCents: number;
                             closedAt: string | null;
@@ -32103,7 +35268,156 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Find a payment
+         * @description By the receipt number, the M-Pesa code or other reference, or the patient's number, each whole and in any case; by the patient's names only with the day it was paid (`on`). At most 20, newest first, reversed ones too. Audited with the query, and rate limited with the patient search.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /** @description A receipt number, an M-Pesa code or other reference, a patient's number, or their names */
+                    q: string;
+                    on?: string;
+                };
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Matches */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            payments: {
+                                /** Format: uuid */
+                                id: string;
+                                receiptNumber: string;
+                                /** Format: uuid */
+                                documentId: string;
+                                /** @enum {string} */
+                                method: "cash" | "card" | "bank" | "mpesa_c2b" | "mpesa_stk";
+                                amountCents: number;
+                                reference: string | null;
+                                receivedAt: string;
+                                /** Format: uuid */
+                                receivedBy: string | null;
+                                receivedByName: string | null;
+                                /** Format: uuid */
+                                encounterId: string | null;
+                                patient: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    opNumber: string | null;
+                                } | null;
+                                reversedAt: string | null;
+                                /** Format: uuid */
+                                reversalRequestId: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Search too short, or not a day */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "q"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Too many searches */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            retryAfterSeconds: number;
+                        };
+                    };
+                };
+            };
+        };
         put?: never;
         /**
          * Receive a payment
@@ -32150,6 +35464,12 @@ export interface paths {
                             id: string;
                             /** Format: uuid */
                             accountId: string;
+                            patient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                opNumber: string | null;
+                            } | null;
                             /** @enum {string} */
                             method: "cash" | "card" | "bank" | "mpesa_c2b" | "mpesa_stk";
                             amountCents: number;
@@ -32164,8 +35484,11 @@ export interface paths {
                             receivedAt: string;
                             /** Format: uuid */
                             receivedBy: string | null;
+                            receivedByName: string | null;
                             reversedAt: string | null;
                             reversalReason: string | null;
+                            /** Format: uuid */
+                            reversalRequestId: string | null;
                             unallocatedCents: number;
                             allocations: {
                                 /** Format: uuid */
@@ -32337,6 +35660,12 @@ export interface paths {
                             id: string;
                             /** Format: uuid */
                             accountId: string;
+                            patient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                opNumber: string | null;
+                            } | null;
                             /** @enum {string} */
                             method: "cash" | "card" | "bank" | "mpesa_c2b" | "mpesa_stk";
                             amountCents: number;
@@ -32351,8 +35680,11 @@ export interface paths {
                             receivedAt: string;
                             /** Format: uuid */
                             receivedBy: string | null;
+                            receivedByName: string | null;
                             reversedAt: string | null;
                             reversalReason: string | null;
+                            /** Format: uuid */
+                            reversalRequestId: string | null;
                             unallocatedCents: number;
                             allocations: {
                                 /** Format: uuid */
@@ -32476,7 +35808,7 @@ export interface paths {
         put?: never;
         /**
          * Reverse a payment recorded in error
-         * @description Voids its receipt; its allocations stop counting. Not by whoever took it.
+         * @description Voids its receipt; its allocations stop counting. Not by whoever took it. A request to reverse it that waits is decided by this: approved, or withdrawn if the one reversing it asked.
          */
         post: {
             parameters: {
@@ -32512,6 +35844,12 @@ export interface paths {
                             id: string;
                             /** Format: uuid */
                             accountId: string;
+                            patient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                opNumber: string | null;
+                            } | null;
                             /** @enum {string} */
                             method: "cash" | "card" | "bank" | "mpesa_c2b" | "mpesa_stk";
                             amountCents: number;
@@ -32526,8 +35864,11 @@ export interface paths {
                             receivedAt: string;
                             /** Format: uuid */
                             receivedBy: string | null;
+                            receivedByName: string | null;
                             reversedAt: string | null;
                             reversalReason: string | null;
+                            /** Format: uuid */
+                            reversalRequestId: string | null;
                             unallocatedCents: number;
                             allocations: {
                                 /** Format: uuid */
@@ -32696,6 +36037,12 @@ export interface paths {
                             id: string;
                             /** Format: uuid */
                             accountId: string;
+                            patient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                opNumber: string | null;
+                            } | null;
                             /** @enum {string} */
                             method: "cash" | "card" | "bank" | "mpesa_c2b" | "mpesa_stk";
                             amountCents: number;
@@ -32710,8 +36057,11 @@ export interface paths {
                             receivedAt: string;
                             /** Format: uuid */
                             receivedBy: string | null;
+                            receivedByName: string | null;
                             reversedAt: string | null;
                             reversalReason: string | null;
+                            /** Format: uuid */
+                            reversalRequestId: string | null;
                             unallocatedCents: number;
                             allocations: {
                                 /** Format: uuid */
@@ -32881,6 +36231,12 @@ export interface paths {
                             id: string;
                             /** Format: uuid */
                             accountId: string;
+                            patient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                opNumber: string | null;
+                            } | null;
                             /** @enum {string} */
                             method: "cash" | "card" | "bank" | "mpesa_c2b" | "mpesa_stk";
                             amountCents: number;
@@ -32895,8 +36251,11 @@ export interface paths {
                             receivedAt: string;
                             /** Format: uuid */
                             receivedBy: string | null;
+                            receivedByName: string | null;
                             reversedAt: string | null;
                             reversalReason: string | null;
+                            /** Format: uuid */
+                            reversalRequestId: string | null;
                             unallocatedCents: number;
                             allocations: {
                                 /** Format: uuid */
@@ -33163,6 +36522,872 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/payments/{id}/reversals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask to reverse a payment
+         * @description By anyone who handles bills, the one who took it too. One request waits on a payment at a time; refused while a refund out of it stands. Takes effect when a finance manager or the facility admin approves it.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            /** @description Why */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        reason: "wrong_patient" | "wrong_amount" | "recorded_twice" | "other";
+                        note?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Asked for */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            paymentId: string;
+                            receiptNumber: string;
+                            amountCents: number;
+                            /** @enum {string} */
+                            method: "cash" | "card" | "bank" | "mpesa_c2b" | "mpesa_stk";
+                            reference: string | null;
+                            receivedAt: string;
+                            /** Format: uuid */
+                            receivedBy: string | null;
+                            receivedByName: string | null;
+                            patient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                opNumber: string | null;
+                            } | null;
+                            /** @enum {string} */
+                            reason: "wrong_patient" | "wrong_amount" | "recorded_twice" | "other";
+                            note: string | null;
+                            /** @enum {string} */
+                            status: "pending" | "approved" | "rejected" | "withdrawn";
+                            /** Format: uuid */
+                            requestedBy: string;
+                            requestedByName: string | null;
+                            requestedAt: string;
+                            /** Format: uuid */
+                            decidedBy: string | null;
+                            decidedByName: string | null;
+                            decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not possible as asked; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            code: string;
+                        };
+                    };
+                };
+                /** @description Invalid request */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_value",
+                             *           "path": [
+                             *             "reason"
+                             *           ],
+                             *           "message": "Invalid option: expected one of \"wrong_patient\"|\"wrong_amount\"|\"recorded_twice\"|\"other\""
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/payment-reversals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Requests to reverse payments, newest first
+         * @description `?status=pending` is the approver's queue. Each names the payment, its patient, who took it, and who asked and decided. 100 a page, `?offset=` for older. Audited.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    status?: "pending" | "approved" | "rejected" | "withdrawn";
+                    offset?: number | null;
+                };
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Requests */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            reversals: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                paymentId: string;
+                                receiptNumber: string;
+                                amountCents: number;
+                                /** @enum {string} */
+                                method: "cash" | "card" | "bank" | "mpesa_c2b" | "mpesa_stk";
+                                reference: string | null;
+                                receivedAt: string;
+                                /** Format: uuid */
+                                receivedBy: string | null;
+                                receivedByName: string | null;
+                                patient: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    opNumber: string | null;
+                                } | null;
+                                /** @enum {string} */
+                                reason: "wrong_patient" | "wrong_amount" | "recorded_twice" | "other";
+                                note: string | null;
+                                /** @enum {string} */
+                                status: "pending" | "approved" | "rejected" | "withdrawn";
+                                /** Format: uuid */
+                                requestedBy: string;
+                                requestedByName: string | null;
+                                requestedAt: string;
+                                /** Format: uuid */
+                                decidedBy: string | null;
+                                decidedByName: string | null;
+                                decidedAt: string | null;
+                                /** @enum {string|null} */
+                                rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                                rejectionNote: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Unknown filter */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "fieldName"
+                             *           ],
+                             *           "message": "Expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/payment-reversals/{id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve reversing a payment
+         * @description Reverses it now, as `/payments/{id}/reverse` does, with the request's reason: not by the asker, nor by whoever took it.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Decided */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            paymentId: string;
+                            receiptNumber: string;
+                            amountCents: number;
+                            /** @enum {string} */
+                            method: "cash" | "card" | "bank" | "mpesa_c2b" | "mpesa_stk";
+                            reference: string | null;
+                            receivedAt: string;
+                            /** Format: uuid */
+                            receivedBy: string | null;
+                            receivedByName: string | null;
+                            patient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                opNumber: string | null;
+                            } | null;
+                            /** @enum {string} */
+                            reason: "wrong_patient" | "wrong_amount" | "recorded_twice" | "other";
+                            note: string | null;
+                            /** @enum {string} */
+                            status: "pending" | "approved" | "rejected" | "withdrawn";
+                            /** Format: uuid */
+                            requestedBy: string;
+                            requestedByName: string | null;
+                            requestedAt: string;
+                            /** Format: uuid */
+                            decidedBy: string | null;
+                            decidedByName: string | null;
+                            decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not possible as asked; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            code: string;
+                        };
+                    };
+                };
+                /** @description Not a request id */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "id"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/payment-reversals/{id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reject reversing a payment
+         * @description Not by the asker, nor by whoever took it, with why: one of four reasons, `other` with a note. The asker sees it.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            /** @description Why */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        reason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other";
+                        note?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Decided */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            paymentId: string;
+                            receiptNumber: string;
+                            amountCents: number;
+                            /** @enum {string} */
+                            method: "cash" | "card" | "bank" | "mpesa_c2b" | "mpesa_stk";
+                            reference: string | null;
+                            receivedAt: string;
+                            /** Format: uuid */
+                            receivedBy: string | null;
+                            receivedByName: string | null;
+                            patient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                opNumber: string | null;
+                            } | null;
+                            /** @enum {string} */
+                            reason: "wrong_patient" | "wrong_amount" | "recorded_twice" | "other";
+                            note: string | null;
+                            /** @enum {string} */
+                            status: "pending" | "approved" | "rejected" | "withdrawn";
+                            /** Format: uuid */
+                            requestedBy: string;
+                            requestedByName: string | null;
+                            requestedAt: string;
+                            /** Format: uuid */
+                            decidedBy: string | null;
+                            decidedByName: string | null;
+                            decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not possible as asked; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            code: string;
+                        };
+                    };
+                };
+                /** @description Not a request id, or no reason */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_value",
+                             *           "path": [
+                             *             "reason"
+                             *           ],
+                             *           "message": "Invalid option: expected one of \"not_justified\"|\"wrong_amount_or_item\"|\"talk_first\"|\"other\""
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/payment-reversals/{id}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Withdraw your request to reverse a payment */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Decided */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            paymentId: string;
+                            receiptNumber: string;
+                            amountCents: number;
+                            /** @enum {string} */
+                            method: "cash" | "card" | "bank" | "mpesa_c2b" | "mpesa_stk";
+                            reference: string | null;
+                            receivedAt: string;
+                            /** Format: uuid */
+                            receivedBy: string | null;
+                            receivedByName: string | null;
+                            patient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                opNumber: string | null;
+                            } | null;
+                            /** @enum {string} */
+                            reason: "wrong_patient" | "wrong_amount" | "recorded_twice" | "other";
+                            note: string | null;
+                            /** @enum {string} */
+                            status: "pending" | "approved" | "rejected" | "withdrawn";
+                            /** Format: uuid */
+                            requestedBy: string;
+                            requestedByName: string | null;
+                            requestedAt: string;
+                            /** Format: uuid */
+                            decidedBy: string | null;
+                            decidedByName: string | null;
+                            decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not possible as asked; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            code: string;
+                        };
+                    };
+                };
+                /** @description Not a request id */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "id"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/payments/{id}/refunds": {
         parameters: {
             query?: never;
@@ -33212,6 +37437,12 @@ export interface paths {
                             /** Format: uuid */
                             paymentId: string;
                             receiptNumber: string;
+                            patient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                opNumber: string | null;
+                            } | null;
                             /** Format: uuid */
                             documentId: string | null;
                             number: string | null;
@@ -33221,12 +37452,18 @@ export interface paths {
                             status: "pending" | "approved" | "rejected" | "withdrawn";
                             /** Format: uuid */
                             requestedBy: string;
+                            requestedByName: string | null;
                             requestedAt: string;
                             /** Format: uuid */
                             decidedBy: string | null;
+                            decidedByName: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
                             /** Format: uuid */
                             paidBy: string | null;
+                            paidByName: string | null;
                             paidAt: string | null;
                             /** @enum {string|null} */
                             method: "cash" | "card" | "bank" | "mpesa" | null;
@@ -33375,6 +37612,12 @@ export interface paths {
                                 /** Format: uuid */
                                 paymentId: string;
                                 receiptNumber: string;
+                                patient: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    opNumber: string | null;
+                                } | null;
                                 /** Format: uuid */
                                 documentId: string | null;
                                 number: string | null;
@@ -33384,12 +37627,18 @@ export interface paths {
                                 status: "pending" | "approved" | "rejected" | "withdrawn";
                                 /** Format: uuid */
                                 requestedBy: string;
+                                requestedByName: string | null;
                                 requestedAt: string;
                                 /** Format: uuid */
                                 decidedBy: string | null;
+                                decidedByName: string | null;
                                 decidedAt: string | null;
+                                /** @enum {string|null} */
+                                rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                                rejectionNote: string | null;
                                 /** Format: uuid */
                                 paidBy: string | null;
+                                paidByName: string | null;
                                 paidAt: string | null;
                                 /** @enum {string|null} */
                                 method: "cash" | "card" | "bank" | "mpesa" | null;
@@ -33529,6 +37778,12 @@ export interface paths {
                             /** Format: uuid */
                             paymentId: string;
                             receiptNumber: string;
+                            patient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                opNumber: string | null;
+                            } | null;
                             /** Format: uuid */
                             documentId: string | null;
                             number: string | null;
@@ -33538,12 +37793,18 @@ export interface paths {
                             status: "pending" | "approved" | "rejected" | "withdrawn";
                             /** Format: uuid */
                             requestedBy: string;
+                            requestedByName: string | null;
                             requestedAt: string;
                             /** Format: uuid */
                             decidedBy: string | null;
+                            decidedByName: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
                             /** Format: uuid */
                             paidBy: string | null;
+                            paidByName: string | null;
                             paidAt: string | null;
                             /** @enum {string|null} */
                             method: "cash" | "card" | "bank" | "mpesa" | null;
@@ -33660,7 +37921,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reject a refund */
+        /**
+         * Reject a refund
+         * @description By someone other than the requester, with why: one of four reasons, `other` with a note. The requester sees it.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -33675,7 +37939,16 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description Why */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        reason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other";
+                        note?: string;
+                    };
+                };
+            };
             responses: {
                 /** @description Done */
                 200: {
@@ -33689,6 +37962,12 @@ export interface paths {
                             /** Format: uuid */
                             paymentId: string;
                             receiptNumber: string;
+                            patient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                opNumber: string | null;
+                            } | null;
                             /** Format: uuid */
                             documentId: string | null;
                             number: string | null;
@@ -33698,12 +37977,18 @@ export interface paths {
                             status: "pending" | "approved" | "rejected" | "withdrawn";
                             /** Format: uuid */
                             requestedBy: string;
+                            requestedByName: string | null;
                             requestedAt: string;
                             /** Format: uuid */
                             decidedBy: string | null;
+                            decidedByName: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
                             /** Format: uuid */
                             paidBy: string | null;
+                            paidByName: string | null;
                             paidAt: string | null;
                             /** @enum {string|null} */
                             method: "cash" | "card" | "bank" | "mpesa" | null;
@@ -33769,7 +38054,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Not a refund id */
+                /** @description Not a refund id, or no reason */
                 422: {
                     headers: {
                         [name: string]: unknown;
@@ -33783,11 +38068,11 @@ export interface paths {
                              *       "name": "ZodError",
                              *       "issues": [
                              *         {
-                             *           "code": "invalid_type",
+                             *           "code": "invalid_value",
                              *           "path": [
-                             *             "id"
+                             *             "reason"
                              *           ],
-                             *           "message": "Invalid input: expected string, received undefined"
+                             *           "message": "Invalid option: expected one of \"not_justified\"|\"wrong_amount_or_item\"|\"talk_first\"|\"other\""
                              *         }
                              *       ]
                              *     }
@@ -33849,6 +38134,12 @@ export interface paths {
                             /** Format: uuid */
                             paymentId: string;
                             receiptNumber: string;
+                            patient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                opNumber: string | null;
+                            } | null;
                             /** Format: uuid */
                             documentId: string | null;
                             number: string | null;
@@ -33858,12 +38149,18 @@ export interface paths {
                             status: "pending" | "approved" | "rejected" | "withdrawn";
                             /** Format: uuid */
                             requestedBy: string;
+                            requestedByName: string | null;
                             requestedAt: string;
                             /** Format: uuid */
                             decidedBy: string | null;
+                            decidedByName: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
                             /** Format: uuid */
                             paidBy: string | null;
+                            paidByName: string | null;
                             paidAt: string | null;
                             /** @enum {string|null} */
                             method: "cash" | "card" | "bank" | "mpesa" | null;
@@ -34021,6 +38318,12 @@ export interface paths {
                             /** Format: uuid */
                             paymentId: string;
                             receiptNumber: string;
+                            patient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                opNumber: string | null;
+                            } | null;
                             /** Format: uuid */
                             documentId: string | null;
                             number: string | null;
@@ -34030,12 +38333,18 @@ export interface paths {
                             status: "pending" | "approved" | "rejected" | "withdrawn";
                             /** Format: uuid */
                             requestedBy: string;
+                            requestedByName: string | null;
                             requestedAt: string;
                             /** Format: uuid */
                             decidedBy: string | null;
+                            decidedByName: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
                             /** Format: uuid */
                             paidBy: string | null;
+                            paidByName: string | null;
                             paidAt: string | null;
                             /** @enum {string|null} */
                             method: "cash" | "card" | "bank" | "mpesa" | null;
@@ -34191,6 +38500,12 @@ export interface paths {
                             /** Format: uuid */
                             paymentId: string;
                             receiptNumber: string;
+                            patient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                opNumber: string | null;
+                            } | null;
                             /** Format: uuid */
                             documentId: string | null;
                             number: string | null;
@@ -34200,12 +38515,18 @@ export interface paths {
                             status: "pending" | "approved" | "rejected" | "withdrawn";
                             /** Format: uuid */
                             requestedBy: string;
+                            requestedByName: string | null;
                             requestedAt: string;
                             /** Format: uuid */
                             decidedBy: string | null;
+                            decidedByName: string | null;
                             decidedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
                             /** Format: uuid */
                             paidBy: string | null;
+                            paidByName: string | null;
                             paidAt: string | null;
                             /** @enum {string|null} */
                             method: "cash" | "card" | "bank" | "mpesa" | null;
@@ -34307,6 +38628,139 @@ export interface paths {
                 };
             };
         };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What I may decide, and what was decided
+         * @description Every request of the types the caller decides, by role or as a stand-in today: waivers, credit notes, write-offs and their reversals, refunds and payment reversals (finance, the in-charge); price changes (the same); stock adjustments (finance, the in-charge), whose reason is their kind and any words; break-glass reviews (the in-charge). `waiting` leaves out the caller's own requests, payments they took and their own break-glass; newest first, 200 at a time (`offset` for the next page). `decided` is every decision since `decidedSince`, by anyone, latest first, 200 at most. `types` lists the types the caller decides, with how many wait in all. 403 for someone who decides none. Audited.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    decidedSince?: string;
+                    offset?: number | null;
+                };
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Approvals */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            types: {
+                                /** @enum {string} */
+                                type: "waiver" | "credit_note" | "write_off" | "adjustment_reversal" | "refund" | "payment_reversal" | "price_change" | "stock_adjustment" | "break_glass";
+                                waiting: number;
+                            }[];
+                            waiting: components["schemas"]["Approval"][];
+                            decided: components["schemas"]["Approval"][];
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not a day, or too far back */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "fieldName"
+                             *           ],
+                             *           "message": "Expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -35902,6 +40356,210 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/reports/takings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The takings for a day, or a range of days
+         * @description The money taken by way of paying and by what it paid for, less what was given back; payments since reversed; the paybill's own count; waivers, credit notes and write-offs; and each cashier's shift, its cash expected against its cash counted. Each record counts on its Kenyan day: a payment the day it was received (M-Pesa, the day Safaricom took it), a refund the day it was paid out, an adjustment the day it was approved. At most 31 days. Names no patient. For finance, the facility admin and the auditor. Audited.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description The first Kenyan day; today when left out */
+                    from?: string;
+                    /** @description The last Kenyan day, with `from`; `from` when left out */
+                    to?: string;
+                };
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The takings */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            from: string;
+                            to: string;
+                            byMethod: {
+                                /** @enum {string} */
+                                method: "mpesa_c2b" | "mpesa_stk" | "cash" | "card" | "bank";
+                                count: number;
+                                amountCents: number;
+                            }[];
+                            taken: {
+                                count: number;
+                                amountCents: number;
+                            };
+                            givenBack: {
+                                count: number;
+                                amountCents: number;
+                                byMethod: {
+                                    /** @enum {string} */
+                                    method: "mpesa" | "cash" | "card" | "bank";
+                                    count: number;
+                                    amountCents: number;
+                                }[];
+                            };
+                            netCents: number;
+                            byService: {
+                                /** @enum {string} */
+                                category: "consultation" | "lab" | "imaging" | "procedure" | "drug" | "consumable" | "service" | "bed_day" | "other";
+                                amountCents: number;
+                            }[];
+                            notOnABillCents: number;
+                            reversed: {
+                                count: number;
+                                amountCents: number;
+                            };
+                            letGo: {
+                                /** @enum {string} */
+                                kind: "waiver" | "credit_note" | "write_off";
+                                count: number;
+                                amountCents: number;
+                            }[];
+                            shifts: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                cashierId: string;
+                                cashierName: string | null;
+                                openedAt: string;
+                                openingFloatCents: number;
+                                closedAt: string | null;
+                                declaredCashCents: number | null;
+                                cashCents: number;
+                                cardCents: number;
+                                paymentCount: number;
+                                cashRefundsCents: number;
+                                cardRefundsCents: number;
+                                refundCount: number;
+                                expectedCashCents: number;
+                                varianceCents: number | null;
+                            }[];
+                            mpesa: {
+                                received: {
+                                    count: number;
+                                    amountCents: number;
+                                };
+                                placed: {
+                                    count: number;
+                                    amountCents: number;
+                                };
+                                waiting: {
+                                    count: number;
+                                    amountCents: number;
+                                };
+                                setAside: {
+                                    count: number;
+                                    amountCents: number;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not a range of days */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "fieldName"
+                             *           ],
+                             *           "message": "Expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -35912,6 +40570,57 @@ export interface components {
             number: string;
             /** Format: date */
             expiresOn: string;
+        };
+        StandIn: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            membershipId: string;
+            name: string | null;
+            /** @enum {string} */
+            forRole: "finance_manager" | "facility_admin";
+            startsOn: string;
+            endsOn: string;
+            /** @enum {string} */
+            state: "upcoming" | "current" | "ended";
+            /** Format: uuid */
+            namedBy: string;
+            namedByName: string | null;
+            namedAt: string;
+            endedAt: string | null;
+            /** Format: uuid */
+            endedBy: string | null;
+            endedByName: string | null;
+        };
+        Approval: {
+            /** @enum {string} */
+            type: "waiver" | "credit_note" | "write_off" | "adjustment_reversal" | "refund" | "payment_reversal" | "price_change" | "stock_adjustment" | "break_glass";
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            requestedBy: string;
+            requestedByName: string | null;
+            requestedAt: string;
+            patient: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                opNumber: string | null;
+            } | null;
+            amountCents: number | null;
+            reference: string | null;
+            reason: string;
+            /** @enum {string} */
+            status: "pending" | "approved" | "rejected" | "reviewed";
+            /** Format: uuid */
+            decidedBy: string | null;
+            decidedByName: string | null;
+            decidedAt: string | null;
+            /** @enum {string|null} */
+            standingIn: "finance_manager" | "facility_admin" | null;
+            /** @enum {string|null} */
+            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+            rejectionNote: string | null;
         };
     };
     responses: never;

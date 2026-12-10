@@ -6,6 +6,8 @@ import { useEffect, useRef, useState } from "react";
 import type { Adjustment } from "@/lib/waivers";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { showFirstProblem } from "@/components/desk-panel";
+import { ReasonChoice } from "@/components/reason-choice";
 import { Button } from "@/components/ui/button";
 import { useBusinessDate } from "@/hooks/use-business-date";
 import { dueKey } from "@/hooks/use-cashier";
@@ -16,21 +18,25 @@ import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
 import { printedSince } from "@/lib/dates";
 import { formatKes } from "@/lib/money";
+import { codedReason, NO_REASON, type ReasonPick, reasonProblem } from "@/lib/reasons";
 import { waiverFor } from "@/lib/waivers";
 import { en } from "@/strings/en";
 
 const words = en.waivers;
 
-/** A decision, as sent. */
-interface Deciding {
-  decision: "approve" | "reject";
-}
+type Rejection = NonNullable<Adjustment["rejectionReason"]>;
+
+/** A decision, as sent: a rejection says why. */
+type Deciding = { decision: "approve" } | { decision: "reject"; why: { reason: Rejection; note?: string } };
+
+const REJECTIONS: readonly Rejection[] = ["not_justified", "wrong_amount_or_item", "talk_first", "other"];
 
 /**
  * One waiver: who it is for, how much, on which bill, who asked and why, and
  * the in-charge's decision. Deciding is repeat-safe: with no answer, the
- * decision is held and the only way on is Try again. The API refuses a
- * waiver decided by whoever asked for it (rule 24), in its own words.
+ * decision is held and the only way on is Try again. A rejection says why,
+ * in one press. The API refuses a waiver decided by whoever asked for it
+ * (rule 24), in its own words.
  */
 export function WaiverPanel({ id, adjustment, listsRead, next, onChoose }: {
   id: string;
@@ -48,11 +54,16 @@ export function WaiverPanel({ id, adjustment, listsRead, next, onChoose }: {
   if (adjustment && adjustment !== known)
     setKnown(adjustment);
   const main = useRef<HTMLButtonElement>(null);
+  const work = useRef<HTMLDivElement>(null);
+  const [why, setWhy] = useState<ReasonPick<Rejection>>(NO_REASON);
+  const [problem, setProblem] = useState<ReturnType<typeof reasonProblem>>(null);
+  // Counts the presses that found something to put right, to bring it into view each time.
+  const [pointed, setPointed] = useState(0);
 
   const decide = useRepeatSafe<Deciding, Adjustment>(`decide-waiver:${id}`, async ({ key, body }, signal) => {
     const request = { params: { path: { id } }, headers: { [IDEMPOTENCY_HEADER]: key }, signal };
     try {
-      const decided = await unwrap(body.decision === "approve" ? api.POST("/adjustments/{id}/approve", request) : api.POST("/adjustments/{id}/reject", request));
+      const decided = await unwrap(body.decision === "approve" ? api.POST("/adjustments/{id}/approve", request) : api.POST("/adjustments/{id}/reject", { ...request, body: body.why }));
       // An approved waiver lowers what is due at the cashier.
       void queryClient.invalidateQueries({ queryKey: dueKey });
       return decided;
@@ -66,6 +77,11 @@ export function WaiverPanel({ id, adjustment, listsRead, next, onChoose }: {
   const waiting = waitingIn(state);
   // Gone from both lists with nothing of this desk's to show, as when the cashier withdrew it: no longer to decide.
   const shown = adjustment ?? (state.kind === "ready" || state.kind === "refused" ? null : known);
+
+  useEffect(() => {
+    if (pointed > 0)
+      showFirstProblem(work.current);
+  }, [pointed]);
 
   // The button that pressed may be gone once an answer comes: the main one takes the keyboard's place.
   useEffect(() => {
@@ -91,6 +107,19 @@ export function WaiverPanel({ id, adjustment, listsRead, next, onChoose }: {
   const decided = state.kind === "done" ? state.result : null;
   const pending = shown.status === "pending" && !decided;
   const bill = shown.invoiceNumber ?? "";
+  // While a rejection waits for its answer, its reason shows as it was sent.
+  const sentWhy = waiting?.body.decision === "reject" ? waiting.body.why : null;
+  const shownWhy: ReasonPick<Rejection> = sentWhy ? { code: sentWhy.reason, note: sentWhy.note ?? "" } : why;
+
+  function reject() {
+    const found = reasonProblem(why, "other");
+    setProblem(found);
+    if (found || why.code === null) {
+      setPointed(count => count + 1);
+      return;
+    }
+    void decide.press({ decision: "reject", why: codedReason({ ...why, code: why.code }) });
+  }
 
   return (
     <section aria-label={words.theWaiver} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
@@ -98,7 +127,7 @@ export function WaiverPanel({ id, adjustment, listsRead, next, onChoose }: {
         <h1 className="text-name font-bold">{waiverFor(shown)}</h1>
         {shown.patient?.opNumber && <span className="text-lg text-secondary-foreground">{shown.patient.opNumber}</span>}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-5">
+      <div ref={work} className="relative flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-5">
         {decided && (
           <Alert variant="done">
             <AlertTitle>{decided.status === "approved" ? words.approvedDone(formatKes(decided.amountCents), bill) : words.rejectedDone(bill)}</AlertTitle>
@@ -123,6 +152,22 @@ export function WaiverPanel({ id, adjustment, listsRead, next, onChoose }: {
             <dd className="font-semibold">{shown.reason}</dd>
           </div>
         </dl>
+        {(pending || waiting) && (
+          <ReasonChoice
+            legend={words.rejectWhy}
+            options={REJECTIONS.map(value => ({ value, label: words.rejections[value] }))}
+            pick={shownWhy}
+            noteLabel={words.rejectNote}
+            noteHint={words.rejectNoteHint}
+            noteMax={200}
+            problem={problem && { kind: problem, text: problem === "choose" ? words.rejectChoose : words.rejectSay }}
+            held={state.kind === "sending" || waiting !== null}
+            onChange={(pick) => {
+              setWhy(pick);
+              setProblem(null);
+            }}
+          />
+        )}
         <details className="border-t border-secondary pt-1">
           <summary className="flex min-h-11 cursor-pointer items-center font-semibold text-link">{words.howItWorks}</summary>
           <div className="flex flex-col gap-2 pb-2 text-secondary-foreground">
@@ -158,7 +203,7 @@ export function WaiverPanel({ id, adjustment, listsRead, next, onChoose }: {
                   </Button>
                   {/* While the decision waits for its answer, the only way on is Try again. */}
                   {!waiting && (
-                    <Button variant="second" onClick={() => void decide.press({ decision: "reject" })} className="flex-[1_1_240px]">
+                    <Button variant="second" onClick={reject} className="flex-[1_1_240px]">
                       {words.reject}
                     </Button>
                   )}
