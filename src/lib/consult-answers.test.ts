@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Allergy, Consultation, Diagnosis, Note, Order } from "./consultation";
 
-import { withAllergy, withDiagnosis, withMain, withNewDiagnosis, withNote, withOrder, withRecorded, withSigned } from "./consult-answers";
+import { withAllergy, withCancelled, withDiagnosis, withMain, withNewDiagnosis, withNote, withOrder, withRecorded, withSigned } from "./consult-answers";
 
 const empty = { allergies: [], notes: [], diagnoses: [], orders: [] } as unknown as Consultation;
 const visit = (part: Partial<Consultation>): Consultation => ({ ...empty, ...part });
@@ -29,6 +29,19 @@ describe("what a write answered, put into the consultation", () => {
     expect(statuses(withRecorded(visit({ orders: [order([["i-1", "done"], ["i-2", "done"]])] }), answered, "i-1"))).toEqual([["i-1 done", "i-2 done"]]);
     expect(statuses(withRecorded(visit({ orders: [order([["i-1", "ordered"], ["i-2", "cancelled"]])] }), answered, "i-1"))).toEqual([["i-1 done", "i-2 cancelled"]]);
     expect(withRecorded(empty, answered, "i-1")).toEqual(empty);
+  });
+
+  it("a cancel puts in what it cancelled, and undoes nothing a later read moved on", () => {
+    const tests = order([["i-1", "cancelled"], ["i-2", "ordered"]]);
+    expect(statuses(withCancelled(visit({ orders: [order([["i-1", "ordered"], ["i-2", "ordered"]])] }), tests))).toEqual([["i-1 cancelled", "i-2 ordered"]]);
+    // The second was taken since: the read knows.
+    expect(statuses(withCancelled(visit({ orders: [order([["i-1", "ordered"], ["i-2", "done"]])] }), tests))).toEqual([["i-1 cancelled", "i-2 done"]]);
+    const paper = { documentId: "doc-1", number: "RX-2026-000231", voided: false };
+    const prescription = (voided: boolean, items: [string, "ordered" | "done" | "cancelled"][]) => order(items, { prescription: { ...paper, voided } });
+    // What was left is cancelled; a medicine given since stays given, and the paper is withdrawn.
+    const withdrawn = withCancelled(visit({ orders: [prescription(false, [["m-1", "done"], ["m-2", "ordered"]])] }), prescription(true, [["m-1", "cancelled"], ["m-2", "cancelled"]]));
+    expect([statuses(withdrawn), withdrawn.orders[0]!.prescription?.voided]).toEqual([[["m-1 done", "m-2 cancelled"]], true]);
+    expect(withCancelled(empty, tests)).toEqual(empty);
   });
 
   it("a draft's words are the newest by the API's time, and never take back a signature", () => {

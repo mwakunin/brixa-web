@@ -3789,6 +3789,211 @@ const reviewFlow: Flow = {
   },
 };
 
+const cancelFlow: Flow = {
+  name: "cancel",
+  about: "the doctor cancels a made-up patient's test not yet taken through a lost answer under one key, with why; a test the lab has taken says to ask the lab; a prescription is cancelled, and one cancelled elsewhere first is refused, said, and read again",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    const familyName = `Flows${RUN}`;
+    const name = `Subira ${familyName}`;
+    const clinic = "General OPD";
+    let facilityId = "";
+    let visitId = "";
+    let doctorIn = false;
+    // The two prescriptions' numbers: the first is cancelled from another computer first, the second here.
+    const numbers: string[] = [];
+    const prescriptionIds: string[] = [];
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    const ok = async (what: string, sent: Promise<APIResponse>, status = 200) => {
+      const answered = await sent;
+      expect(what, answered.status(), status);
+      return answered.json();
+    };
+    const clerk = await elsewhereAs("frontdesk");
+    const doctor = context.request;
+    interface Item { id: string; name: string; kind: string; status: string; cancellationReason: string | null }
+    const ordersOf = async () => (await (await doctor.get(`${API_URL}/encounters/${visitId}/consultation`, { headers: as() })).json() as { orders: { id: string; prescription: { number: string; voided: boolean } | null; items: Item[] }[] }).orders;
+    const tests = page.getByRole("list", { name: "Tests and procedures on this visit" });
+    const testRow = (test: string) => tests.getByRole("listitem").filter({ hasText: test });
+    const keys: string[] = [];
+    page.on("request", (made) => {
+      if (made.method() === "POST" && /^\/(order-items|prescriptions)\/[\w-]+\/cancel$/.test(new URL(made.url()).pathname))
+        keys.push(made.headers()["idempotency-key"] ?? "");
+    });
+    const focusedText = () => page.evaluate(() => `${document.activeElement?.tagName} ${document.activeElement?.textContent ?? ""}`);
+
+    await step("a made-up patient comes from triage with a blood count the lab has taken, a malaria test not yet taken, and two prescriptions; the doctor calls them in", async () => {
+      const { facilities } = await (await clerk.get(`${API_URL}/me/facilities`)).json() as { facilities: { id: string; name: string }[] };
+      facilityId = facilities.find(facility => facility.name === "Sample Hospital")?.id ?? "";
+      const nurse = await elsewhereAs("triage");
+      const lab = await elsewhereAs("lab");
+      const { servicePoints } = await (await nurse.get(`${API_URL}/service-points`, { headers: as() })).json() as { servicePoints: { id: string; name: string; kind: string }[] };
+      const triagePoint = servicePoints.find(point => point.kind === "triage")?.id ?? "";
+      const clinicId = servicePoints.find(point => point.name === clinic)?.id ?? "";
+      const patient = (await ok("registering the patient", clerk.post(`${API_URL}/patients`, { headers: as(), data: { givenName: "Subira", familyName, sex: "female", dateOfBirth: "1994-05-30", noPhoneReason: "no_phone", noIdReason: "not_carried" } }), 201) as { id: string }).id;
+      visitId = (await ok("opening the visit", clerk.post(`${API_URL}/encounters`, { headers: as(), data: { patientId: patient, kind: "opd" } }), 201) as { id: string }).id;
+      const { entries } = await (await nurse.get(`${API_URL}/service-points/${triagePoint}/queue`, { headers: as() })).json() as { entries: { entryId: string; encounterId: string }[] };
+      const entryId = entries.find(entry => entry.encounterId === visitId)?.entryId ?? "";
+      await ok("calling the patient in at triage", nurse.post(`${API_URL}/queue-entries/${entryId}/serve`, { headers: as() }));
+      await ok("the triage", nurse.post(`${API_URL}/queue-entries/${entryId}/triage`, { headers: as(), data: { complaint: "Flows: fever and aches", allergies: [{ noKnownAllergies: true }], priority: "routine", nextServicePointId: clinicId } }));
+      await nurse.dispose();
+      await authRoom(1);
+      await signInAs(page, seeded("doctor"), SEED_PASSWORD);
+      doctorIn = true;
+      await page.waitForURL("**/consultation**");
+      const { tests: offered } = await (await doctor.get(`${API_URL}/lab-tests`, { headers: as() })).json() as { tests: { id: string; name: string }[] };
+      const testId = (test: string) => offered.find(one => one.name === test)?.id ?? "";
+      const count = await ok("ordering a blood count", doctor.post(`${API_URL}/encounters/${visitId}/orders`, { headers: as(), data: { items: [{ labTestId: testId("Full blood count") }] } }), 201) as { id: string };
+      await ok("ordering a malaria test", doctor.post(`${API_URL}/encounters/${visitId}/orders`, { headers: as(), data: { items: [{ labTestId: testId("Malaria rapid test") }] } }), 201);
+      await ok("taking the blood for the count", lab.post(`${API_URL}/orders/${count.id}/specimens`, { headers: as(), data: { specimenType: "blood" } }), 201);
+      await lab.dispose();
+      const { drugs } = await (await doctor.get(`${API_URL}/drugs?q=paracetamol`, { headers: as() })).json() as { drugs: { code: string }[] };
+      const paracetamol = drugs.find(one => /"500 mg"/.test(JSON.stringify(one)))?.code ?? "";
+      for (const days of [3, 5]) {
+        const written = await ok("prescribing", doctor.post(`${API_URL}/encounters/${visitId}/prescriptions`, { headers: as(), data: { items: [{ drugCode: paracetamol, doseAmount: "2", frequency: "tds", durationDays: days }] } }), 201) as { id: string; prescription: { number: string } };
+        prescriptionIds.push(written.id);
+        numbers.push(written.prescription.number);
+      }
+      await page.getByRole("button", { name: new RegExp(`^${clinic}`) }).click();
+      await page.getByRole("button", { name: `Call in ${name}` }).click();
+      await heading(page).filter({ hasText: name }).waitFor();
+    });
+
+    await step("the test the lab has taken says to ask the lab, with nothing to cancel; the test not taken and each prescription offer to cancel", async () => {
+      await testRow("Full blood count").getByText("Taken: ask the lab", { exact: true }).waitFor();
+      expect("a cancel, on the test taken", await testRow("Full blood count").getByRole("button").count(), 0);
+      await page.getByRole("button", { name: "Cancel Malaria rapid test" }).waitFor();
+      for (const number of numbers)
+        await page.getByRole("button", { name: `Cancel the prescription ${number}` }).waitFor();
+    });
+
+    await step("cancelling asks why, then words for Something else, and Keep it closes it with nothing sent, the keyboard back on the main button", async () => {
+      await page.getByRole("button", { name: "Cancel Malaria rapid test" }).click();
+      const asked = page.getByRole("heading", { name: "Cancel Malaria rapid test?" });
+      await asked.waitFor();
+      expect("the keyboard, at what is asked", await focused(asked), true);
+      await page.getByText(`It leaves the lab's list. If ${name} holds a paper for it, take it back or cross it out.`, { exact: true }).waitFor();
+      await page.getByRole("button", { name: "Cancel the test", exact: true }).click();
+      await page.getByText("Say why it is cancelled.", { exact: true }).waitFor();
+      await page.getByRole("button", { name: "Something else" }).click();
+      await page.getByRole("button", { name: "Cancel the test", exact: true }).click();
+      await page.getByText("Say why, for Something else.", { exact: true }).waitFor();
+      expect("the keyboard, at what must be said", await focused(page.getByLabel("Anything to add (needed for Something else)")), true);
+      await page.getByRole("button", { name: "Keep it" }).click();
+      await asked.waitFor({ state: "detached" });
+      expect("the keyboard, back on the main button", /^BUTTON (?!Cancel|Keep)/.test(await focusedText()), true);
+      expect("cancels sent", keys.length, 0);
+    });
+
+    await step("the test cancelled through a lost answer under one key: held as sent, then shown cancelled, with its reason kept", async () => {
+      await page.getByRole("button", { name: "Cancel Malaria rapid test" }).click();
+      const declined = page.getByRole("button", { name: "Patient declined or cannot pay" });
+      expect("why, asked afresh", await declined.getAttribute("aria-pressed"), "false");
+      await declined.click();
+      await page.getByLabel("Anything to add (needed for Something else)").fill("Flows: will come back on payday");
+      const cancelCall = (url: URL) => /^\/order-items\/[\w-]+\/cancel$/.test(url.pathname);
+      let lost = false;
+      await page.route(cancelCall, async (route) => {
+        if (route.request().method() !== "POST" || lost)
+          return route.continue();
+        lost = true;
+        const answered = await route.fetch();
+        if (!answered.ok())
+          return route.fulfill({ response: answered });
+        await route.abort("connectionreset");
+      });
+      await page.getByRole("button", { name: "Cancel the test", exact: true }).click();
+      await page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
+      expect("why, held as sent", [await declined.getAttribute("aria-pressed"), await declined.isDisabled()], ["true", true]);
+      expect("Keep it, while only Try again goes on", await page.getByRole("button", { name: "Keep it" }).count(), 0);
+      expect("another cancel opened meanwhile", await page.getByRole("button", { name: `Cancel the prescription ${numbers[0]}` }).isDisabled(), true);
+      await page.getByRole("button", { name: "Try again: cancel the test" }).click();
+      await page.getByRole("status").filter({ hasText: "Cancelled: Malaria rapid test. It is off the lab's list." }).waitFor();
+      await page.unroute(cancelCall);
+      expect("one key, sent twice", [keys.length, keys[0] !== "" && keys[0] === keys[1]], [2, true]);
+      await testRow("Malaria rapid test").getByText(/^Cancelled/).waitFor();
+      expect("a cancel, on the test cancelled", await testRow("Malaria rapid test").getByRole("button").count(), 0);
+      const malaria = (await ordersOf()).flatMap(order => order.items).find(item => item.name === "Malaria rapid test");
+      expect("the test, as the API keeps it", [malaria?.status, malaria?.cancellationReason], ["cancelled", "Patient declined or cannot pay: Flows: will come back on payday"]);
+    });
+
+    await step("a prescription is cancelled with why, and shows it; one cancelled at another computer first is refused, said, and shown cancelled once the visit is read again", async () => {
+      await page.getByRole("button", { name: `Cancel the prescription ${numbers[1]}` }).click();
+      await page.getByRole("heading", { name: `Cancel ${numbers[1]}?` }).waitFor();
+      await page.getByText(`If ${name} holds the paper, take it back or cross it out: a pharmacy that checks it sees it withdrawn. Write a new one before you send the patient on.`, { exact: true }).waitFor();
+      await page.getByRole("button", { name: "Out of stock or switched" }).click();
+      await page.getByRole("button", { name: "Cancel the prescription", exact: true }).click();
+      await page.getByRole("status").filter({ hasText: `Cancelled: ${numbers[1]}. Its paper shows it withdrawn.` }).waitFor();
+      expect("the cancel, on the prescription cancelled", await page.getByRole("button", { name: `Cancel the prescription ${numbers[1]}` }).count(), 0);
+      const withdrawn = (await ordersOf()).find(order => order.id === prescriptionIds[1]);
+      expect("the prescription, as the API keeps it", [withdrawn?.prescription?.voided, withdrawn?.items[0]?.cancellationReason], [true, "Out of stock or switched"]);
+      await ok("cancelling the first at another computer", doctor.post(`${API_URL}/prescriptions/${prescriptionIds[0]}/cancel`, { headers: as(), data: { reason: "Flows: cancelled elsewhere" } }));
+      await page.getByRole("button", { name: `Cancel the prescription ${numbers[0]}` }).click();
+      await page.getByRole("button", { name: "Duplicate" }).click();
+      await page.getByRole("button", { name: "Cancel the prescription", exact: true }).click();
+      await page.getByRole("alert").filter({ hasText: "Not cancelled" }).filter({ hasText: "Nothing on this prescription is left to cancel" }).waitFor();
+      // Nothing is left to press but reading the visit again, which shows it cancelled.
+      const readAgain = page.getByRole("button", { name: "Read the visit again" });
+      expect("the keyboard, and what is left to press", [await focused(readAgain), await page.getByRole("button", { name: "Cancel the prescription", exact: true }).count()], [true, 0]);
+      await readAgain.click();
+      await page.getByRole("heading", { name: `Cancel ${numbers[0]}?` }).waitFor({ state: "detached" });
+      await page.getByRole("button", { name: `Cancel the prescription ${numbers[0]}` }).waitFor({ state: "detached" });
+    });
+
+    // What is left, each part by those who can clear it, so one that cannot sign in stops no other.
+    await step("no test is left to collect and no prescription to fill: the doctor cancels them", async () => {
+      for (const order of doctorIn ? await ordersOf() : []) {
+        if (order.prescription && !order.prescription.voided)
+          await ok("cancelling a prescription", doctor.post(`${API_URL}/prescriptions/${order.id}/cancel`, { headers: as(), data: { reason: "Written by pnpm flows" } }));
+        for (const item of order.prescription ? [] : order.items.filter(one => one.status === "ordered"))
+          await ok("cancelling a test", doctor.post(`${API_URL}/order-items/${item.id}/cancel`, { headers: as(), data: { reason: "Ordered by pnpm flows" } }));
+      }
+    }, { always: true });
+
+    await step("the blood taken is given a result, which the lab's supervisor verifies and the doctor marks read", async () => {
+      if (!visitId)
+        return;
+      const lab = await elsewhereAs("lab");
+      const supervisor = await elsewhereAs("labsupervisor");
+      interface Listed { id: string; encounterId: string; tests: { orderItemId: string; result: unknown; analytes: { id: string; required: boolean; choices: string[] | null; range: { low: number | null } | null }[] }[] }
+      const worklist = async (who: APIRequestContext) => (await who.get(`${API_URL}/lab/worklist`, { headers: as() })).json() as Promise<{ inLab: Listed[]; toVerify: { id: string; encounterId: string }[] }>;
+      for (const specimen of (await worklist(lab)).inLab.filter(one => one.encounterId === visitId)) {
+        for (const test of specimen.tests.filter(one => !one.result))
+          await ok("entering a result", lab.post(`${API_URL}/specimens/${specimen.id}/results`, { headers: as(), data: { orderItemId: test.orderItemId, values: test.analytes.filter(one => one.required).map(one => ({ analyteId: one.id, value: one.choices?.[0] ?? one.range?.low ?? 1 })) } }), 201);
+      }
+      for (const result of (await worklist(supervisor)).toVerify.filter(one => one.encounterId === visitId))
+        await ok("verifying a result", supervisor.post(`${API_URL}/lab-results/${result.id}/verify`, { headers: as(), data: {} }));
+      if (doctorIn) {
+        for (const unread of (await unreadOf(doctor, as())).filter(one => one.encounterId === visitId))
+          await ok("marking it read", doctor.post(`${API_URL}/lab-results/${unread.resultId}/reviewed`, { headers: as(), data: { action: "no_action_needed" } }), 201);
+      }
+      await lab.dispose();
+      await supervisor.dispose();
+    }, { always: true });
+
+    await step("the charges and the fees are cancelled, the patient is finished with, and the visit closed", async () => {
+      if (!visitId)
+        return;
+      const finance = await elsewhereAs("finance");
+      const { charges } = await (await finance.get(`${API_URL}/encounters/${visitId}/charges`, { headers: as() })).json() as { charges: { id: string; cancelledAt: string | null }[] };
+      for (const charge of charges.filter(standing => standing.cancelledAt === null))
+        await ok("cancelling a charge", finance.post(`${API_URL}/charges/${charge.id}/cancel`, { headers: as(), data: { reason: "Charged by pnpm flows" } }));
+      await finance.dispose();
+      const visit = await (await clerk.get(`${API_URL}/encounters/${visitId}`, { headers: as() })).json() as { status: string; queue: { entryId: string; status: string } | null };
+      if (visit.queue?.status === "serving" && doctorIn)
+        await ok("finishing with the patient", doctor.post(`${API_URL}/queue-entries/${visit.queue.entryId}/finish`, { headers: as(), data: { comeBackWithResults: false } }));
+      else if (visit.queue)
+        await ok("taking the patient out of the queue", clerk.post(`${API_URL}/queue-entries/${visit.queue.entryId}/remove`, { headers: as(), data: { outcome: "cancelled" } }));
+      if (visit.status === "open")
+        await ok("closing the visit", clerk.post(`${API_URL}/encounters/${visitId}/close`, { headers: as() }));
+    }, { always: true });
+
+    await clerk.dispose();
+    await context.close();
+  },
+};
+
 const pharmacyFlow: Flow = {
   name: "pharmacy",
   about: "the pharmacist opens a made-up patient's prescription, chooses what to give it from, hears the price, prepares part of it through a lost answer and hands it over not paid, marks the rest not supplied, cancels another's preparation, is refused what the shelf or another desk does not allow, and a technician is told what a pharmacist prepares",
@@ -4593,7 +4798,7 @@ const pharmacyFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, triageFlow, consultationFlow, labFlow, rejectFlow, resultsFlow, reviewFlow, pharmacyFlow, cashierFlow, waiversFlow];
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, triageFlow, consultationFlow, labFlow, rejectFlow, resultsFlow, reviewFlow, cancelFlow, pharmacyFlow, cashierFlow, waiversFlow];
 
 // ---------------------------------------------------------------------------
 // The run

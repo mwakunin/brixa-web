@@ -2,6 +2,7 @@
 
 import { useId, useState } from "react";
 
+import type { CancelTarget } from "@/lib/cancel-order";
 import type { Drug, Frequency, MedicineDraft, MedicineField, MedicineProblems, Order } from "@/lib/consultation";
 
 import { TextField } from "@/components/text-field";
@@ -9,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { useDebounced } from "@/hooks/use-debounced";
 import { useDrugs } from "@/hooks/use-consultation";
 import { failureText } from "@/lib/api/refusal";
+import { cancellablePrescription } from "@/lib/cancel-order";
 import { doseLabel, drugName, LIMITS, searchedNow } from "@/lib/consultation";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
@@ -28,7 +30,7 @@ function newLine(drug: Drug): MedicineDraft {
  * patient. Nothing is sent until the main button; the pharmacy works out how
  * many to give, except for a medicine taken when needed.
  */
-export function Prescription({ lines, onChange, problems, needsReason, held, allergies, written }: {
+export function Prescription({ lines, onChange, problems, needsReason, held, allergies, written, cancelLocked, onCancel }: {
   lines: MedicineDraft[];
   onChange: (update: (known: MedicineDraft[]) => MedicineDraft[]) => void;
   problems: MedicineProblems;
@@ -39,6 +41,9 @@ export function Prescription({ lines, onChange, problems, needsReason, held, all
   allergies: string;
   /** What was already prescribed on this visit. */
   written: Order[];
+  /** Whether a cancel cannot be opened now: a write waits for its answer. */
+  cancelLocked: boolean;
+  onCancel: (target: CancelTarget) => void;
 }) {
   const searchId = useId();
   const [find, setFind] = useState("");
@@ -55,9 +60,24 @@ export function Prescription({ lines, onChange, problems, needsReason, held, all
     <section aria-labelledby={searchId} className="flex flex-col gap-2.5 border-t border-secondary pt-5">
       <h2 id={searchId} className="text-lg font-semibold">{words.prescription}</h2>
       {written.map(order => (
-        <div key={order.id} className="flex flex-col gap-1 rounded-lg border border-border bg-muted px-3.5 py-2.5">
-          <span className="font-semibold">{order.prescription ? words.prescriptionNumber(order.prescription.number) : words.prescribed}</span>
-          {order.items.map(item => <span key={item.id} className="text-secondary-foreground">{item.name}</span>)}
+        <div key={order.id} className="flex items-start justify-between gap-3 rounded-lg border border-border bg-muted px-3.5 py-2.5">
+          <div className="flex flex-col gap-1">
+            <span>
+              <span className="font-semibold">{order.prescription ? words.prescriptionNumber(order.prescription.number) : words.prescribed}</span>
+              {order.prescription?.voided && <span className="text-secondary-foreground">{` ${words.cancelling.cancelled}`}</span>}
+            </span>
+            {order.items.map(item => <span key={item.id} className="text-secondary-foreground">{item.name}</span>)}
+          </div>
+          {order.prescription && cancellablePrescription(order) && (
+            <Button
+              variant="quiet"
+              aria-label={words.cancelling.prescriptionWho(order.prescription.number)}
+              disabled={cancelLocked}
+              onClick={() => order.prescription && onCancel({ kind: "prescription", orderId: order.id, number: order.prescription.number })}
+            >
+              {words.cancelling.prescription}
+            </Button>
+          )}
         </div>
       ))}
       <fieldset disabled={held} className="flex min-w-0 flex-col gap-2.5">
