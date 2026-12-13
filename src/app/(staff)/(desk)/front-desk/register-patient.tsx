@@ -99,6 +99,8 @@ function fieldsOf(change: Partial<RegistrationDraft>): Field[] {
     idType: ["idNumber"],
     idNumber: ["idNumber"],
     noId: ["idNumber"],
+    residence: ["residence"],
+    paperNumber: ["paperNumber"],
     guardians: [],
   };
   return (Object.keys(change) as (keyof RegistrationDraft)[]).flatMap(key => touched[key]);
@@ -127,6 +129,7 @@ export function RegisterPatient({ draft, onDraft, onBack, onRegistered, onOpen }
   const [refused, setRefused] = useState<string | null>(null);
   const [told, setDuplicate] = useState<DuplicateCheck | null>(null);
   const [otherId, setOtherId] = useState(draft.idType !== "national_id");
+  const [onPaper, setOnPaper] = useState(draft.paperNumber !== "");
   // Bumped each time problems are found, to bring the first into view: some fields sit below the fold.
   const [checked, setChecked] = useState(0);
   const body = useRef<HTMLFieldSetElement>(null);
@@ -182,6 +185,13 @@ export function RegisterPatient({ draft, onDraft, onBack, onRegistered, onOpen }
       return;
     }
     const refusal = ended.error instanceof ApiError ? ended.error.refusal : null;
+    // Another patient was registered with this PO number: said at the number, in the API's words.
+    if (refusal?.kind === "refused" && refusal.code === "paper_number_taken") {
+      setProblems({ paperNumber: refusal.message });
+      setRefused(words.checkFields);
+      setChecked(times => times + 1);
+      return;
+    }
     if (refusal?.kind === "invalid") {
       const found = refusal.issues.map(issue => fieldProblem(issue.path, draft)).filter(found => found !== null);
       setProblems(Object.fromEntries(found.map(({ field, problem }) => [field, problem])));
@@ -315,7 +325,46 @@ export function RegisterPatient({ draft, onDraft, onBack, onRegistered, onOpen }
                       </div>
                     </div>
                   </div>
+                  <TextField
+                    label={(
+                      <>
+                        {words.residence}
+                        {" "}
+                        <span className="font-normal text-muted-foreground">{words.ifTheySay}</span>
+                      </>
+                    )}
+                    hint={words.residenceHint}
+                    autoComplete="off"
+                    maxLength={LIMITS.residence}
+                    value={draft.residence}
+                    onChange={event => change({ residence: event.target.value })}
+                    problem={problems.residence}
+                  />
                   <Guardians guardians={draft.guardians} problems={problems} change={change} changeGuardian={changeGuardian} />
+                  {onPaper
+                    ? (
+                        <TextField
+                          label={words.paperNumber}
+                          hint={words.onPaperHelp}
+                          autoComplete="off"
+                          autoFocus={draft.paperNumber === ""}
+                          maxLength={LIMITS.paperNumber}
+                          value={draft.paperNumber}
+                          onChange={event => change({ paperNumber: event.target.value })}
+                          problem={problems.paperNumber}
+                          inputClassName="w-[280px]"
+                        />
+                      )
+                    : (
+                        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg bg-muted px-3.5 py-1">
+                          <span>
+                            <strong>{words.onPaper}</strong>
+                            {" "}
+                            {words.onPaperHelp}
+                          </span>
+                          <Button variant="link" onClick={() => setOnPaper(true)}>{words.enterPaperNumber}</Button>
+                        </div>
+                      )}
                 </>
               )}
         </fieldset>

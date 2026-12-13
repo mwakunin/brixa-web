@@ -16,6 +16,7 @@ import { useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER } from "@/lib/api/repeat-safe";
+import { keptRecordOf } from "@/lib/patients";
 import { en } from "@/strings/en";
 
 type Appointment = paths["/appointments"]["get"]["responses"][200]["content"]["application/json"]["appointments"][number];
@@ -28,7 +29,10 @@ const words = en.frontDesk;
  * patient's visit, or uses the one open, and sends them to triage like any
  * visit. "Today" is Nairobi's.
  */
-export function BookedToday() {
+export function BookedToday({ onOpenKept }: {
+  /** A booking's record is marked as the same person as another: that one is opened. */
+  onOpenKept: (id: string) => void;
+}) {
   const id = useId();
   // The day's bookings move to the next day's at Nairobi's midnight, on a desk left open overnight.
   const today = useBusinessDate();
@@ -41,7 +45,7 @@ export function BookedToday() {
           ? <p className="text-secondary-foreground">{words.bookedNone}</p>
           : (
               <ul className="flex flex-col">
-                {appointments.data.map(appointment => <Booking key={appointment.id} appointment={appointment} date={today} />)}
+                {appointments.data.map(appointment => <Booking key={appointment.id} appointment={appointment} date={today} onOpenKept={onOpenKept} />)}
               </ul>
             )
         : !appointments.isError && <p role="status" className="text-muted-foreground">{words.bookedChecking}</p>}
@@ -61,7 +65,7 @@ export function BookedToday() {
  * the same check-in again. The answer marks the row checked in, without
  * reading the day's list again.
  */
-function Booking({ appointment, date }: { appointment: Appointment; date: string }) {
+function Booking({ appointment, date, onOpenKept }: { appointment: Appointment; date: string; onOpenKept: (id: string) => void }) {
   const queryClient = useQueryClient();
   const checkIn = useRepeatSafe<{ id: string }, CheckedIn>(`check-in:${appointment.id}`, async ({ key, body }, signal) => {
     const answer = await unwrap(api.POST("/appointments/{id}/check-in", { params: { path: { id: body.id } }, body: {}, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
@@ -74,6 +78,7 @@ function Booking({ appointment, date }: { appointment: Appointment; date: string
     return answer;
   });
   const { state } = checkIn;
+  const kept = state.kind === "refused" ? keptRecordOf(state.error) : null;
 
   return (
     <li className="flex flex-col gap-2 border-t border-secondary py-2">
@@ -105,6 +110,7 @@ function Booking({ appointment, date }: { appointment: Appointment; date: string
         <Alert variant="problem" className="text-sm">
           <AlertTitle>{en.writes.notDone}</AlertTitle>
           <AlertDescription>{failureText(state.error)}</AlertDescription>
+          {kept && <Button variant="link" className="self-start" onClick={() => onOpenKept(kept.id)}>{words.openKept(kept.opNumber)}</Button>}
         </Alert>
       )}
     </li>

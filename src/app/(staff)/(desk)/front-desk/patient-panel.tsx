@@ -20,7 +20,7 @@ import { mayReadAccount } from "@/lib/cashier";
 import { businessDate, clockTime } from "@/lib/dates";
 import { desksFor } from "@/lib/desks";
 import { formatKes } from "@/lib/money";
-import { type Fact, type FoundPatient, fullName, opNumberOf, recordFacts } from "@/lib/patients";
+import { type Fact, type FoundPatient, fullName, keptRecordOf, opNumberOf, recordFacts } from "@/lib/patients";
 import { hasOpenOutpatientVisit, type Visit, visitFact } from "@/lib/visits";
 import { emptyWalkIn, type WalkInDraft } from "@/lib/walk-in";
 import { en } from "@/strings/en";
@@ -63,13 +63,15 @@ function startedText(name: string, visit: Visit): string {
  * "Tests only, from an outside doctor's request" fills the panel with that
  * form until the tests are entered, or the clerk goes back.
  */
-export function PatientPanel({ id, found, arrival, onArrivalSent, onNext }: {
+export function PatientPanel({ id, found, arrival, onArrivalSent, onNext, onOpenKept }: {
   id: string;
   found: FoundPatient | null;
   arrival: Arrival | null;
   /** The visit asked for on registering has been sent: it is not to be sent again if the panel is shown again. */
   onArrivalSent: () => void;
   onNext: () => void;
+  /** This record is marked as the same person as another: that one is opened instead. */
+  onOpenKept: (id: string) => void;
 }) {
   const record = usePatient(id);
   const visits = usePatientVisits(id);
@@ -126,6 +128,7 @@ export function PatientPanel({ id, found, arrival, onArrivalSent, onNext }: {
   const alreadyHere = visits.data !== undefined && hasOpenOutpatientVisit(visits.data);
   const openVisitId = visits.data?.find(known => known.status === "open" && known.kind === "opd")?.id ?? null;
   const sending = state.kind === "sending" ? state.action.body.kind : null;
+  const kept = state.kind === "refused" ? keptRecordOf(state.error) : null;
 
   function footer() {
     const words = en.frontDesk;
@@ -150,6 +153,7 @@ export function PatientPanel({ id, found, arrival, onArrivalSent, onNext }: {
           <Alert variant="problem">
             <AlertTitle>{en.writes.notDone}</AlertTitle>
             <AlertDescription>{failureText(state.error)}</AlertDescription>
+            {kept && <Button variant="link" className="self-start" onClick={() => onOpenKept(kept.id)}>{words.openKept(kept.opNumber)}</Button>}
           </Alert>
         )}
         {/* On a narrow panel Emergency wraps below, full width; beside the main button it keeps its own width. */}

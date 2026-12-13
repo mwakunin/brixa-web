@@ -41,13 +41,24 @@ export function FrontDesk() {
   const searchInput = useRef<HTMLInputElement>(null);
   const queryClient = useQueryClient();
 
-  function choose(patient: FoundPatient) {
-    // Choosing a patient is asking to see them now: what was read before shows while their record and visits are read again.
-    void queryClient.invalidateQueries({ queryKey: patientKey(patient.id) });
-    setChosen(patient);
+  // Opening a patient is asking to see them now: what was read before shows while their record and visits are read again.
+  const open = useCallback((id: string, row: FoundPatient | null) => {
+    void queryClient.invalidateQueries({ queryKey: patientKey(id) });
+    setChosen(row);
     setArrival(null);
-    window.history.replaceState(null, "", `?patient=${patient.id}`);
+    window.history.replaceState(null, "", `?patient=${id}`);
+  }, [queryClient]);
+
+  // A record marked as the same person as another leads to the one kept, whose row this is not.
+  function choose(patient: FoundPatient) {
+    if (patient.sameAs)
+      open(patient.sameAs.id, null);
+    else
+      open(patient.id, patient);
   }
+
+  // A visit or a check-in refused for a record marked as the same person opens the one kept.
+  const openKept = useCallback((id: string) => open(id, null), [open]);
 
   function findNext() {
     setTerm("");
@@ -97,7 +108,7 @@ export function FrontDesk() {
       {/* Who to find, and who is booked: a column that scrolls on its own. */}
       <div className="flex min-h-0 w-[300px] shrink-0 flex-col gap-4 overflow-y-auto lg:w-[340px] xl:w-[380px] 2xl:w-[440px]">
         <PatientSearch inputRef={searchInput} term={term} onTerm={setTerm} chosenId={patientId} onChoose={choose} onRegister={startRegistering} />
-        <BookedToday />
+        <BookedToday onOpenKept={openKept} />
       </div>
       {patientId
         ? (
@@ -108,6 +119,7 @@ export function FrontDesk() {
               arrival={arrival?.patientId === patientId ? arrival : null}
               onArrivalSent={arrivalSent}
               onNext={findNext}
+              onOpenKept={openKept}
             />
           )
         : (

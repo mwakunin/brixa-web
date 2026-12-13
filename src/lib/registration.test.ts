@@ -43,6 +43,14 @@ describe("the body sent to register a patient", () => {
     expect(result.ok && "estimatedAgeYears" in result.body).toBe(false);
   });
 
+  it("carries where they live and a number given on paper, trimmed, only when typed", () => {
+    expect(registrationBody({ ...adult, residence: " Soko estate, near the water tank ", paperNumber: " po 12 " }, today)).toMatchObject({
+      ok: true,
+      body: { residence: "Soko estate, near the water tank", paperNumber: "po 12" },
+    });
+    expect(registrationBody({ ...adult, residence: "  ", paperNumber: "" }, today)).toEqual(registrationBody(adult, today));
+  });
+
   it("says the clerk saw the likely duplicates when told so", () => {
     expect(registrationBody(adult, today, true)).toMatchObject({ ok: true, body: { confirmNotDuplicate: true } });
   });
@@ -69,7 +77,7 @@ describe("the body sent to register a patient", () => {
   });
 
   it("puts someone who cannot say who they are on file under a placeholder name, every detail missing for that reason", () => {
-    expect(registrationBody({ ...emptyDraft, unidentified: true, sex: "male", age: "30", givenName: "ignored" }, today)).toEqual({
+    expect(registrationBody({ ...emptyDraft, unidentified: true, sex: "male", age: "30", givenName: "ignored", residence: "ignored", paperNumber: "PO0012" }, today)).toEqual({
       ok: true,
       body: { givenName: "Unknown", familyName: "Male", sex: "male", estimatedAgeYears: 30, noPhoneReason: "unidentified", noIdReason: "unidentified", unidentified: true, confirmNotDuplicate: false },
     });
@@ -129,6 +137,8 @@ describe("a field the API did not accept", () => {
     expect(fieldProblem("phone", adult)).toEqual({ field: "phone", problem: expect.stringContaining("Not a phone number we recognise") });
     expect(fieldProblem("identifiers.0.value", adult)?.field).toBe("idNumber");
     expect(fieldProblem("estimatedAgeYears", adult)?.field).toBe("age");
+    expect(fieldProblem("residence", adult)?.field).toBe("residence");
+    expect(fieldProblem("paperNumber", adult)).toEqual({ field: "paperNumber", problem: expect.stringContaining("Not a number from the paper series") });
     expect(fieldProblem("somethingElse", adult)).toBeNull();
   });
 

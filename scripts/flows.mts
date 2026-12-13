@@ -684,7 +684,7 @@ const resetFlow: Flow = {
 
 const frontDeskFlow: Flow = {
   name: "front-desk",
-  about: "the clerk finds a patient, starts their visit through a dropped answer, sends them on as an emergency, enters an outside request's tests, and checks in a booking",
+  about: "the clerk finds a patient, starts their visit through a dropped answer, sends them on as an emergency, enters an outside request's tests, checks in a booking, and is led from a record registered twice to the one kept",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -697,6 +697,7 @@ const frontDeskFlow: Flow = {
     let facilityId = "";
     let patientId = "";
     let bookedId = "";
+    let markedBookingId = "";
     let readsBeforeRetry = 0;
 
     const visitsOf = async (id: string) => (await (await context.request.get(`${API_URL}/encounters?patientId=${id}`, { headers: { "x-facility-id": facilityId } })).json() as { encounters: { id: string; kind: string; status: string }[] }).encounters;
@@ -989,6 +990,52 @@ const frontDeskFlow: Flow = {
       expect("the booking, checked in with a visit", [checked?.status, Boolean(checked?.encounterId)], ["checked_in", true]);
     });
 
+    await step("a record marked as the same person leads to the one kept: a visit or a check-in on it is refused with that record to open, and its search row opens it", async () => {
+      const as = { "x-facility-id": facilityId, "origin": APP_URL };
+      // The same patient registered again, later, booked for today before anyone noticed.
+      const twice = await context.request.post(`${API_URL}/patients`, { headers: as, data: { givenName: "Amani", middleNames: "Wema", familyName, sex: "female", dateOfBirth: "1990-04-21", noPhoneReason: "no_phone", noIdReason: "not_carried" } });
+      expect("registering the patient again", twice.status(), 201);
+      const marked = await twice.json() as { id: string; numbers: { number: string }[] };
+      const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi" }).format(new Date());
+      const { servicePoints } = await (await context.request.get(`${API_URL}/service-points`, { headers: { "x-facility-id": facilityId } })).json() as { servicePoints: { id: string; kind: string }[] };
+      const booked = await context.request.post(`${API_URL}/appointments`, { headers: as, data: { patientId: marked.id, servicePointId: servicePoints.find(point => point.kind === "consultation")?.id, date: today, time: "23:58" } });
+      expect("booking the second record for today", booked.status(), 201);
+      markedBookingId = (await booked.json() as { id: string }).id;
+      const kept = (await (await context.request.get(`${API_URL}/patients/${patientId}`, { headers: { "x-facility-id": facilityId } })).json() as { numbers: { kind: string; number: string }[] }).numbers.find(number => number.kind === "outpatient")?.number ?? "";
+      const twiceName = `Amani Wema ${familyName}`;
+      // Its record open at the desk, as the clerk works, when another desk marks it.
+      await page.goto(`${APP_URL}/front-desk?patient=${marked.id}`);
+      await heading(page).filter({ hasText: twiceName }).waitFor();
+      const marking = await context.request.post(`${API_URL}/patients/${marked.id}/same-person`, { headers: as, data: { otherPatientId: patientId } });
+      expect("marking the later record as the same person", marking.status(), 200);
+      const said = `This record is marked as the same person as ${kept}: use that record`;
+      // Its booking, checked in.
+      const row = page.getByRole("listitem").filter({ hasText: twiceName });
+      await row.getByRole("button", { name: "Check in" }).click();
+      await row.getByRole("alert").filter({ hasText: said }).waitFor();
+      await row.getByRole("button", { name: `Open ${kept}` }).click();
+      await heading(page).filter({ hasText: name }).waitFor();
+      expect("the record opened from the booking", new URL(page.url()).search, `?patient=${patientId}`);
+      // Its visit, started.
+      await page.goto(`${APP_URL}/front-desk?patient=${marked.id}`);
+      await heading(page).filter({ hasText: twiceName }).waitFor();
+      await page.getByRole("button", { name: "Start today's visit" }).click();
+      await alert(page, "Not done").filter({ hasText: said }).waitFor();
+      await page.getByRole("button", { name: `Open ${kept}` }).click();
+      await heading(page).filter({ hasText: name }).waitFor();
+      expect("the record opened from the visit refused", new URL(page.url()).search, `?patient=${patientId}`);
+      // Found by a search, the record marked says which is kept, and opens it.
+      await page.goto(`${APP_URL}/front-desk`);
+      await search.fill(familyName);
+      const marks = page.getByRole("button", { name: new RegExp(`^${twiceName}`) });
+      await marks.waitFor();
+      expect("the row of the record marked", (await marks.innerText()).split("\n"), [`${twiceName} ${marked.numbers[0]?.number}`, `Same person as ${kept}: opens that record`]);
+      await marks.click();
+      await heading(page).filter({ hasText: name }).waitFor();
+      expect("the record opened from the search", new URL(page.url()).search, `?patient=${patientId}`);
+      expect("the row of the record kept, marked chosen", await match.getAttribute("aria-pressed"), "true");
+    });
+
     await step("the tests and the visits opened are cancelled, so no list keeps a made-up patient", async () => {
       for (const item of testItems) {
         const cancelled = await context.request.post(`${API_URL}/order-items/${item}/cancel`, { headers: { "x-facility-id": facilityId, "origin": APP_URL }, data: { reason: "Entered by pnpm flows" } });
@@ -996,6 +1043,10 @@ const frontDeskFlow: Flow = {
       }
       await cancelOpenVisits(patientId);
       await cancelOpenVisits(bookedId);
+      if (markedBookingId) {
+        const cancelled = await context.request.post(`${API_URL}/appointments/${markedBookingId}/cancel`, { headers: { "x-facility-id": facilityId, "origin": APP_URL }, data: { reason: "Booked by pnpm flows" } });
+        expect("cancelling the booking", cancelled.status(), 200);
+      }
     }, { always: true });
 
     await context.close();
@@ -1004,13 +1055,14 @@ const frontDeskFlow: Flow = {
 
 const registerFlow: Flow = {
   name: "register",
-  about: "the clerk registers a child with a guardian through a lost answer, meets a likely duplicate, and registers an unidentified patient as an emergency",
+  about: "the clerk registers a child with a guardian through a lost answer, meets a likely duplicate, registers an unidentified patient as an emergency, and one registered on paper during a blackout with their PO number",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
     const search = page.getByRole("searchbox", { name: "Find a patient" });
-    // A made-up child, found by a family name no one else has: letters only, as a search for a name is.
-    const familyName = `Flows${RUN.replace(/\d/g, digit => "abcdefghij"[Number(digit)])}`;
+    // A made-up child, found by a family name no one else has: letters only, as a search for a name is. The R keeps it
+    // from being the front desk flow's, whose run has no digits about a quarter of the time.
+    const familyName = `FlowsR${RUN.replace(/\d/g, digit => "abcdefghij"[Number(digit)])}`;
     const name = `Baraka ${familyName}`;
     const born = String(new Date().getFullYear() - 4);
     let facilityId = "";
@@ -1159,6 +1211,52 @@ const registerFlow: Flow = {
       if (await same.isVisible())
         await same.click();
       await done.waitFor();
+    });
+
+    // A number from the paper series no other run has used: nine digits from the time.
+    const paper = `PO${Date.now() % 900_000_000 + 100_000_000}`;
+
+    /** Fills in an adult registered on paper during a blackout, by age, with where they live and the PO number typed as it may be. */
+    async function fillOnPaper(givenName: string, sex: "Female" | "Male", age: string): Promise<void> {
+      await page.getByLabel("First name").fill(givenName);
+      await page.getByLabel("Family name").fill(familyName);
+      await page.getByRole("button", { name: sex, exact: true }).click();
+      await page.getByLabel("Or about how old, in years").fill(age);
+      await page.getByLabel("Has no phone").check();
+      await page.getByLabel("Not carrying it today").check();
+      await page.getByLabel(/^Where they live/).fill("Flows estate, near the water tank");
+      await page.getByRole("button", { name: "Enter a PO number" }).click();
+      await page.getByLabel("PO number").fill(`po ${paper.slice(2)}`);
+    }
+
+    await step("a patient registered on paper during a blackout keeps the PO number, and search shows where they live and that the age is about that", async () => {
+      await page.getByRole("button", { name: "Find the next patient" }).click();
+      await register.click();
+      await fillOnPaper("Juma", "Male", "30");
+      await page.getByRole("button", { name: "Register only" }).click();
+      await page.getByRole("status").filter({ hasText: `Juma ${familyName} is registered, as ${paper}.` }).waitFor();
+      const fact = (label: string) => page.locator("dt", { hasText: label }).locator("xpath=following-sibling::dd").innerText();
+      expect("the record's facts", [await fact("Sex and age"), await fact("Lives in")], ["Male, about 30 years", "Flows estate, near the water tank"]);
+      await search.fill(familyName);
+      const row = page.getByRole("button", { name: new RegExp(`^Juma ${familyName}`) });
+      await row.waitFor();
+      expect("the search's row", (await row.innerText()).split("\n"), [`Juma ${familyName}`, `${paper} · Male · about 30 years · no phone · no ID`, "Flows estate, near the water tank"]);
+    });
+
+    await step("a PO number another patient has is refused at its field, in the API's words, and nobody is registered", async () => {
+      const before = (await found()).length;
+      await register.click();
+      await fillOnPaper("Zuri", "Female", "25");
+      const [answered] = await Promise.all([
+        page.waitForResponse(response => response.url() === `${API_URL}/patients` && response.request().method() === "POST"),
+        page.getByRole("button", { name: "Register only" }).click(),
+      ]);
+      expect("the answer", answered.status(), 409);
+      await page.getByText(`${paper} is already another patient's number`, { exact: true }).waitFor();
+      expect("the PO number, marked", await page.getByLabel("PO number").getAttribute("aria-invalid"), "true");
+      await alert(page, "see the marked fields").waitFor();
+      expect("patients registered", (await found()).length, before);
+      await page.getByRole("button", { name: "Back to search" }).click();
     });
 
     await step("the visits opened are cancelled, so no queue keeps a made-up patient", async () => {

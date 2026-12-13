@@ -74,6 +74,25 @@ export function PatientSearch({ inputRef, term, onTerm, chosenId, onChoose, onRe
           <ul aria-label={en.frontDesk.results} className="flex flex-col gap-2">
             {found.map((patient) => {
               const pressed = patient.id === chosenId;
+              // A record marked as the same person as another leads to the one kept.
+              if (patient.sameAs) {
+                return (
+                  <li key={patient.id}>
+                    <button
+                      type="button"
+                      disabled={!current}
+                      onClick={() => onChoose(patient)}
+                      className="flex min-h-16 w-full flex-col gap-0.5 rounded-lg border border-dashed border-input bg-muted px-3.5 py-2.5 text-left hover:border-foreground disabled:cursor-wait disabled:opacity-60"
+                    >
+                      <span className="font-semibold">
+                        {fullName(patient)}
+                        {patient.opNumber && <span className="font-normal text-muted-foreground">{` ${patient.opNumber}`}</span>}
+                      </span>
+                      <span className="text-sm text-secondary-foreground">{en.frontDesk.sameAs(patient.sameAs.opNumber)}</span>
+                    </button>
+                  </li>
+                );
+              }
               return (
                 <li key={patient.id}>
                   <button

@@ -37,6 +37,10 @@ export interface RegistrationDraft {
   idType: IdentityDocument;
   idNumber: string;
   noId: "not_carried" | "none_held" | null;
+  /** Where they live, if they say: a village, estate or landmark. */
+  residence: string;
+  /** The number given on paper while the system was down (PO0001 onwards), as typed. */
+  paperNumber: string;
   guardians: GuardianDraft[];
 }
 
@@ -45,7 +49,7 @@ export interface RegistrationDraft {
  * caps it (the generated types carry no lengths). The inputs stop there, so
  * nothing longer is ever sent; what is allowed inside them stays the API's to say.
  */
-export const LIMITS = { name: 100, phone: 30, idNumber: 60, relationship: 40 } as const;
+export const LIMITS = { name: 100, phone: 30, idNumber: 60, relationship: 40, residence: 100, paperNumber: 30 } as const;
 
 /** At most three contacts at registration; more are added to the record afterwards. */
 export const MAX_GUARDIANS = 3;
@@ -67,11 +71,13 @@ export const emptyDraft: RegistrationDraft = {
   idType: "national_id",
   idNumber: "",
   noId: null,
+  residence: "",
+  paperNumber: "",
   guardians: [],
 };
 
 type GuardianField = "name" | "relationship" | "phone" | "idNumber";
-export type Field = "givenName" | "middleNames" | "familyName" | "sex" | "dateOfBirth" | "age" | "phone" | "idNumber" | `guardians.${number}.${GuardianField}`;
+export type Field = "givenName" | "middleNames" | "familyName" | "sex" | "dateOfBirth" | "age" | "phone" | "idNumber" | "residence" | "paperNumber" | `guardians.${number}.${GuardianField}`;
 export type Problems = Partial<Record<Field, string>>;
 
 const words = en.register.problems;
@@ -186,6 +192,8 @@ export function registrationBody(draft: RegistrationDraft, today: string, confir
       ...(dateOfBirth ? { dateOfBirth } : { estimatedAgeYears: age ?? 0 }),
       ...(draft.noPhone ? { noPhoneReason: "no_phone" as const } : { phone: draft.phone.trim() }),
       ...(draft.noId ? { noIdReason: draft.noId } : { identifiers: [{ type: draft.idType, value: draft.idNumber.trim() }] }),
+      ...(filled(draft.residence) && { residence: draft.residence.trim() }),
+      ...(filled(draft.paperNumber) && { paperNumber: draft.paperNumber.trim() }),
       contacts,
       confirmNotDuplicate,
     },
@@ -215,6 +223,10 @@ export function fieldProblem(path: string, draft: RegistrationDraft): { field: F
     case "identifiers":
     case "noIdReason":
       return { field: "idNumber", problem: notAccepted.id };
+    case "residence":
+      return { field: "residence", problem: notAccepted.residence };
+    case "paperNumber":
+      return { field: "paperNumber", problem: notAccepted.paperNumber };
     case "contacts": {
       const at = typedGuardians(draft)[Number(index)]?.at;
       if (at === undefined)
