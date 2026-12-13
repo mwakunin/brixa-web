@@ -59,6 +59,19 @@ describe("an opening kept for every screen", () => {
     expect([readsWithheld(new Date()), forgotten()]).toEqual([false, [["e-1", "e-2"]]]);
   });
 
+  it("tells no screen when an opening kept is kept again, as each read of the visit gives it", () => {
+    const { queryClient } = client();
+    const open = { patientId: "p-6", encounterId: "e-1", expiresAt: "2026-12-10T09:00:00.000Z" };
+    keepOpening(queryClient, open);
+    const told = vi.fn();
+    const stop = watchOpenings(told);
+    keepOpening(queryClient, { ...open });
+    expect(told).not.toHaveBeenCalled();
+    keepOpening(queryClient, { ...open, expiresAt: "2026-12-10T09:30:00.000Z" });
+    expect(told).toHaveBeenCalled();
+    stop();
+  });
+
   it("forgets the other visits' reads once a read shows its visit closed, and nothing more when it would have lapsed", () => {
     const { queryClient, forgotten } = client();
     keepOpening(queryClient, { patientId: "p-2", encounterId: "e-2", expiresAt: "2026-12-10T12:00:00.000Z" });

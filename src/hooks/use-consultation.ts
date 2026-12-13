@@ -1,6 +1,6 @@
 "use client";
 
-import { type QueryClient, useQuery } from "@tanstack/react-query";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 
 import type { Consultation } from "@/lib/consultation";
@@ -10,7 +10,7 @@ import { keptChanges } from "@/lib/api/kept-changes";
 import { unwrap } from "@/lib/api/refusal";
 import { SEARCH_FROM } from "@/lib/consultation";
 
-import { endClosed, endLapsed, useReadsWithheld } from "./use-openings";
+import { endClosed, endLapsed, keepOpening, useReadsWithheld } from "./use-openings";
 
 export const consultationKey = (encounterId: string) => ["encounters", encounterId, "consultation"] as const;
 
@@ -27,11 +27,13 @@ const kept = keptChanges<Consultation>();
  * for a connection with nothing said.
  *
  * Each read shown ends the private records' openings lapsed meanwhile, and
- * any it shows ended with their visit: what they showed goes. From the moment
- * an opening ends until it is gone, no read is shown: one kept from before may
- * show what it opened.
+ * any it shows ended with their visit: what they showed goes. It keeps the
+ * reader's own opening it gives, so one made before the page was loaded ends
+ * on time too. From the moment an opening ends until it is gone, no read is
+ * shown: one kept from before may show what it opened.
  */
 export function useConsultation(encounterId: string) {
+  const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: consultationKey(encounterId),
     queryFn: () => kept.read(encounterId, async () => unwrap(api.GET("/encounters/{id}/consultation", { params: { path: { id: encounterId } } }))),
@@ -43,9 +45,12 @@ export function useConsultation(encounterId: string) {
   const data = useReadsWithheld() ? undefined : query.data;
   useEffect(() => {
     endLapsed();
-    if (data)
-      endClosed(data);
-  }, [data]);
+    if (!data)
+      return;
+    endClosed(data);
+    if (data.breakGlass)
+      keepOpening(queryClient, { patientId: data.patient.id, encounterId: data.breakGlass.encounterId, expiresAt: data.breakGlass.expiresAt });
+  }, [data, queryClient]);
   return { data, isError: query.isError, error: query.error, isFetching: query.isFetching, refetch: query.refetch };
 }
 

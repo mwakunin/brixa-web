@@ -11985,6 +11985,13 @@ export interface paths {
                                 diagnoses: string[];
                                 medicines: string[];
                             } | null;
+                            breakGlass: {
+                                /** Format: uuid */
+                                id: string;
+                                expiresAt: string;
+                                /** Format: uuid */
+                                encounterId: string | null;
+                            } | null;
                         };
                     };
                 };

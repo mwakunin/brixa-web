@@ -72,9 +72,11 @@ export function endClosed(read: { encounter: { id: string; status: string } }) {
   end(closedBy(openings, read), read.encounter.id);
 }
 
-/** Keeps an opening the API granted. */
+/** Keeps an opening the API granted, or gave with a read of the patient's visit: one kept already changes nothing. */
 export function keepOpening(queryClient: QueryClient, open: GlassOpen) {
   client = queryClient;
+  if (openings.some(known => known.patientId === open.patientId && known.expiresAt === open.expiresAt && known.encounterId === open.encounterId))
+    return;
   openings = [...openings.filter(known => known.patientId !== open.patientId || known.expiresAt !== open.expiresAt), open];
   if (!watching && typeof document !== "undefined") {
     watching = true;

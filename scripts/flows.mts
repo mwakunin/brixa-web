@@ -4164,7 +4164,7 @@ const cancelFlow: Flow = {
 
 const glassFlow: Flow = {
   name: "break-glass",
-  about: "the doctor sees a locked patient's records only as private, by count and day; opening them asks why, then words for Other, and Do not open them sends nothing; opened through a lost answer under one key, they show, with until when, and the reason is kept for the review; once the opening lapses, what it showed goes, though the doctor had left the screen",
+  about: "the doctor sees a locked patient's records only as private, by count and day; opening them asks why, then words for Other, and Do not open them sends nothing; opened through a lost answer under one key, they show, with until when, and the reason is kept for the review; reloaded, the page learns the opening again; once it lapses, what it showed goes, though the doctor had left the screen",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -4294,6 +4294,20 @@ const glassFlow: Flow = {
       await box.waitFor({ state: "detached" });
       expect("the keyboard, back on the main button once they are read", /^BUTTON (?!Open|Do not|Try again: open|Read them)/.test(await focusedText()), true);
       expect("the opening, as the API keeps it", [(await grantsOf()).length, grant?.reason, grant?.encounterId, grant?.patientLocked], [1, "Unconscious or cannot say: Flows: found collapsed, on what medicines?", visitId, true]);
+    });
+
+    await step("reloaded while they are open, the page learns the opening again from the visit's read: they show, with until when", async () => {
+      // Each read gives the opening's end as its answer did, though the API keeps it for longer.
+      await page.route(readCall, async (route) => {
+        const answered = await route.fetch();
+        const read = await answered.json() as { breakGlass: { expiresAt: string } | null };
+        return route.fulfill({ response: answered, json: read.breakGlass ? { ...read, breakGlass: { ...read.breakGlass, expiresAt: lapsesAt } } : read });
+      });
+      await page.reload();
+      await heading(page).filter({ hasText: name }).waitFor();
+      await page.getByText(complaint).first().waitFor();
+      const until = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Nairobi", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(lapsesAt));
+      await page.getByRole("status").filter({ hasText: `Private records open to you until ${until}, or until this visit closes. Each one you read is recorded.` }).waitFor();
     });
 
     await step("once the opening lapses, what it showed goes, though the doctor had left for another screen: back with the patient, nothing opened shows before the visit is read again", async () => {
