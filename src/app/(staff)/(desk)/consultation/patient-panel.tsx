@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { CancelSent, CancelTarget } from "@/lib/cancel-order";
 import type { ConsultDraft, Finished, FinishSent, OrderBody } from "@/lib/consult-press";
 import type { Consultation, Diagnosis, MedicineProblems, Note, NoteDraft, Order, Orderable, PrescriptionBody, Result } from "@/lib/consultation";
+import type { Grant } from "@/lib/private-records";
 import type { ReasonProblem } from "@/lib/reasons";
 import type { QueueEntry } from "@/lib/triage";
 
@@ -48,6 +49,7 @@ import {
 } from "@/lib/consultation";
 import { businessDate, clockTime } from "@/lib/dates";
 import { formatKes } from "@/lib/money";
+import { datesWords, glassProblem, glassReason, openWords, stillOpen, withheld } from "@/lib/private-records";
 import { NO_REASON } from "@/lib/reasons";
 import { cn } from "@/lib/utils";
 import { ageWords, emptyAllergy } from "@/lib/triage";
@@ -58,6 +60,7 @@ import { AllergyForm } from "./allergy-form";
 import { CancelBox } from "./cancel";
 import { EarlierVisits } from "./earlier-visits";
 import { Prescription } from "./prescription";
+import { GlassFoot, PrivateRecords } from "./private-records";
 import { type Checking, Results } from "./results";
 
 const words = en.consultation;
@@ -195,6 +198,22 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
   const held = running || steps.some(state => waitingIn(state) !== null);
   const problem = stepProblem(steps);
 
+  // Opening the private records (board 11c): with why, from the foot while it is asked.
+  const glass = useRepeatSafe<{ reason: string }, Grant>(`glass:${entry.patient.id}`, async ({ key, body }, signal) =>
+    unwrap(api.POST("/patients/{id}/break-glass", { params: { path: { id: entry.patient.id } }, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
+  // While an opening waits for its answer, it is shown as sent, and only Try again goes on.
+  const glassSent = waitingIn(glass.state)?.body ?? null;
+  const glassing = draft.glass !== null || glassSent !== null;
+  // A refusal shown is the one this asking came to, not one from before it was asked again.
+  const [glassBefore, setGlassBefore] = useState<WriteState<unknown, unknown> | null>(null);
+  const glassRefused = glass.state.kind === "refused" && glass.state !== glassBefore ? glass.state.error : null;
+  const [glassShownProblem, setGlassShownProblem] = useState<ReasonProblem | null>(null);
+  const [glassPointed, setGlassPointed] = useState(0);
+  const glassHeading = useRef<HTMLHeadingElement>(null);
+  const wasGlassing = useRef(glassing);
+  const shut = withheld(consultation);
+  const opened = stillOpen(draft.glassOpen, apiNow()) ? draft.glassOpen : null;
+
   // Cancelling a test or a prescription (board 11b): one at a time, with the foot's buttons while it is open.
   const cancel = useRepeatSafe<CancelSent, Order>(`cancel:${encounterId}`, async ({ key, body }, signal) => {
     const headers = { [IDEMPOTENCY_HEADER]: key };
@@ -208,7 +227,7 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
   const cancelSent = waitingIn(cancel.state)?.body ?? null;
   const cancelling = cancelSent?.target ?? draft.cancel?.target ?? null;
   const cancelKey = cancelling && (cancelling.kind === "test" ? cancelling.itemId : cancelling.orderId);
-  const cancelLocked = held || cancelSent !== null || cancel.state.kind === "sending";
+  const cancelLocked = held || cancelSent !== null || cancel.state.kind === "sending" || glassing;
   const cancelRefused = cancel.state.kind === "refused" && cancelling && sameTarget(cancel.state.action.body.target, cancelling) ? cancel.state.error : null;
   // Taken or cancelled at another computer: nothing is left to press, and the visit is read again to show it.
   const cancelEnded = cancelRefused !== null && cancelOver(cancelRefused);
@@ -218,6 +237,7 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
   const [cancelledNow, setCancelledNow] = useState<string | null>(null);
   const cancelHeading = useRef<HTMLHeadingElement>(null);
   const wasCancelling = useRef(cancelKey !== null);
+
   const doneSoFar = [
     progress.ordered > 0 ? words.doneSteps.ordered(progress.ordered) : null,
     progress.recorded > 0 ? words.doneSteps.recorded(progress.recorded) : null,
@@ -265,6 +285,26 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
       showFirstProblem(work.current);
   }, [cancelPointed]);
 
+  // Opening asked takes the keyboard, in view; answered or left, the keyboard goes back to the main button.
+  useEffect(() => {
+    if (glassing) {
+      glassHeading.current?.scrollIntoView({ block: "center" });
+      glassHeading.current?.focus({ preventScroll: true });
+    }
+    else if (wasGlassing.current) {
+      main.current?.focus();
+    }
+    wasGlassing.current = glassing;
+  }, [glassing]);
+  useEffect(() => {
+    if (glass.state.kind === "no_answer")
+      main.current?.focus();
+  }, [glass.state.kind]);
+  useEffect(() => {
+    if (glassPointed > 0)
+      showFirstProblem(work.current);
+  }, [glassPointed]);
+
   // What must be put right on a medicine is brought into view, and the keyboard taken to its field, as at triage.
   useEffect(() => {
     if (Object.keys(medicineProblems).length === 0)
@@ -282,6 +322,36 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
     setCancelShownProblem(null);
     setCancelledNow(null);
     setDraft(known => (known.cancel && sameTarget(known.cancel.target, target) ? known : { ...known, cancel: { target, pick: NO_REASON } }));
+  }
+
+  function openGlass() {
+    setEarlier(false);
+    setGlassShownProblem(null);
+    setGlassBefore(glass.state);
+    setCancelledNow(null);
+    setDraft(known => ({ ...known, glass: known.glass ?? NO_REASON }));
+  }
+
+  /** Opens the private records, with why; then the visit, and any earlier one opened later, is read again to show them. */
+  async function pressGlass() {
+    let body = glassSent;
+    if (body === null) {
+      if (!draft.glass)
+        return;
+      const pick = draft.glass;
+      const found = glassProblem(pick);
+      setGlassShownProblem(found);
+      if (found !== null || pick.code === null) {
+        setGlassPointed(count => count + 1);
+        return;
+      }
+      body = { reason: glassReason({ code: pick.code, note: pick.note }) };
+    }
+    const ended = await glass.press(body);
+    if (ended.kind === "done") {
+      setDraft(known => ({ ...known, glass: null, glassOpen: { expiresAt: ended.result.expiresAt, withVisit: ended.result.encounterId !== null } }));
+      void queryClient.invalidateQueries({ predicate: query => query.queryKey[0] === "encounters" && query.queryKey[2] === "consultation" });
+    }
   }
 
   /** Cancels what is open, with why; once it is cancelled, the visit shows it so without another read. */
@@ -452,7 +522,7 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
           </p>
         )}
       </div>
-      {earlier && <EarlierVisits patientId={entry.patient.id} current={encounterId} onBack={() => setEarlier(false)} />}
+      {earlier && <EarlierVisits patientId={entry.patient.id} name={name} current={encounterId} onBack={() => setEarlier(false)} onOpenPrivate={openGlass} openDisabled={running || held || cancelling !== null || glassing} />}
       {/* Positioned, so a label kept for screen readers alone stays inside it and never makes the page scroll. */}
       <div ref={work} className={cn("relative min-h-0 flex-1 flex-col overflow-y-auto px-6 py-5", earlier ? "hidden" : "flex")}>
         <div className="flex min-w-0 max-w-[1100px] flex-col gap-6">
@@ -463,8 +533,29 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
               {!draft.allergy && <Button variant="quiet" disabled={running} onClick={() => setDraft(known => ({ ...known, allergy: emptyAllergy }))}>{words.recordAllergy}</Button>}
             </div>
             {triaged && <p className="text-sm text-muted-foreground">{words.takenAtTriage(clockTime(new Date("recordedAt" in triaged ? triaged.recordedAt : triaged.observedAt)), triaged.recordedBy.name)}</p>}
-            {consultation.restricted.length > 0 && <p className="text-sm text-muted-foreground">{words.restricted(consultation.restricted.length)}</p>}
           </div>
+          {opened && <p role="status" className="rounded-lg border border-border-strong px-4 py-3">{openWords(opened)}</p>}
+          {(shut.count > 0 || glassing) && (
+            <PrivateRecords
+              count={shut.count}
+              dates={datesWords(shut.dates, today)}
+              name={name}
+              asking={glassing
+                ? {
+                    pick: draft.glass ?? NO_REASON,
+                    problem: glassShownProblem,
+                    held: glassSent !== null,
+                    onChange: (pick) => {
+                      setDraft(known => ({ ...known, glass: known.glass && pick }));
+                      setGlassShownProblem(null);
+                    },
+                  }
+                : null}
+              onOpen={openGlass}
+              openDisabled={running || held || cancelling !== null}
+              headingRef={glassHeading}
+            />
+          )}
           {draft.allergy && (
             <AllergyForm
               patientId={entry.patient.id}
@@ -531,7 +622,22 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
         </div>
       </div>
       <div className={cn("flex-none flex-col gap-2 border-t border-border bg-card px-6 py-3.5 shadow-[0_-6px_16px_rgba(15,23,42,0.06)]", earlier ? "hidden" : "flex")}>
-        {cancelling
+        {glassing
+          ? (
+              <GlassFoot
+                sending={glass.state.kind === "sending"}
+                noAnswer={glass.state.kind === "no_answer"}
+                sent={glassSent !== null}
+                refused={glassRefused}
+                onPress={() => void pressGlass()}
+                onKeep={() => {
+                  setGlassShownProblem(null);
+                  setDraft(known => ({ ...known, glass: null }));
+                }}
+                mainRef={main}
+              />
+            )
+          : cancelling
           ? (
               <>
                 {cancel.state.kind === "no_answer" && (

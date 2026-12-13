@@ -12,8 +12,10 @@ import { apiNow } from "@/lib/api/clock";
 import { failureText } from "@/lib/api/refusal";
 import { earlierVisits, NOTE_PARTS, resultsShown, vitalsShown } from "@/lib/consultation";
 import { businessDate, clockTime } from "@/lib/dates";
+import { datesWords, withheld } from "@/lib/private-records";
 import { en } from "@/strings/en";
 
+import { PrivateRecords } from "./private-records";
 import { ResultCard } from "./results";
 
 const words = en.consultation;
@@ -23,7 +25,16 @@ const words = en.consultation;
  * The list and each visit opened are audited reads, made when the doctor
  * asks. Today's visit, with all that is typed, stays as it was behind them.
  */
-export function EarlierVisits({ patientId, current, onBack }: { patientId: string; current: string; onBack: () => void }) {
+export function EarlierVisits({ patientId, name, current, onBack, onOpenPrivate, openDisabled }: {
+  patientId: string;
+  /** The patient's name, for opening what is private. */
+  name: string;
+  current: string;
+  onBack: () => void;
+  /** Back to today's visit, to ask why the private records are opened. */
+  onOpenPrivate: () => void;
+  openDisabled: boolean;
+}) {
   const [opened, setOpened] = useState<{ id: string; line: string } | null>(null);
   const visits = usePatientVisits(patientId, { failsOffline: true });
   const listed = visits.data ? earlierVisits(visits.data, current, businessDate(apiNow())) : null;
@@ -32,7 +43,7 @@ export function EarlierVisits({ patientId, current, onBack }: { patientId: strin
       <div className="relative flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
         <h2 className="text-lg font-semibold">{opened ? opened.line : words.earlier.title}</h2>
         {opened
-          ? <EarlierVisit encounterId={opened.id} />
+          ? <EarlierVisit encounterId={opened.id} name={name} onOpenPrivate={onOpenPrivate} openDisabled={openDisabled} />
           : (
               <>
                 <Reading read={visits} />
@@ -72,26 +83,27 @@ function Reading({ read }: { read: { data?: unknown; isError: boolean; error: un
   return read.data ? null : <p role="status" className="text-muted-foreground">{words.earlier.reading}</p>;
 }
 
-function EarlierVisit({ encounterId }: { encounterId: string }) {
+function EarlierVisit({ encounterId, ...open }: { encounterId: string; name: string; onOpenPrivate: () => void; openDisabled: boolean }) {
   const read = useConsultation(encounterId);
   return (
     <>
       <Reading read={read} />
-      {read.data && <EarlierRecord visit={read.data} />}
+      {read.data && <EarlierRecord visit={read.data} {...open} />}
     </>
   );
 }
 
-function EarlierRecord({ visit }: { visit: Consultation }) {
+function EarlierRecord({ visit, name, onOpenPrivate, openDisabled }: { visit: Consultation; name: string; onOpenPrivate: () => void; openDisabled: boolean }) {
   const notes = visit.notes.filter(note => note.status === "signed" && !note.enteredInError);
   const diagnoses = visit.diagnoses.filter(diagnosis => diagnosis.endedAt === null);
   const medicines = visit.orders.filter(order => order.prescription !== null && !order.prescription.voided).flatMap(order => order.items.filter(item => item.medication !== null && item.status !== "cancelled"));
   const vitals = vitalsShown(visit.vitals);
   const nothing = !visit.complaint && vitals.length + diagnoses.length + visit.results.length + medicines.length + notes.length === 0;
+  const shut = withheld({ restricted: visit.restricted });
   const labels = { presentingComplaint: words.earlier.complaintPart, history: words.notePart.history, examination: words.notePart.examination, plan: words.notePart.plan };
   return (
     <div className="flex max-w-[900px] flex-col gap-5">
-      {visit.restricted.length > 0 && <p className="text-sm text-muted-foreground">{words.restricted(visit.restricted.length)}</p>}
+      {shut.count > 0 && <PrivateRecords count={shut.count} dates={datesWords(shut.dates, businessDate(apiNow()))} name={name} asking={null} onOpen={onOpenPrivate} openDisabled={openDisabled} />}
       {nothing && visit.restricted.length === 0 && <p className="text-secondary-foreground">{words.earlier.nothing}</p>}
       {(visit.complaint || vitals.length > 0) && (
         <div className="flex flex-col gap-1">

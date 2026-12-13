@@ -3994,6 +3994,148 @@ const cancelFlow: Flow = {
   },
 };
 
+const glassFlow: Flow = {
+  name: "break-glass",
+  about: "the doctor sees a locked patient's records only as private, by count and day; opening them asks why, then words for Other, and Do not open them sends nothing; opened through a lost answer under one key, they show, with until when, and the reason is kept for the review",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    const familyName = `Flows${RUN}`;
+    const name = `Faraji ${familyName}`;
+    const clinic = "General OPD";
+    const complaint = "Flows: chest pain since the morning";
+    let facilityId = "";
+    let patientId = "";
+    let visitId = "";
+    let doctorIn = false;
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    const ok = async (what: string, sent: Promise<APIResponse>, status = 200) => {
+      const answered = await sent;
+      expect(what, answered.status(), status);
+      return answered.json();
+    };
+    const clerk = await elsewhereAs("frontdesk");
+    const admin = await elsewhereAs("admin");
+    const doctor = context.request;
+    interface Granted { id: string; patient: { id: string }; reason: string; expiresAt: string; encounterId: string | null; patientLocked: boolean; review: unknown }
+    const grantsOf = async () => ((await (await admin.get(`${API_URL}/break-glass`, { headers: as() })).json()) as { breakGlass: Granted[] }).breakGlass.filter(grant => grant.patient.id === patientId);
+    const keys: string[] = [];
+    page.on("request", (made) => {
+      if (made.method() === "POST" && /^\/patients\/[\w-]+\/break-glass$/.test(new URL(made.url()).pathname))
+        keys.push(made.headers()["idempotency-key"] ?? "");
+    });
+    const focusedText = () => page.evaluate(() => `${document.activeElement?.tagName} ${document.activeElement?.textContent ?? ""}`);
+    const box = page.getByRole("heading", { name: /^\d+ records? (?:is|are) private$/ });
+    const press = page.getByRole("button", { name: "Open the private records for this visit" });
+
+    await step("a made-up patient whose whole record is locked comes from triage; the doctor sees what is private by its count and day, and not the triage", async () => {
+      const { facilities } = await (await clerk.get(`${API_URL}/me/facilities`)).json() as { facilities: { id: string; name: string }[] };
+      facilityId = facilities.find(facility => facility.name === "Sample Hospital")?.id ?? "";
+      const nurse = await elsewhereAs("triage");
+      const { servicePoints } = await (await nurse.get(`${API_URL}/service-points`, { headers: as() })).json() as { servicePoints: { id: string; name: string; kind: string }[] };
+      const triagePoint = servicePoints.find(point => point.kind === "triage")?.id ?? "";
+      const clinicId = servicePoints.find(point => point.name === clinic)?.id ?? "";
+      patientId = (await ok("registering the patient", clerk.post(`${API_URL}/patients`, { headers: as(), data: { givenName: "Faraji", familyName, sex: "male", dateOfBirth: "1981-02-11", noPhoneReason: "no_phone", noIdReason: "not_carried" } }), 201) as { id: string }).id;
+      visitId = (await ok("opening the visit", clerk.post(`${API_URL}/encounters`, { headers: as(), data: { patientId, kind: "opd" } }), 201) as { id: string }).id;
+      const { entries } = await (await nurse.get(`${API_URL}/service-points/${triagePoint}/queue`, { headers: as() })).json() as { entries: { entryId: string; encounterId: string }[] };
+      const entryId = entries.find(entry => entry.encounterId === visitId)?.entryId ?? "";
+      await ok("calling the patient in at triage", nurse.post(`${API_URL}/queue-entries/${entryId}/serve`, { headers: as() }));
+      await ok("the triage", nurse.post(`${API_URL}/queue-entries/${entryId}/triage`, { headers: as(), data: { complaint, allergies: [{ noKnownAllergies: true }], priority: "routine", nextServicePointId: clinicId } }));
+      await nurse.dispose();
+      await ok("locking the record of a known person", admin.put(`${API_URL}/patients/${patientId}/record-lock`, { headers: as(), data: { recordLock: "known_person", reason: "Flows: a known person" } }));
+      await authRoom(1);
+      await signInAs(page, seeded("doctor"), SEED_PASSWORD);
+      doctorIn = true;
+      await page.waitForURL("**/consultation**");
+      await page.getByRole("button", { name: new RegExp(`^${clinic}`) }).click();
+      await page.getByRole("button", { name: `Call in ${name}` }).click();
+      await heading(page).filter({ hasText: name }).waitFor();
+      await box.waitFor();
+      await page.getByText("Today. Only staff given access see them.", { exact: true }).waitFor();
+      expect("the complaint, shown", await page.getByText(complaint).count(), 0);
+    });
+
+    await step("opening them asks why, then words for Other, and Do not open them shuts it with nothing sent, the keyboard back on the main button", async () => {
+      await page.getByRole("button", { name: "Open them" }).click();
+      await press.waitFor();
+      expect("the keyboard, at what is asked", await focused(box), true);
+      await page.getByRole("note").filter({ hasText: `Open them only if you need them to treat ${name} now.` }).waitFor();
+      await press.click();
+      await page.getByText("Say why you need them now.", { exact: true }).waitFor();
+      await page.getByRole("button", { name: "Other", exact: true }).click();
+      await press.click();
+      await page.getByText("Say why, for Other.", { exact: true }).waitFor();
+      expect("the keyboard, at what must be said", await focused(page.getByLabel("Anything to add (needed for Other)")), true);
+      await page.getByRole("button", { name: "Do not open them" }).click();
+      await press.waitFor({ state: "detached" });
+      await page.getByRole("button", { name: "Open them" }).waitFor();
+      expect("the keyboard, back on the main button", /^BUTTON (?!Open|Do not)/.test(await focusedText()), true);
+      expect("openings sent", keys.length, 0);
+    });
+
+    await step("opened through a lost answer under one key: held as sent, then the triage shows, with until when, and the reason is kept for the review", async () => {
+      await page.getByRole("button", { name: "Open them" }).click();
+      const unconscious = page.getByRole("button", { name: "Unconscious or cannot say" });
+      expect("why, asked afresh", await unconscious.getAttribute("aria-pressed"), "false");
+      await unconscious.click();
+      await page.getByLabel("Anything to add (needed for Other)").fill("Flows: found collapsed, on what medicines?");
+      const glassCall = (url: URL) => /^\/patients\/[\w-]+\/break-glass$/.test(url.pathname);
+      let lost = false;
+      await page.route(glassCall, async (route) => {
+        if (route.request().method() !== "POST" || lost)
+          return route.continue();
+        lost = true;
+        const answered = await route.fetch();
+        if (!answered.ok())
+          return route.fulfill({ response: answered });
+        await route.abort("connectionreset");
+      });
+      await press.click();
+      await page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
+      expect("why, held as sent", [await unconscious.getAttribute("aria-pressed"), await unconscious.isDisabled()], ["true", true]);
+      expect("Do not open them, while only Try again goes on", await page.getByRole("button", { name: "Do not open them" }).count(), 0);
+      await page.getByRole("button", { name: "Try again: open the private records" }).click();
+      const [grant] = await grantsOf();
+      const until = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Nairobi", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(grant?.expiresAt ?? 0));
+      await page.getByRole("status").filter({ hasText: `Private records open to you until ${until}, or until this visit closes. Each one you read is recorded.` }).waitFor();
+      await page.unroute(glassCall);
+      expect("one key, sent twice", [keys.length, keys[0] !== "" && keys[0] === keys[1]], [2, true]);
+      await page.getByText(complaint).first().waitFor();
+      await box.waitFor({ state: "detached" });
+      expect("the keyboard, back on the main button", /^BUTTON (?!Open|Do not|Try again: open)/.test(await focusedText()), true);
+      expect("the opening, as the API keeps it", [(await grantsOf()).length, grant?.reason, grant?.encounterId, grant?.patientLocked], [1, "Unconscious or cannot say: Flows: found collapsed, on what medicines?", visitId, true]);
+    });
+
+    // What is left, each part by those who can clear it, so one that cannot sign in stops no other.
+    await step("the administrator reviews the opening and unlocks the record", async () => {
+      if (!patientId)
+        return;
+      for (const grant of (await grantsOf()).filter(one => one.review === null))
+        await ok("reviewing the opening", admin.post(`${API_URL}/break-glass/${grant.id}/review`, { headers: as(), data: {} }));
+      await ok("unlocking the record", admin.put(`${API_URL}/patients/${patientId}/record-lock`, { headers: as(), data: { recordLock: null, reason: "Flows: done with" } }));
+      await admin.dispose();
+    }, { always: true });
+
+    await step("the fee is cancelled, the patient is finished with, and the visit closed", async () => {
+      if (!visitId)
+        return;
+      const finance = await elsewhereAs("finance");
+      const { charges } = await (await finance.get(`${API_URL}/encounters/${visitId}/charges`, { headers: as() })).json() as { charges: { id: string; cancelledAt: string | null }[] };
+      for (const charge of charges.filter(standing => standing.cancelledAt === null))
+        await ok("cancelling a charge", finance.post(`${API_URL}/charges/${charge.id}/cancel`, { headers: as(), data: { reason: "Charged by pnpm flows" } }));
+      await finance.dispose();
+      const visit = await (await clerk.get(`${API_URL}/encounters/${visitId}`, { headers: as() })).json() as { status: string; queue: { entryId: string; status: string } | null };
+      if (visit.queue?.status === "serving" && doctorIn)
+        await ok("finishing with the patient", doctor.post(`${API_URL}/queue-entries/${visit.queue.entryId}/finish`, { headers: as(), data: { comeBackWithResults: false } }));
+      else if (visit.queue)
+        await ok("taking the patient out of the queue", clerk.post(`${API_URL}/queue-entries/${visit.queue.entryId}/remove`, { headers: as(), data: { outcome: "cancelled" } }));
+      if (visit.status === "open")
+        await ok("closing the visit", clerk.post(`${API_URL}/encounters/${visitId}/close`, { headers: as() }));
+      await clerk.dispose();
+    }, { always: true });
+  },
+};
+
 const pharmacyFlow: Flow = {
   name: "pharmacy",
   about: "the pharmacist opens a made-up patient's prescription, chooses what to give it from, hears the price, prepares part of it through a lost answer and hands it over not paid, marks the rest not supplied, cancels another's preparation, is refused what the shelf or another desk does not allow, and a technician is told what a pharmacist prepares",
@@ -4798,7 +4940,7 @@ const pharmacyFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, triageFlow, consultationFlow, labFlow, rejectFlow, resultsFlow, reviewFlow, cancelFlow, pharmacyFlow, cashierFlow, waiversFlow];
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, triageFlow, consultationFlow, labFlow, rejectFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, waiversFlow];
 
 // ---------------------------------------------------------------------------
 // The run

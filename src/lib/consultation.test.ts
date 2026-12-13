@@ -93,8 +93,8 @@ describe("the last visit in one line", () => {
     expect(lastVisitWords(null, today)).toBeNull();
   });
 
-  it("says a restricted visit is not shown", () => {
-    expect(lastVisitWords(last({ restricted: true }), today)).toBe("Last visit, 3 March: not shown to you, as its record is restricted.");
+  it("says a private visit is not shown", () => {
+    expect(lastVisitWords(last({ restricted: true }), today)).toBe("Last visit, 3 March: private, and not shown to you.");
   });
 });
 
