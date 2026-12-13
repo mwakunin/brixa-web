@@ -7,6 +7,7 @@ import type { Consultation } from "@/lib/consultation";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useConsultation } from "@/hooks/use-consultation";
+import { useOpening } from "@/hooks/use-openings";
 import { usePatientVisits, VISITS_PAGE } from "@/hooks/use-patients";
 import { apiNow } from "@/lib/api/clock";
 import { failureText } from "@/lib/api/refusal";
@@ -43,7 +44,7 @@ export function EarlierVisits({ patientId, name, current, onBack, onOpenPrivate,
       <div className="relative flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
         <h2 className="text-lg font-semibold">{opened ? opened.line : words.earlier.title}</h2>
         {opened
-          ? <EarlierVisit encounterId={opened.id} name={name} onOpenPrivate={onOpenPrivate} openDisabled={openDisabled} />
+          ? <EarlierVisit encounterId={opened.id} patientId={patientId} name={name} onOpenPrivate={onOpenPrivate} openDisabled={openDisabled} />
           : (
               <>
                 <Reading read={visits} />
@@ -83,17 +84,26 @@ function Reading({ read }: { read: { data?: unknown; isError: boolean; error: un
   return read.data ? null : <p role="status" className="text-muted-foreground">{words.earlier.reading}</p>;
 }
 
-function EarlierVisit({ encounterId, ...open }: { encounterId: string; name: string; onOpenPrivate: (shut: { count: number; dates: string[] }) => void; openDisabled: boolean }) {
+function EarlierVisit({ encounterId, patientId, ...open }: { encounterId: string; patientId: string; name: string; onOpenPrivate: (shut: { count: number; dates: string[] }) => void; openDisabled: boolean }) {
   const read = useConsultation(encounterId);
+  // Opened already, what is still shut was read before: it is read again, not opened again.
+  const opened = useOpening(patientId) !== null;
   return (
     <>
       <Reading read={read} />
-      {read.data && <EarlierRecord visit={read.data} {...open} />}
+      {read.data && <EarlierRecord visit={read.data} readAgain={opened ? { onRead: () => void read.refetch(), reading: read.isFetching } : null} {...open} />}
     </>
   );
 }
 
-function EarlierRecord({ visit, name, onOpenPrivate, openDisabled }: { visit: Consultation; name: string; onOpenPrivate: (shut: { count: number; dates: string[] }) => void; openDisabled: boolean }) {
+function EarlierRecord({ visit, name, readAgain, onOpenPrivate, openDisabled }: {
+  visit: Consultation;
+  name: string;
+  /** While the private records are open to the reader: what is shut is read again instead. */
+  readAgain: { onRead: () => void; reading: boolean } | null;
+  onOpenPrivate: (shut: { count: number; dates: string[] }) => void;
+  openDisabled: boolean;
+}) {
   const notes = visit.notes.filter(note => note.status === "signed" && !note.enteredInError);
   const diagnoses = visit.diagnoses.filter(diagnosis => diagnosis.endedAt === null);
   const medicines = visit.orders.filter(order => order.prescription !== null && !order.prescription.voided).flatMap(order => order.items.filter(item => item.medication !== null && item.status !== "cancelled"));
@@ -103,7 +113,17 @@ function EarlierRecord({ visit, name, onOpenPrivate, openDisabled }: { visit: Co
   const labels = { presentingComplaint: words.earlier.complaintPart, history: words.notePart.history, examination: words.notePart.examination, plan: words.notePart.plan };
   return (
     <div className="flex max-w-[900px] flex-col gap-5">
-      {shut.count > 0 && <PrivateRecords count={shut.count} dates={datesWords(shut.dates, businessDate(apiNow()))} name={name} asking={null} onOpen={() => onOpenPrivate(shut)} openDisabled={openDisabled} />}
+      {shut.count > 0 && (
+        <PrivateRecords
+          count={shut.count}
+          dates={datesWords(shut.dates, businessDate(apiNow()))}
+          name={name}
+          asking={null}
+          {...(readAgain
+            ? { onOpen: readAgain.onRead, openDisabled: readAgain.reading, openLabel: words.privateRecords.readAgain }
+            : { onOpen: () => onOpenPrivate(shut), openDisabled })}
+        />
+      )}
       {nothing && visit.restricted.length === 0 && <p className="text-secondary-foreground">{words.earlier.nothing}</p>}
       {(visit.complaint || vitals.length > 0) && (
         <div className="flex flex-col gap-1">

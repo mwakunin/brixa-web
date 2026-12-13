@@ -10,15 +10,12 @@ import { keptChanges } from "@/lib/api/kept-changes";
 import { unwrap } from "@/lib/api/refusal";
 import { SEARCH_FROM } from "@/lib/consultation";
 
-import { endAbsent, endClosed, endLapsed, keepOpening, overtaken, readBegins, useShown } from "./use-openings";
+import { endLapsed, overtaken, readAnswered, readBegins, readSince, useShown } from "./use-openings";
 
 export const consultationKey = (encounterId: string) => ["encounters", encounterId, "consultation"] as const;
 
 /** What the doctor's writes changed while a read was under way, such as a check for results. */
 const kept = keptChanges<Consultation>();
-
-/** When each visit's last read began (`readBegins`): one giving no opening ends those kept before; one giving one may be overtaken. */
-const readFrom = new Map<string, number>();
 
 /**
  * The patient in front of the doctor, in one read
@@ -29,12 +26,16 @@ const readFrom = new Map<string, number>();
  * while the computer is offline, it fails and says so, rather than waiting
  * for a connection with nothing said.
  *
- * Each read ends the private records' openings lapsed meanwhile, and any it
- * shows ended with their visit: what they showed goes. It keeps the reader's
- * own opening it gives, so one made before the page was loaded ends on time
- * too; one it says the reader has none of has ended. From the moment an
- * opening ends until it is gone, no read is shown: one kept from before may
- * show what it opened, as may one that came after its own opening ended.
+ * Each read answered says what it knows of the private records' openings as
+ * it comes, though the screen that asked for it is gone (`readAnswered`):
+ * those it shows ended with their visit end, and what they showed goes; the
+ * reader's own opening it gives is kept, so one made before the page was
+ * loaded ends on time too; one it says the reader has none of has ended. Each
+ * read shown ends those lapsed meanwhile. From the moment the patient's
+ * opening ends until it is gone, none of their reads is shown: one kept from
+ * before may show what it opened, as may one that came after its own opening
+ * ended. One shown, then overtaken by a read begun after it that gave none,
+ * goes, and the visit is read again.
  */
 export function useConsultation(encounterId: string) {
   const queryClient = useQueryClient();
@@ -43,7 +44,7 @@ export function useConsultation(encounterId: string) {
     queryFn: () => kept.read(encounterId, async () => {
       const since = readBegins();
       const read = await unwrap(api.GET("/encounters/{id}/consultation", { params: { path: { id: encounterId } } }));
-      readFrom.set(encounterId, since);
+      readAnswered(queryClient, read, since);
       return read;
     }),
     networkMode: "always",
@@ -51,24 +52,19 @@ export function useConsultation(encounterId: string) {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
-  const data = useShown(query.data, readFrom.get(encounterId) ?? 0);
+  const since = readSince(encounterId);
+  const data = useShown(query.data, since);
   // Each read answered, though it gives what was known and the cache keeps the same object for it.
   const answeredAt = query.dataUpdatedAt;
   useEffect(() => {
     endLapsed();
-    const read = query.data;
-    if (!read)
-      return;
-    const since = readFrom.get(encounterId) ?? 0;
-    endClosed(read);
-    if (read.breakGlass && overtaken(read, since))
+  }, [answeredAt, encounterId]);
+  // Looked at again as the openings change, as `useShown` is: overtaken once shown, or as it came.
+  const overtook = query.data !== undefined && overtaken(query.data, since);
+  useEffect(() => {
+    if (overtook)
       void queryClient.resetQueries({ queryKey: consultationKey(encounterId), exact: true });
-    else if (read.breakGlass)
-      keepOpening(queryClient, { patientId: read.patient.id, encounterId: read.breakGlass.encounterId, expiresAt: read.breakGlass.expiresAt });
-    // Absent from an API from before brixa-api #59: it says nothing.
-    else if (read.breakGlass === null)
-      endAbsent(read, since);
-  }, [answeredAt, encounterId, query.data, queryClient]);
+  }, [overtook, encounterId, queryClient]);
   return { data, isError: query.isError, error: query.error, isFetching: query.isFetching, refetch: query.refetch };
 }
 

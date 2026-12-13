@@ -22,7 +22,7 @@ const NOTE_MAX = 270;
  * (board 11c): shut, a box with a button; open, the box asks why. The
  * panel's foot opens them, or leaves them shut.
  */
-export function PrivateRecords({ count, dates, name, asking, onOpen, openDisabled = false, headingRef }: {
+export function PrivateRecords({ count, dates, name, asking, onOpen, openDisabled = false, openLabel = words.open, headingRef }: {
   count: number;
   /** The days they were recorded, in words. */
   dates: string;
@@ -37,6 +37,8 @@ export function PrivateRecords({ count, dates, name, asking, onOpen, openDisable
   } | null;
   onOpen: () => void;
   openDisabled?: boolean;
+  /** What the button says: Open them, unless they are open to the reader already and only to be read again. */
+  openLabel?: string;
   headingRef?: React.Ref<HTMLHeadingElement>;
 }) {
   const headingId = useId();
@@ -47,7 +49,7 @@ export function PrivateRecords({ count, dates, name, asking, onOpen, openDisable
           <h2 id={headingId} ref={headingRef} tabIndex={-1} className="font-semibold">{words.count(count)}</h2>
           <p className="text-secondary-foreground">{words.when(dates)}</p>
         </div>
-        {!asking && <Button variant="quiet" disabled={openDisabled} onClick={onOpen}>{words.open}</Button>}
+        {!asking && <Button variant="quiet" disabled={openDisabled} onClick={onOpen}>{openLabel}</Button>}
       </div>
       {asking && (
         <>
