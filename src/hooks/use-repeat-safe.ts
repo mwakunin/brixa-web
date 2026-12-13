@@ -81,17 +81,30 @@ export function useAwaited(name: string): boolean {
   return useSyncExternalStore(watch, read, () => false);
 }
 
-/** Which of the actions `names` are being sent or wait for their answer, kept up to date: for a list to keep their work within reach. */
-export function useAwaitedAmong(names: string[]): string[] {
+/** Which of the actions `names` hold for `holds`, kept up to date: for a list to keep their work within reach. */
+function useAmong(names: string[], holds: (scoped: string) => boolean): string[] {
   const scoped = names.map(atFacility).join("\n");
   const watch = useCallback((changed: () => void) => {
     // A list keeps the work within reach; what an action came to is seen where it is shown.
     const stop = (scoped ? scoped.split("\n") : []).map(name => actions.watch(name, changed, { shows: false }));
     return () => stop.forEach(end => end());
   }, [scoped]);
-  const read = useCallback(() => (scoped ? scoped.split("\n") : []).filter(name => waitingIn(actions.get(name)) !== null).join("\n"), [scoped]);
-  const awaited = useSyncExternalStore(watch, read, () => "").split("\n");
-  return names.filter(name => awaited.includes(atFacility(name)));
+  const read = useCallback(() => (scoped ? scoped.split("\n") : []).filter(holds).join("\n"), [scoped, holds]);
+  const among = useSyncExternalStore(watch, read, () => "").split("\n");
+  return names.filter(name => among.includes(atFacility(name)));
+}
+
+const awaitedIn = (scoped: string) => waitingIn(actions.get(scoped)) !== null;
+const refusedUnseen = (scoped: string) => actions.get(scoped).kind === "refused" && actions.unseen(scoped);
+
+/** Which of the actions `names` are being sent or wait for their answer, kept up to date: for a list to keep their work within reach. */
+export function useAwaitedAmong(names: string[]): string[] {
+  return useAmong(names, awaitedIn);
+}
+
+/** Which of the actions `names` were refused with no screen showing it since, kept up to date: for a list to keep their work within reach until it is. */
+export function useRefusedUnseenAmong(names: string[]): string[] {
+  return useAmong(names, refusedUnseen);
 }
 
 /** Whether the action `name` has anything to show: an answer still awaited, or one that came while no screen showed it. */

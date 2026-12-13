@@ -6,6 +6,7 @@ import type { ToReview, Whose } from "@/lib/reviews";
 
 import { api } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/refusal";
+import { allPages } from "@/lib/reviews";
 
 /** How many results the API lists at once. */
 const PAGE = 100;
@@ -22,14 +23,9 @@ export const reviewsKey = (whose: Whose) => ["results-to-review", whose] as cons
 export function useResultsToReview(whose: Whose) {
   return useQuery({
     queryKey: reviewsKey(whose),
-    queryFn: async () => {
-      const results: ToReview[] = [];
-      for (;;) {
-        const page = await unwrap(api.GET("/results-to-review", { params: { query: { scope: whose, offset: results.length } } }));
-        results.push(...page.results);
-        if (page.results.length < PAGE)
-          return { results, restricted: page.restricted };
-      }
-    },
+    queryFn: async () => allPages<ToReview>(
+      async offset => unwrap(api.GET("/results-to-review", { params: { query: { scope: whose, offset } } })),
+      PAGE,
+    ),
   });
 }

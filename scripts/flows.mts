@@ -1546,14 +1546,22 @@ const waiversFlow: Flow = {
       await page.getByRole("region", { name: /^Waiting for you/ }).getByRole("button", { name: new RegExp(`^${name}.*KES 50$`) }).click();
       expect("the address", new URL(page.url()).search, `?waiver=${waivers[1].id}`);
       await page.locator("dt", { hasText: "Why" }).locator("xpath=following-sibling::dd").filter({ hasText: "Flows: to reject" }).waitFor();
+      // Every rejection sent for this waiver, whatever the API made of it.
+      const rejectsSent: string[] = [];
+      const counting = (sent: PageRequest) => {
+        if (sent.method() === "POST" && new URL(sent.url()).pathname === `/adjustments/${waivers[1].id}/reject`)
+          rejectsSent.push(sent.url());
+      };
+      page.on("request", counting);
       // Rejected without a reason, the screen asks for one and sends nothing.
       await page.getByRole("button", { name: "Reject the waiver" }).click();
       await page.getByText("Choose why you reject it.").waitFor();
-      expect("the waiver still waiting, nothing sent", (await waiverNow(waivers[1].id))?.status, "pending");
+      expect("the waiver still waiting", (await waiverNow(waivers[1].id))?.status, "pending");
       // Other needs words typed.
       await page.getByRole("button", { name: "Other", exact: true }).click();
       await page.getByRole("button", { name: "Reject the waiver" }).click();
       await page.getByText("Say why, for Other.").waitFor();
+      expect("rejections sent, by the presses that lacked a reason", rejectsSent.length, 0);
       await page.getByRole("button", { name: "Talk to me first" }).click();
       const note = page.getByLabel("Anything to add (needed for Other)");
       await note.fill("Flows: come and see me");
@@ -1567,6 +1575,8 @@ const waiversFlow: Flow = {
       await page.getByRole("button", { name: "Reject the waiver" }).click();
       await page.getByRole("status").filter({ hasText: /^Rejected: what is unpaid on INV-\S+ stays due/ }).waitFor();
       expect("what the API says is due, the waiver rejected", await dueOnVisit(), 20_000);
+      page.off("request", counting);
+      expect("rejections sent, in all", rejectsSent.length, 1);
       const rejected = await waiverNow(waivers[1].id);
       expect("why the API keeps it rejected", [rejected?.rejectionReason, rejected?.rejectionNote], ["talk_first", "Flows: come and see me"]);
     });
@@ -2965,8 +2975,23 @@ const rejectFlow: Flow = {
       await page.getByRole("button", { name: "Reject the specimen" }).click();
       await page.getByRole("note").filter({ hasText: "If they have left: no phone number is recorded for them." }).waitFor();
       await page.getByRole("button", { name: "Haemolysed" }).click();
+      // The lab turns to its results while the rejection is sent: answered, it shows the specimen rejected.
+      const rejectCall = (url: URL) => /^\/specimens\/[\w-]+\/reject$/.test(url.pathname);
+      let release!: () => void;
+      const held = new Promise<void>(resolve => (release = resolve));
+      await page.route(rejectCall, async (route) => {
+        if (route.request().method() === "POST")
+          await held;
+        return route.continue();
+      });
       await page.getByRole("button", { name: `Reject ${number}` }).click();
+      await page.getByRole("button", { name: `Result for ${second}` }).click();
+      const rejectIt = page.getByRole("button", { name: "Reject the specimen" });
+      await rejectIt.waitFor();
+      release();
       await page.getByRole("status").filter({ hasText: `Rejected: ${number}.` }).waitFor();
+      await page.unroute(rejectCall);
+      expect("its results, once it is rejected", await rejectIt.count(), 0);
       // Not here yet: the lab turns to other work, and the sample waits.
       await page.getByRole("button", { name: `Result for ${first}` }).click();
       await heading(page).filter({ hasText: first }).waitFor();
@@ -3596,7 +3621,7 @@ const resultsFlow: Flow = {
 
 const reviewFlow: Flow = {
   name: "results-to-review",
-  about: "a doctor finds results to review from the header, everyone's first; reads a made-up patient's result that is not normal with the visit and a phone to call, is asked what was done, and marks it read through a lost answer under one key; marks a normal one read with nothing said; and is told when someone marked one read first",
+  about: "a doctor finds results to review from the header, everyone's first; reads a made-up patient's result that is not normal with the visit and a phone to call, is asked what was done, and marks it read through a lost answer under one key; marks a normal one read with nothing said, refused as marked read elsewhere first while another is looked at; and is told when someone marked one read first",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -3728,14 +3753,22 @@ const reviewFlow: Flow = {
       expect("markings sent", keys.length, 0);
     });
 
-    await step("called back, through a lost answer under one key: held as sent, still listed under No answer yet when another is marked read meanwhile with nothing said, then marked read once, and off everyone's list", async () => {
+    await step("called back, through a lost answer under one key: held as sent, still listed under No answer yet while another, with nothing said, is refused as marked read elsewhere first and listed under Not marked read until it is looked at; then marked read once, and off everyone's list", async () => {
       await page.getByRole("button", { name: "Called back to the clinic" }).click();
       await page.getByLabel("Anything to add (needed for Something else)").fill("Flows: asked to come in tomorrow");
       const reviewCall = (url: URL) => /^\/lab-results\/[\w-]+\/reviewed$/.test(url.pathname);
       let lost = false;
+      let hold: { arrived: () => void; until: Promise<void> } | null = null;
       await page.route(reviewCall, async (route) => {
-        if (route.request().method() !== "POST" || lost)
+        if (route.request().method() !== "POST")
           return route.continue();
+        if (lost) {
+          if (hold) {
+            hold.arrived();
+            await hold.until;
+          }
+          return route.continue();
+        }
         lost = true;
         const answered = await route.fetch();
         if (!answered.ok())
@@ -3746,15 +3779,30 @@ const reviewFlow: Flow = {
       await page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
       const called = page.getByRole("button", { name: "Called back to the clinic" });
       expect("what was done, held as sent", [await called.getAttribute("aria-pressed"), await called.isDisabled()], ["true", true]);
-      // A normal result of a patient gone home is marked read meanwhile, with nothing said, and the list is read again without the first.
+      // A normal result of a patient gone home is marked read with nothing said, while the doctor turns back to the first. Its
+      // answer is slow: marked read at another computer meanwhile, it is refused, with nobody looking.
       await page.getByRole("button", { name: `Open Malaria rapid test for ${normal}` }).click();
       await heading(page).filter({ hasText: normal }).waitFor();
       await page.getByText("What was done, if anything", { exact: true }).waitFor();
+      let arrived!: () => void;
+      const arriving = new Promise<void>(resolve => (arrived = resolve));
+      let release!: () => void;
+      hold = { arrived, until: new Promise<void>(resolve => (release = resolve)) };
       await markRead.click();
-      await page.getByRole("status").filter({ hasText: "Marked read: Malaria rapid test." }).waitFor();
-      await row(normal).waitFor({ state: "detached" });
+      await arriving;
+      hold = null;
+      const { resultId: normalId } = (await toReview()).find(one => one.encounterId === visits[1])!;
+      await ok("marking it read at another computer", doctor.post(`${API_URL}/lab-results/${normalId}/reviewed`, { headers: as(), data: {} }), 201);
+      await page.getByRole("button", { name: `Open Full blood count for ${low}` }).first().click();
+      await heading(page).filter({ hasText: low }).waitFor();
+      release();
+      const notMarked = page.getByRole("list", { name: "Not marked read" });
+      await notMarked.getByRole("button", { name: `Open Malaria rapid test for ${normal}` }).click();
+      await heading(page).filter({ hasText: normal }).waitFor();
+      await page.getByRole("alert").filter({ hasText: "Not marked read" }).filter({ hasText: "This result has been reviewed already" }).waitFor();
       await page.getByRole("list", { name: "No answer yet" }).getByRole("button", { name: `Open Full blood count for ${low}` }).click();
       await heading(page).filter({ hasText: low }).waitFor();
+      await row(normal).waitFor({ state: "detached" });
       expect("what was done, still held as sent", [await called.getAttribute("aria-pressed"), await called.isDisabled()], ["true", true]);
       await page.getByRole("button", { name: "Try again: mark it read" }).click();
       await page.getByRole("status").filter({ hasText: "Marked read: Full blood count. It is off everyone's list." }).waitFor();
@@ -4013,17 +4061,7 @@ const cancelFlow: Flow = {
       expect("the test, as the API keeps it", [malaria?.status, malaria?.cancellationReason], ["cancelled", "Patient declined or cannot pay: Flows: will come back on payday"]);
     });
 
-    await step("a prescription is cancelled with why, and shows it, Earlier visits shut while it is asked; one cancelled at another computer first is refused, said, and the cancel stays, the visit read again through a slow read and a failed one, until it is read and shows it cancelled", async () => {
-      await page.getByRole("button", { name: `Cancel the prescription ${numbers[1]}` }).click();
-      await page.getByRole("heading", { name: `Cancel ${numbers[1]}?` }).waitFor();
-      expect("Earlier visits, while a cancel is asked", await page.getByRole("button", { name: "Earlier visits" }).isDisabled(), true);
-      await page.getByText(`If ${name} holds the paper, take it back or cross it out: a pharmacy that checks it sees it withdrawn. Write a new one before you send the patient on.`, { exact: true }).waitFor();
-      await page.getByRole("button", { name: "Out of stock or switched" }).click();
-      await page.getByRole("button", { name: "Cancel the prescription", exact: true }).click();
-      await page.getByRole("status").filter({ hasText: `Cancelled: ${numbers[1]}. Its paper shows it withdrawn.` }).waitFor();
-      expect("the cancel, on the prescription cancelled", await page.getByRole("button", { name: `Cancel the prescription ${numbers[1]}` }).count(), 0);
-      const withdrawn = (await ordersOf()).find(order => order.id === prescriptionIds[1]);
-      expect("the prescription, as the API keeps it", [withdrawn?.prescription?.voided, withdrawn?.items[0]?.cancellationReason], [true, "Out of stock or switched"]);
+    await step("one cancelled at another computer first is refused, said, and the cancel stays, the visit read again through a slow read and a failed one, no other cancel opened meanwhile, until it is read and shows it cancelled; then another is cancelled with why, and shows it, Earlier visits shut while it is asked", async () => {
       await ok("cancelling the first at another computer", doctor.post(`${API_URL}/prescriptions/${prescriptionIds[0]}/cancel`, { headers: as(), data: { reason: "Flows: cancelled elsewhere" } }));
       await page.getByRole("button", { name: `Cancel the prescription ${numbers[0]}` }).click();
       await page.getByRole("button", { name: "Duplicate" }).click();
@@ -4031,7 +4069,8 @@ const cancelFlow: Flow = {
       await page.getByRole("alert").filter({ hasText: "Not cancelled" }).filter({ hasText: "Nothing on this prescription is left to cancel" }).waitFor();
       // Nothing is left to press but reading the visit again, which shows it cancelled.
       const readAgain = page.getByRole("button", { name: "Read the visit again" });
-      expect("the keyboard, and what is left to press", [await focused(readAgain), await page.getByRole("button", { name: "Cancel the prescription", exact: true }).count()], [true, 0]);
+      const other = page.getByRole("button", { name: `Cancel the prescription ${numbers[1]}` });
+      expect("the keyboard, what is left to press, and another cancel", [await focused(readAgain), await page.getByRole("button", { name: "Cancel the prescription", exact: true }).count(), await other.isDisabled()], [true, 0, true]);
       // The read is slow, then fails, as does its one retry: the cancel stays, and nothing sends the patient on, until it is read.
       const asked = page.getByRole("heading", { name: `Cancel ${numbers[0]}?` });
       const readCall = (url: URL) => /^\/encounters\/[\w-]+\/consultation$/.test(url.pathname);
@@ -4046,17 +4085,28 @@ const cancelFlow: Flow = {
       await readAgain.click();
       const reading = page.getByRole("button", { name: "Reading the visit…" });
       await reading.waitFor();
-      expect("while it is read: pressed again, and the cancel", [await reading.isDisabled(), await asked.count()], [true, 1]);
+      expect("while it is read: pressed again, the cancel, and another cancel", [await reading.isDisabled(), await asked.count(), await other.isDisabled()], [true, 1, true]);
       reads = "failing";
       answer();
       const unread = page.getByRole("alert").filter({ hasText: "The visit could not be read" });
       await unread.waitFor();
-      expect("the read failed: the cancel, and the keyboard on reading again", [await asked.count(), await focused(readAgain)], [1, true]);
+      expect("the read failed: the cancel, the keyboard on reading again, and another cancel", [await asked.count(), await focused(readAgain), await other.isDisabled()], [1, true, true]);
       reads = "through";
       await readAgain.click();
       await asked.waitFor({ state: "detached" });
       await page.unroute(readCall);
       await page.getByRole("button", { name: `Cancel the prescription ${numbers[0]}` }).waitFor({ state: "detached" });
+
+      await other.click();
+      await page.getByRole("heading", { name: `Cancel ${numbers[1]}?` }).waitFor();
+      expect("Earlier visits, while a cancel is asked", await page.getByRole("button", { name: "Earlier visits" }).isDisabled(), true);
+      await page.getByText(`If ${name} holds the paper, take it back or cross it out: a pharmacy that checks it sees it withdrawn. Write a new one before you send the patient on.`, { exact: true }).waitFor();
+      await page.getByRole("button", { name: "Out of stock or switched" }).click();
+      await page.getByRole("button", { name: "Cancel the prescription", exact: true }).click();
+      await page.getByRole("status").filter({ hasText: `Cancelled: ${numbers[1]}. Its paper shows it withdrawn.` }).waitFor();
+      expect("the cancel, on the prescription cancelled", await other.count(), 0);
+      const withdrawn = (await ordersOf()).find(order => order.id === prescriptionIds[1]);
+      expect("the prescription, as the API keeps it", [withdrawn?.prescription?.voided, withdrawn?.items[0]?.cancellationReason], [true, "Out of stock or switched"]);
     });
 
     // What is left, each part by those who can clear it, so one that cannot sign in stops no other.
@@ -4223,7 +4273,10 @@ const glassFlow: Flow = {
       // The visit, read again once they are opened, fails, as does the read's one retry: it is said, and read again without opening them again.
       let readFailing = true;
       await page.route(readCall, async route => (readFailing ? route.abort("connectionreset") : route.continue()));
+      // Until when is the retry's answer's, so the screen is waited on only once that answer is in.
+      const retried = page.waitForResponse(answer => glassCall(new URL(answer.url())) && answer.request().method() === "POST");
       await page.getByRole("button", { name: "Try again: open the private records" }).click();
+      await retried;
       const [grant] = await grantsOf();
       const until = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Nairobi", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(lapsesAt));
       await page.getByRole("status").filter({ hasText: `Private records open to you until ${until}, or until this visit closes. Each one you read is recorded.` }).waitFor();

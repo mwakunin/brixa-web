@@ -57,6 +57,11 @@ export function WaiverPanel({ id, why: drafted, setWhy, adjustment, listsRead, n
   // Until one is chosen here, a rejection's reason as sent, shown again while it waits or after it was refused, to put right.
   const [sent] = useState<ReasonPick<Rejection>>(() => sentWhy(sentBody<Deciding>(action)));
   const why = drafted ?? sent;
+  // Kept at the desk as one chosen, so a reason recovered as sent outlives a turn to another waiver.
+  useEffect(() => {
+    if (drafted === undefined && sent.code !== null)
+      setWhy(sent);
+  }, [drafted, sent, setWhy]);
   const [problem, setProblem] = useState<ReturnType<typeof reasonProblem>>(null);
   // Counts the presses that found something to put right, to bring it into view each time.
   const [pointed, setPointed] = useState(0);

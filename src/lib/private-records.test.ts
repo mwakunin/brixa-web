@@ -67,11 +67,12 @@ describe("the openings kept", () => {
   const one = { patientId: "p-1", encounterId: "e-1", expiresAt: "2026-12-10T11:32:00.000Z" };
   const other = { patientId: "p-2", encounterId: null, expiresAt: "2026-12-10T12:00:00.000Z" };
 
-  it("lapse a second after the API ends them, so a read again then is not given them in its last moment", () => {
+  it("are looked at again when they end, then a second after, when what they showed goes: a read again then is not given them in its last moment", () => {
     expect(lapsed([one, other], new Date("2026-12-10T11:32:00.999Z"))).toEqual([]);
     expect(lapsed([one, other], new Date("2026-12-10T11:32:01.000Z"))).toEqual([one]);
-    expect(nextLapse([other, one])).toBe(new Date("2026-12-10T11:32:01.000Z").getTime());
-    expect(nextLapse([])).toBeNull();
+    expect(nextLapse([other, one], new Date("2026-12-10T11:00:00.000Z"))).toBe(new Date("2026-12-10T11:32:00.000Z").getTime());
+    expect(nextLapse([other, one], new Date("2026-12-10T11:32:00.000Z"))).toBe(new Date("2026-12-10T11:32:01.000Z").getTime());
+    expect(nextLapse([], new Date())).toBeNull();
   });
 
   it("end with their visit once a read shows it closed, and not for another visit's", () => {

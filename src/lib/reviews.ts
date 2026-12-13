@@ -95,3 +95,21 @@ export function phoneOf(record: Pick<PatientRecord, "phone" | "contacts">): { la
     return { label: words.phoneOf(contact.relationship, contact.name), phone: printedPhone(contact.phone) };
   return { label: words.phone, phone: words.noPhone };
 }
+
+/**
+ * Every page of the results to review. The API pages the rows before taking
+ * out those the reader may not see, which it counts as `restricted`: so the
+ * next page starts after both, and a page is the last once it holds fewer
+ * than `size` of them together.
+ */
+export async function allPages<Row>(read: (offset: number) => Promise<{ results: Row[]; restricted: number }>, size: number): Promise<{ results: Row[]; restricted: number }> {
+  const results: Row[] = [];
+  let restricted = 0;
+  for (;;) {
+    const page = await read(results.length + restricted);
+    results.push(...page.results);
+    restricted += page.restricted;
+    if (page.results.length + page.restricted < size)
+      return { results, restricted };
+  }
+}

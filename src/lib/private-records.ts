@@ -60,8 +60,17 @@ const LAPSE_AFTER_MS = 1000;
 /** The openings lapsed at `now`, what they showed to go. */
 export const lapsed = (openings: readonly GlassOpen[], now: Date): GlassOpen[] => openings.filter(open => new Date(open.expiresAt).getTime() + LAPSE_AFTER_MS <= now.getTime());
 
-/** When the next of them lapses, to look again then; null with none. */
-export const nextLapse = (openings: readonly GlassOpen[]): number | null => (openings.length === 0 ? null : Math.min(...openings.map(open => new Date(open.expiresAt).getTime())) + LAPSE_AFTER_MS);
+/**
+ * When to look at them again after `now`: as the next ends, when what it
+ * showed is withheld, and a second after, when it goes. Null with none.
+ */
+export const nextLapse = (openings: readonly GlassOpen[], now: Date): number | null => {
+  const moments = openings.map((open) => {
+    const ends = new Date(open.expiresAt).getTime();
+    return now.getTime() < ends ? ends : ends + LAPSE_AFTER_MS;
+  });
+  return moments.length === 0 ? null : Math.min(...moments);
+};
 
 /** The openings a read of a visit shows ended: those that were to end with it, once it is closed. */
 export const closedBy = (openings: readonly GlassOpen[], read: { encounter: { id: string; status: string } }): GlassOpen[] =>

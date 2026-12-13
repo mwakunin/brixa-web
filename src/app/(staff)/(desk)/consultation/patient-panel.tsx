@@ -232,10 +232,11 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
   const cancelSent = waitingIn(cancel.state)?.body ?? null;
   const cancelling = cancelSent?.target ?? draft.cancel?.target ?? null;
   const cancelKey = cancelling && (cancelling.kind === "test" ? cancelling.itemId : cancelling.orderId);
-  const cancelLocked = held || cancelSent !== null || cancel.state.kind === "sending" || glassing;
   const cancelRefused = cancel.state.kind === "refused" && cancelling && sameTarget(cancel.state.action.body.target, cancelling) ? cancel.state.error : null;
   // Taken or cancelled at another computer: nothing is left to press, and the visit is read again to show it.
   const cancelEnded = cancelRefused !== null && cancelOver(cancelRefused);
+  // Nothing else is cancelled until the visit is read again: another would close the box before it shows what changed.
+  const cancelLocked = held || cancelSent !== null || cancel.state.kind === "sending" || cancelEnded || glassing;
   const [cancelShownProblem, setCancelShownProblem] = useState<ReasonProblem | null>(null);
   // Each press that finds something to put right points to it again.
   const [cancelPointed, setCancelPointed] = useState(0);

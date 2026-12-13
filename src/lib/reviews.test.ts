@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Consultation } from "./consultation";
 
 import { ApiError } from "./api/refusal";
-import { actionNeeded, asRead, diagnosisWords, notNormal, phoneOf, resultedWhen, reviewAction, reviewBody, reviewOver, reviewProblem, visitWords } from "./reviews";
+import { actionNeeded, allPages, asRead, diagnosisWords, notNormal, phoneOf, resultedWhen, reviewAction, reviewBody, reviewOver, reviewProblem, visitWords } from "./reviews";
 
 const flags = (abnormal: boolean, hasCritical: boolean, visitOpen: boolean) => ({ abnormal, hasCritical, visitOpen });
 
@@ -107,3 +107,29 @@ describe("what the list and the panel say", () => {
     expect(phoneOf({ phone: null, contacts: [] })).toEqual({ label: "Phone", phone: "None recorded" });
   });
 });
+
+describe("the list, read page by page", () => {
+  /** The API's pages of `size` rows, each row seen or held back from the reader, held back once taken from its page. */
+  const pages = (rows: ("seen" | "held")[], size: number) => {
+    const offsets: number[] = [];
+    const read = async (offset: number) => {
+      offsets.push(offset);
+      const page = rows.slice(offset, offset + size);
+      return { results: page.filter(row => row === "seen"), restricted: page.filter(row => row === "held").length };
+    };
+    return { read, offsets };
+  };
+
+  it("goes on after a page full of rows, some held back, from after both, and counts every page's held back", async () => {
+    const { read, offsets } = pages([...Array.from({ length: 99 }, () => "seen" as const), "held", "seen", "held"], 100);
+    expect(await allPages(read, 100)).toEqual({ results: Array.from({ length: 100 }, () => "seen"), restricted: 2 });
+    expect(offsets).toEqual([0, 100]);
+  });
+
+  it("goes on after a page of rows all held back", async () => {
+    const { read, offsets } = pages([...Array.from({ length: 3 }, () => "held" as const), "seen"], 3);
+    expect(await allPages(read, 3)).toEqual({ results: ["seen"], restricted: 3 });
+    expect(offsets).toEqual([0, 3]);
+  });
+});
+

@@ -11,7 +11,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Row } from "@/components/work-list";
-import { useAwaitedAmong } from "@/hooks/use-repeat-safe";
+import { useAwaitedAmong, useRefusedUnseenAmong } from "@/hooks/use-repeat-safe";
 import { useResultsToReview } from "@/hooks/use-reviews";
 import { apiNow } from "@/lib/api/clock";
 import { failureText } from "@/lib/api/refusal";
@@ -37,11 +37,15 @@ export function ReviewDesk() {
   const list = useResultsToReview(whose);
   const [chosen, setChosen] = useState<ToReview | null>(null);
   const [picks, setPicks] = useState<Record<string, ReasonPick<ReviewAction>>>({});
-  // The results opened here, as last listed: one whose marking waits for its answer stays listed to try again, gone from the list or not.
+  // The results opened here, as last listed: one whose marking waits for its answer stays listed to try again, gone from the list or not,
+  // and one refused while another was shown, as when someone else marked it read first, stays listed until its refusal is seen.
   const [opened, setOpened] = useState<Record<string, ToReview>>({});
   const awaited = useAwaitedAmong(Object.keys(opened).map(reviewAction));
+  const refused = useRefusedUnseenAmong(Object.keys(opened).map(reviewAction));
   const rows = list.data?.results ?? [];
-  const unanswered = Object.values(opened).filter(row => awaited.includes(reviewAction(row.resultId)) && !rows.some(one => one.resultId === row.resultId));
+  const keptOf = (among: string[]) => Object.values(opened).filter(row => among.includes(reviewAction(row.resultId)) && !rows.some(one => one.resultId === row.resultId));
+  const unanswered = keptOf(awaited);
+  const notMarked = keptOf(refused);
   // The one chosen, as the list says now: a read since may say more than when it was opened.
   const shown = chosen && (rows.find(row => row.resultId === chosen.resultId) ?? chosen);
   const today = businessDate(apiNow());
@@ -92,6 +96,12 @@ export function ReviewDesk() {
           <>
             <h2 className="text-sm font-semibold text-secondary-foreground">{words.noAnswerYet}</h2>
             <ul aria-label={words.noAnswerYet} className="flex flex-col gap-2">{unanswered.map(listed)}</ul>
+          </>
+        )}
+        {notMarked.length > 0 && (
+          <>
+            <h2 className="text-sm font-semibold text-secondary-foreground">{words.notMarked}</h2>
+            <ul aria-label={words.notMarked} className="flex flex-col gap-2">{notMarked.map(listed)}</ul>
           </>
         )}
         {list.data && list.data.restricted > 0 && <p className="text-sm text-secondary-foreground">{words.restricted(list.data.restricted)}</p>}

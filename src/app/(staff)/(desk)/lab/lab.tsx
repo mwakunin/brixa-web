@@ -138,8 +138,9 @@ export function LabDesk() {
       choose({ kind: "specimen", specimen });
   }
 
+  /** Rejected while the lab looks at it, for rejecting or for its results: it is shown rejected, with Take again. */
   function rejected(specimen: Specimen) {
-    if (chosenNow.current === rejectKey(specimen.id))
+    if (chosenNow.current === rejectKey(specimen.id) || chosenNow.current === specimenKey(specimen.id))
       choose({ kind: "reject", specimen });
   }
 
