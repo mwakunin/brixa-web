@@ -239,7 +239,7 @@ export function typedAsSent(body: EnterBody): Typed {
   return Object.fromEntries(body.values.map(value => [value.analyteId, String(value.value)]));
 }
 
-function resultProblems(work: ReturnType<typeof resultWork>, draft: ResultDraft, intent: "release" | "save"): Problems {
+export function resultProblems(work: ReturnType<typeof resultWork>, draft: ResultDraft, intent: "release" | "save"): Problems {
   const problems: Problems = {};
   for (const test of work.typed) {
     const body = valuesBody(test, draft.typed);

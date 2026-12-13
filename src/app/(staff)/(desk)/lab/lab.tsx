@@ -1,8 +1,10 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { Check } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 
+import type { Found } from "@/lib/correction";
 import type { CheckGroup, Rejection, Specimen, ToCollect, Worklist } from "@/lib/lab";
 import type { CheckDraft, LabDone, ResultDraft } from "@/lib/lab-press";
 import type { ReasonPick } from "@/lib/reasons";
@@ -10,26 +12,33 @@ import type { ReasonPick } from "@/lib/reasons";
 import { Shell } from "@/components/desk-panel";
 import { useWorking } from "@/components/facility-gate";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Part, Row } from "@/components/work-list";
-import { labWorklistKey, useLabWorklist } from "@/hooks/use-lab";
+import { useDebounced } from "@/hooks/use-debounced";
+import { FIND_MAX_LENGTH, FIND_MIN_LENGTH, FOUND_MOST, labWorklistKey, useFoundSpecimens, useLabWorklist } from "@/hooks/use-lab";
 import { hasAction, useAwaitedAmong } from "@/hooks/use-repeat-safe";
 import { apiNow } from "@/lib/api/clock";
 import { failureText } from "@/lib/api/refusal";
-import { businessDate, dayWithin } from "@/lib/dates";
+import { foundStatus } from "@/lib/correction";
+import { businessDate, clockTime, dayWithin } from "@/lib/dates";
 import { asListed, checkGroups, chosenListed, enteredByWords, rejectedWhy, retakeListed } from "@/lib/lab";
 import { actedHere, emptyCheckDraft, emptyResultDraft } from "@/lib/lab-press";
 import { pressEnded, pressing, type PressedWork, pressSeen } from "@/lib/pressed-work";
 import { NO_REASON } from "@/lib/reasons";
+import { ageWords } from "@/lib/triage";
+import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
 import { checkAction, CheckPanel } from "./check-panel";
 import { collectAction, CollectPanel } from "./collect-panel";
+import { correctAction, type CorrectDraft, CorrectPanel, correctReleaseAction, emptyCorrectDraft } from "./correct-panel";
 import { WorkBadges } from "./parts";
 import { rejectAction, RejectPanel, retakeAction } from "./reject-panel";
 import { enterAction, releaseAction, ResultPanel } from "./result-panel";
 
 const words = en.lab;
+const said = en.lab.correction;
 
 /** How many pieces of finished work the list keeps to open again. */
 const FINISHED_KEPT = 5;
@@ -37,13 +46,17 @@ const FINISHED_KEPT = 5;
 /** Results, of a specimen or to check: work that is pressed, and finished. */
 type Results = { kind: "specimen"; specimen: Specimen } | { kind: "check"; group: CheckGroup };
 
-/** What the lab has chosen to work on: tests to collect, a specimen to result or to reject and take again, or results to check. */
-type Chosen = { kind: "collect"; due: ToCollect } | Results | { kind: "reject"; specimen: Specimen; unasked?: true };
+/**
+ * What the lab has chosen to work on: tests to collect, a specimen to result or to reject and take again, results to
+ * check, or a finished specimen found to correct its results.
+ */
+type Chosen = { kind: "collect"; due: ToCollect } | Results | { kind: "reject"; specimen: Specimen; unasked?: true } | { kind: "correct"; found: Found };
 
 const collectKey = (due: ToCollect) => `collect:${due.orderId}:${due.specimenType}`;
 const specimenKey = (id: string) => `specimen:${id}`;
 const checkKey = (group: CheckGroup) => `check:${group.specimenId}:${group.mode}`;
 const rejectKey = (id: string) => `reject:${id}`;
+const correctKey = (id: string) => `correct:${id}`;
 
 function keyOf(chosen: Chosen): string {
   switch (chosen.kind) {
@@ -51,6 +64,7 @@ function keyOf(chosen: Chosen): string {
     case "specimen": return specimenKey(chosen.specimen.id);
     case "reject": return rejectKey(chosen.specimen.id);
     case "check": return checkKey(chosen.group);
+    case "correct": return correctKey(chosen.found.id);
   }
 }
 
@@ -58,8 +72,8 @@ function keyOf(chosen: Chosen): string {
 function described(work: Chosen): { name: string; line: string[] } {
   if (work.kind === "collect")
     return { name: work.due.patient.name, line: [words.specimen[work.due.specimenType], work.due.tests.map(test => test.name).join(", ")] };
-  const head = work.kind === "check" ? work.group.results[0] : work.specimen;
-  return { name: head.patient.name, line: [head.accessionNumber, (work.kind === "check" ? work.group.results : work.specimen.tests).map(test => test.name).join(", ")] };
+  const head = work.kind === "check" ? work.group.results[0] : work.kind === "correct" ? work.found : work.specimen;
+  return { name: head.patient.name, line: [head.accessionNumber, (work.kind === "check" ? work.group.results : work.kind === "correct" ? work.found.tests : work.specimen.tests).map(test => test.name).join(", ")] };
 }
 
 /** The repeat-safe actions a press on this work sends. */
@@ -69,6 +83,7 @@ function actionsOf(work: Chosen): string[] {
     case "specimen": return [enterAction(work.specimen.id), releaseAction(work.specimen.id)];
     case "reject": return [rejectAction(work.specimen.id), retakeAction(work.specimen.id)];
     case "check": return [checkAction(work.group)];
+    case "correct": return [correctAction(work.found.id), correctReleaseAction(work.found.id)];
   }
 }
 
@@ -100,6 +115,7 @@ export function LabDesk() {
   const [results, setResults] = useState<Record<string, ResultDraft>>({});
   const [checks, setChecks] = useState<Record<string, CheckDraft>>({});
   const [whys, setWhys] = useState<Record<string, ReasonPick<Rejection>>>({});
+  const [corrections, setCorrections] = useState<Record<string, CorrectDraft>>({});
   // What is chosen now, for an answer that comes after the lab turned to another.
   const chosenNow = useRef<string | null>(null);
   const key = chosen ? keyOf(chosen) : null;
@@ -170,6 +186,12 @@ export function LabDesk() {
     const looking = chosenNow.current === at;
     setPressedWork(known => pressEnded(known, at, outcome, looking));
     readAgain();
+    // A correction moves the specimen found on: its row says so once found again, and the specimen opened is read
+    // again, for its next correction to start from what was sent.
+    if (at.startsWith(correctKey(""))) {
+      void queryClient.invalidateQueries({ queryKey: ["lab", "specimens"] });
+      void queryClient.invalidateQueries({ queryKey: ["lab", "specimen", at.slice(correctKey("").length)], exact: true });
+    }
   }
 
   function did(work: Results, what: LabDone[]) {
@@ -260,7 +282,8 @@ export function LabDesk() {
                     contactAsked={!chosen.unasked}
                   />
                 )
-              : (
+              : chosen.kind === "check"
+                ? (
                 <CheckPanel
                   key={key}
                   group={checkShown ?? chosen.group}
@@ -272,7 +295,21 @@ export function LabDesk() {
                   onPressed={outcome => ending(checkKey(chosen.group), outcome)}
                   onDid={what => did({ kind: "check", group: checkShown ?? chosen.group }, what)}
                 />
-              )}
+              )
+                : (
+                    // A correction is not kept under Finished here: the specimen is found again from the search.
+                    <CorrectPanel
+                      key={key}
+                      found={chosen.found}
+                      draft={corrections[chosen.found.id] ?? emptyCorrectDraft}
+                      setDraft={update => setCorrections(known => ({ ...known, [chosen.found.id]: update(known[chosen.found.id] ?? emptyCorrectDraft) }))}
+                      did={shownDid}
+                      onShown={() => seen(correctKey(chosen.found.id))}
+                      onPress={() => pressed(chosen)}
+                      onPressed={outcome => ending(correctKey(chosen.found.id), outcome)}
+                      onDid={what => setDones(known => ({ ...known, [correctKey(chosen.found.id)]: what }))}
+                    />
+                  )}
     </main>
   );
 }
@@ -294,6 +331,7 @@ function WorkList({ list, toCheck, waiting, chosenKey, failure, onRetry, onChoos
   const today = businessDate(apiNow());
   return (
     <section aria-label={words.work} className="flex min-h-0 w-[300px] shrink-0 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-5 lg:w-[320px] xl:w-[360px] 2xl:w-[400px]">
+      <FindFinished chosenKey={chosenKey} onChoose={onChoose} />
       {list
         ? (
             <>
@@ -354,6 +392,7 @@ function WorkList({ list, toCheck, waiting, chosenKey, failure, onRetry, onChoos
                       chosen={chosenKey === checkKey(group)}
                       name={first.patient.name}
                       line={[first.accessionNumber, group.results.map(result => result.name).join(", "), who].join(" · ")}
+                      badges={group.results.some(result => result.correctionReason !== null) && <Badge kind="desk">{said.corrected}</Badge>}
                       action={group.mode === "verify" ? words.check : words.release}
                       actionLabel={group.mode === "verify" ? words.checkWho(first.patient.name) : words.releaseWho(first.patient.name)}
                       onChoose={() => onChoose({ kind: "check", group })}
@@ -418,5 +457,79 @@ function Kept({ title, kept, chosenKey, actionLabel, onChoose }: {
         />
       ))}
     </Part>
+  );
+}
+
+/** How long the typing pauses before what is typed is looked for. */
+const TYPING_PAUSE_MS = 350;
+
+/**
+ * Finding a finished specimen to correct its results (board 10): by its lab
+ * number first, or the patient's name with the age, or their patient number,
+ * any day. Each found says where it stands, and opens to correct.
+ */
+function FindFinished({ chosenKey, onChoose }: { chosenKey: string | null; onChoose: (chosen: Chosen) => void }) {
+  const id = useId();
+  const [term, setTerm] = useState("");
+  const typed = term.trim();
+  const q = useDebounced(typed, TYPING_PAUSE_MS);
+  const search = useFoundSpecimens(q);
+  const asking = typed.length >= FIND_MIN_LENGTH;
+  const found = asking ? search.data : undefined;
+  const searching = asking && (search.isFetching || typed !== q);
+  const today = businessDate(apiNow());
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={id} className="font-semibold">{said.find}</label>
+      <input
+        id={id}
+        type="search"
+        maxLength={FIND_MAX_LENGTH}
+        value={term}
+        onChange={event => setTerm(event.target.value)}
+        aria-describedby={`${id}-hint`}
+        autoComplete="off"
+        spellCheck={false}
+        className="h-12 rounded-lg border border-input bg-card px-3 text-foreground"
+      />
+      <p id={`${id}-hint`} className="text-sm text-muted-foreground">{said.findHint}</p>
+      <p role="status" className={cn("text-sm text-muted-foreground", !searching && "sr-only")}>{searching ? said.finding : ""}</p>
+      {asking && search.isError && !search.isFetching && (
+        <Alert variant="problem">
+          <AlertDescription>{said.findFailed(failureText(search.error))}</AlertDescription>
+          <Button variant="link" className="self-start" onClick={() => void search.refetch()}>{en.errors.tryAgain}</Button>
+        </Alert>
+      )}
+      {found && found.length === 0 && !search.isPlaceholderData && !search.isError && <p className="text-secondary-foreground">{said.foundNone}</p>}
+      {found && found.length > 0 && (
+        <Part title={said.found} count={found.length}>
+          {found.map((specimen) => {
+            const collected = new Date(specimen.collectedAt);
+            const day = businessDate(collected);
+            const status = foundStatus(specimen);
+            const { sex, ageYears } = specimen.patient;
+            return (
+              <Row
+                key={specimen.id}
+                chosen={chosenKey === correctKey(specimen.id)}
+                name={specimen.patient.name}
+                line={[specimen.accessionNumber, words.specimen[specimen.specimenType], day === today ? said.dayAndTime(dayWithin(day, today), clockTime(collected)) : dayWithin(day, today)].join(" · ")}
+                note={[sex ? en.patients.sex[sex] : en.triage.sexNotKnown, ageWords(ageYears)].join(" · ")}
+                badges={(
+                  <Badge kind="desk">
+                    {(status === "sent" || status === "verified") && <Check aria-hidden />}
+                    {said.status[status]}
+                  </Badge>
+                )}
+                action={words.open}
+                actionLabel={said.openFound(specimen.accessionNumber, specimen.patient.name)}
+                onChoose={() => onChoose({ kind: "correct", found: specimen })}
+              />
+            );
+          })}
+        </Part>
+      )}
+      {found?.length === FOUND_MOST && <p className="text-sm text-secondary-foreground">{said.foundMany(FOUND_MOST)}</p>}
+    </div>
   );
 }

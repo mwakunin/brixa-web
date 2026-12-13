@@ -17,7 +17,7 @@ import { api } from "@/lib/api/client";
 import { apiNow, apiTime } from "@/lib/api/clock";
 import { unwrap } from "@/lib/api/refusal";
 import { type WriteState } from "@/lib/api/repeat-safe";
-import { clockTime } from "@/lib/dates";
+import { businessDate, clockTime, dayWithin } from "@/lib/dates";
 import { documentFailureText, documentTab, openDocument } from "@/lib/documents";
 import { askedByWords, callDayShown, labRefusalText, valueWords, withDay } from "@/lib/lab";
 import { markSaid, refusalSaid, wasSaid } from "@/lib/lab-press";
@@ -46,16 +46,20 @@ export function WorkBadges({ work }: { work: Pick<ToCollect | Specimen, "urgency
 
 /**
  * A specimen's lab number, large, for the tube; who collected it and when,
- * and who asked. `rejecting`: its number is not written on anything again.
+ * and who asked. `finished`: its number is not written on anything again, as it is rejected or its results are corrected.
  */
-export function SpecimenLine({ specimen, rejecting = false }: { specimen: Specimen; rejecting?: boolean }) {
+export function SpecimenLine({ specimen, finished = false }: { specimen: Specimen; finished?: boolean }) {
   const { facility } = useWorking();
   const kind = words.specimenTitle[specimen.specimenType];
-  const at = clockTime(new Date(specimen.collectedAt));
+  // Another day's, as one found to correct may be: the day is said too.
+  const collected = new Date(specimen.collectedAt);
+  const day = businessDate(collected);
+  const today = businessDate(apiNow());
+  const at = day === today ? clockTime(collected) : words.timeOn(clockTime(collected), dayWithin(day, today));
   const collectedBy = specimen.collectedBy.membershipId === facility.membershipId ? words.collectedByYou(kind, at) : words.collectedBy(kind, specimen.collectedBy.name, at);
   return (
     <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-      <span className="text-sm text-muted-foreground">{rejecting ? words.labNumberShort : words.labNumber}</span>
+      <span className="text-sm text-muted-foreground">{finished ? words.labNumberShort : words.labNumber}</span>
       <span className="text-name font-extrabold tracking-[0.02em]">{specimen.accessionNumber}</span>
       <span className="text-secondary-foreground">{`${collectedBy} ${askedByWords(specimen.requestedBy)}.`}</span>
       {specimen.urgency === "urgent" && <UrgentBadge />}

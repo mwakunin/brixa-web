@@ -2998,11 +2998,18 @@ const rejectFlow: Flow = {
           await held;
         return route.continue();
       });
-      await page.getByRole("button", { name: `Reject ${number}` }).click();
-      await page.getByRole("button", { name: `Result for ${second}` }).click();
+      // Whatever comes of the step, the rejection held is let go and answered before anything looks at the specimen again.
+      const answered = page.waitForResponse(response => rejectCall(new URL(response.url())) && response.request().method() === "POST", { timeout: 30_000 }).catch(() => null);
       const rejectIt = page.getByRole("button", { name: "Reject the specimen" });
-      await rejectIt.waitFor();
-      release();
+      try {
+        await page.getByRole("button", { name: `Reject ${number}` }).click();
+        await page.getByRole("button", { name: `Result for ${second}` }).click();
+        await rejectIt.waitFor();
+      }
+      finally {
+        release();
+        await answered;
+      }
       await page.getByRole("status").filter({ hasText: `Rejected: ${number}.` }).waitFor();
       await page.unroute(rejectCall);
       expect("its results, once it is rejected", await rejectIt.count(), 0);
@@ -3105,11 +3112,14 @@ const rejectFlow: Flow = {
           return route.fulfill({ response: answered });
         await route.abort("connectionreset");
       });
+      let rejectedNumber = "";
       try {
         await page.getByRole("button", { name: "Reject the specimen" }).click();
         await page.getByRole("button", { name: "Haemolysed" }).click();
         await page.getByRole("button", { name: /^Reject L-\d{8}-\d{3}$/ }).click();
-        await page.getByRole("status").filter({ hasText: /^Rejected: L-\d{8}-\d{3}\./ }).waitFor();
+        const rejectedSaid = page.getByRole("status").filter({ hasText: /^Rejected: L-\d{8}-\d{3}\./ });
+        await rejectedSaid.waitFor();
+        rejectedNumber = (await rejectedSaid.innerText()).match(/L-\d{8}-\d{3}/)?.[0] ?? "";
         await page.getByRole("button", { name: "Take it again now" }).click();
         await page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
       }
@@ -3125,7 +3135,7 @@ const rejectFlow: Flow = {
       await page.getByRole("button", { name: "Try again: take it again" }).click();
       const again = await collected();
       await page.unroute(recollectCall);
-      expect("one key, sent twice, and a new number", [retakeKeys.length, retakeKeys[0] !== "" && retakeKeys[0] === retakeKeys[1], again !== ""], [2, true, true]);
+      expect("one key, sent twice, and a new number, not the rejected one's", [retakeKeys.length, retakeKeys[0] !== "" && retakeKeys[0] === retakeKeys[1], rejectedNumber !== "" && again !== rejectedNumber], [2, true, true]);
     });
 
     await step("a specimen another desk gave a result meanwhile is refused rejection, in the API's words; back at its results, it offers rejection no more", async () => {
@@ -3191,13 +3201,278 @@ const rejectFlow: Flow = {
   },
 };
 
+/** Ends a triage the nurse called a patient in for and never finished: with no clinic named, it joins no queue. */
+const correctionFlow: Flow = {
+  name: "correction",
+  about: "the lab finds a made-up patient's finished blood count by its lab number and corrects it, why asked first, released alone through a lost answer under one key, the doctor told to expect it; a second's saved malaria test, found by the patient number, is corrected and saved for a second person, marked Corrected under To verify",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    const clerk = await request.newContext();
+    const nurse = await request.newContext();
+    const doctor = await request.newContext();
+    const familyName = `Flows${RUN}`;
+    const counted = `Wema ${familyName}`;
+    const asked = `Imara ${familyName}`;
+    const clinic = "General OPD";
+    let facilityId = "";
+    let labIn = false;
+    let doctorIn = false;
+    const visits: string[] = [];
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    const ok = async (what: string, sent: Promise<APIResponse>, status = 200) => {
+      const answered = await sent;
+      expect(what, answered.status(), status);
+      return answered.json();
+    };
+    const lab = context.request;
+    interface Opened { id: string; accessionNumber: string; patient: { opNumber: string }; requestedBy: { name: string } | null; results: { id: string; status: string; correctionReason: string | null; values: { code: string; value: number | string }[] }[] }
+    const opened = async (id: string) => (await lab.get(`${API_URL}/specimens/${id}`, { headers: { "x-facility-id": facilityId } })).json() as Promise<Opened>;
+    // The specimens, as the API gave them.
+    let countId = "";
+    let countResult = "";
+    let malariaId = "";
+    // Each correction the page sends, by its key.
+    const keys: string[] = [];
+    page.on("request", (sent) => {
+      if (sent.method() === "POST" && /^\/specimens\/[\w-]+\/results$/.test(new URL(sent.url()).pathname))
+        keys.push(sent.headers()["idempotency-key"] ?? "");
+    });
+    const work = page.getByRole("region", { name: "The lab's work" });
+    const find = page.getByLabel("Find a finished result");
+    const found = work.getByRole("list", { name: /^Found/ }).getByRole("listitem");
+    const correctAndRelease = page.getByRole("button", { name: "Correct and release to the doctor" });
+    const correctCount = page.getByRole("button", { name: "Correct Full blood count" });
+    const correctMalaria = page.getByRole("button", { name: "Correct Malaria rapid test" });
+    const nextRead = { timeout: 45_000 };
+
+    await step("a made-up patient's blood count and malaria test, ordered by the doctor, are released alone; a second's malaria test, asked for by the patient, is saved for a second person", async () => {
+      await apiSignIn(clerk, seeded("frontdesk"), SEED_PASSWORD);
+      const { facilities } = await (await clerk.get(`${API_URL}/me/facilities`)).json() as { facilities: { id: string; name: string }[] };
+      facilityId = facilities.find(facility => facility.name === "Sample Hospital")?.id ?? "";
+      await apiSignIn(nurse, seeded("triage"), SEED_PASSWORD);
+      await apiSignIn(doctor, seeded("doctor"), SEED_PASSWORD);
+      doctorIn = true;
+      const { servicePoints } = await (await nurse.get(`${API_URL}/service-points`, { headers: as() })).json() as { servicePoints: { id: string; name: string; kind: string }[] };
+      const clinicId = servicePoints.find(point => point.name === clinic)?.id ?? "";
+      const triagePoint = servicePoints.find(point => point.kind === "triage")?.id ?? "";
+      const queued = async (who: APIRequestContext, point: string, visit: string) => {
+        const { entries } = await (await who.get(`${API_URL}/service-points/${point}/queue`, { headers: as() })).json() as { entries: { entryId: string; encounterId: string }[] };
+        return entries.find(entry => entry.encounterId === visit)?.entryId ?? "";
+      };
+      const { tests } = await (await doctor.get(`${API_URL}/lab-tests`, { headers: as() })).json() as { tests: { id: string; name: string; analytes: { id: string; code: string }[] }[] };
+      const test = (name: string) => tests.find(one => one.name === name)!;
+      const registered = async (givenName: string) => {
+        const patient = await ok("registering the patient", clerk.post(`${API_URL}/patients`, { headers: as(), data: { givenName, familyName, sex: "female", dateOfBirth: "1990-05-09", noIdReason: "not_carried", noPhoneReason: "no_phone" } }), 201) as { id: string };
+        const visit = (await ok("opening the visit", clerk.post(`${API_URL}/encounters`, { headers: as(), data: { patientId: patient.id, kind: "opd" } }), 201) as { id: string }).id;
+        visits.push(visit);
+        return { patient, visit };
+      };
+
+      const first = await registered("Wema");
+      const atTriage = await queued(nurse, triagePoint, first.visit);
+      await ok("calling the patient in at triage", nurse.post(`${API_URL}/queue-entries/${atTriage}/serve`, { headers: as() }));
+      await ok("the triage", nurse.post(`${API_URL}/queue-entries/${atTriage}/triage`, { headers: as(), data: { complaint: "Flows: tired and dizzy", allergies: [{ noKnownAllergies: true }], priority: "routine", nextServicePointId: clinicId } }));
+      const atClinic = await queued(doctor, clinicId, first.visit);
+      await ok("calling the patient in at the clinic", doctor.post(`${API_URL}/queue-entries/${atClinic}/serve`, { headers: as() }));
+      const count = test("Full blood count");
+      const malaria = test("Malaria rapid test");
+      const order = await ok("ordering the count and a malaria test", doctor.post(`${API_URL}/encounters/${first.visit}/orders`, { headers: as(), data: { items: [{ labTestId: count.id }, { labTestId: malaria.id }] } }), 201) as { id: string; items: { id: string; labTestId: string }[] };
+      await ok("sending the patient home", doctor.post(`${API_URL}/queue-entries/${atClinic}/finish`, { headers: as(), data: { comeBackWithResults: false } }));
+
+      const second = await registered("Imara");
+      const entered = await ok("entering the test asked for", clerk.post(`${API_URL}/encounters/${second.visit}/walk-in-orders`, { headers: as(), data: { selfRequested: true, labTestIds: [malaria.id] } }), 201) as { id: string; items: { id: string }[] };
+
+      await authRoom(1);
+      await signInAs(page, seeded("lab"), SEED_PASSWORD);
+      labIn = true;
+      await page.waitForURL("**/lab");
+      countId = (await ok("taking the blood for the count", lab.post(`${API_URL}/orders/${order.id}/specimens`, { headers: as(), data: { specimenType: "blood" } }), 201) as { id: string }).id;
+      const values = count.analytes.filter(one => ["HB", "WBC", "PLT"].includes(one.code)).map(one => ({ analyteId: one.id, value: { HB: 10.9, WBC: 6.4, PLT: 240 }[one.code as "HB" | "WBC" | "PLT"] }));
+      countResult = (await ok("entering the count", lab.post(`${API_URL}/specimens/${countId}/results`, { headers: as(), data: { orderItemId: order.items.find(item => item.labTestId === count.id)!.id, values } }), 201) as { id: string }).id;
+      await ok("releasing it alone", lab.post(`${API_URL}/lab-results/${countResult}/release`, { headers: as(), data: { reason: "Alone on duty" } }));
+      const itsMalaria = (await ok("entering its malaria test", lab.post(`${API_URL}/specimens/${countId}/results`, { headers: as(), data: { orderItemId: order.items.find(item => item.labTestId === malaria.id)!.id, values: [{ analyteId: malaria.analytes[0]!.id, value: "Negative" }] } }), 201) as { id: string }).id;
+      await ok("releasing that alone", lab.post(`${API_URL}/lab-results/${itsMalaria}/release`, { headers: as(), data: { reason: "Alone on duty" } }));
+      malariaId = (await ok("taking the blood for malaria", lab.post(`${API_URL}/orders/${entered.id}/specimens`, { headers: as(), data: { specimenType: "blood" } }), 201) as { id: string }).id;
+      await ok("saving the malaria result", lab.post(`${API_URL}/specimens/${malariaId}/results`, { headers: as(), data: { orderItemId: entered.items[0]!.id, values: [{ analyteId: malaria.analytes[0]!.id, value: "Negative" }] } }), 201);
+    });
+
+    await step("found by its lab number, the count says where it stands, when it was taken, and whose it is", async () => {
+      const { accessionNumber } = await opened(countId);
+      await find.fill(accessionNumber);
+      const row = found.filter({ hasText: counted });
+      await row.getByText(new RegExp(`^${accessionNumber} · blood · today, \\d\\d:\\d\\d$`)).waitFor();
+      await row.getByText(/^Female · \d+ years$/).waitFor();
+      await row.getByText("Sent to the doctor", { exact: true }).waitFor();
+    });
+
+    await step("opened, its two tests wait to be chosen; the count chosen shows each value as sent, to type over, and that the doctor has it; pressed with nothing changed and no reason, it asks for both and sends nothing", async () => {
+      const { accessionNumber, requestedBy } = await opened(countId);
+      await page.getByRole("button", { name: `Open ${accessionNumber} for ${counted}` }).click();
+      await heading(page).filter({ hasText: counted }).waitFor();
+      expect("the keyboard, at who was opened", await focused(heading(page)), true);
+      await correctMalaria.waitFor();
+      expect("a value to type before a test is chosen", await page.getByLabel("Haemoglobin, corrected").count(), 0);
+      await correctCount.click();
+      await page.getByRole("note").filter({ hasText: "The doctor has this result." }).waitFor();
+      const haemoglobin = page.getByRole("row", { name: /Haemoglobin/ });
+      await haemoglobin.getByText("10.9 g/dL", { exact: true }).waitFor();
+      expect("the corrected value, as sent to start from", await page.getByLabel("Haemoglobin, corrected").inputValue(), "10.9");
+      await page.getByText(`Tell ${requestedBy?.name} now if it changes what Wema needs.`, { exact: true }).waitFor();
+      await correctAndRelease.click();
+      for (const asked of ["Nothing is changed yet: correct a value first.", "Say why it is corrected."])
+        await page.getByText(asked, { exact: true }).waitFor();
+      expect("corrections sent", keys.length, 0);
+    });
+
+    await step("corrected with why and released alone through a lost answer under one key: held as sent, then the doctor's is the corrected one, with why, and the slip is offered again", async () => {
+      await page.getByLabel("Haemoglobin, corrected").fill("8.4");
+      await page.getByRole("button", { name: "Typed wrong" }).click();
+      await page.getByRole("button", { name: "Alone on duty" }).click();
+      const resultsCall = (url: URL) => /^\/specimens\/[\w-]+\/results$/.test(url.pathname);
+      let lost = false;
+      await page.route(resultsCall, async (route) => {
+        if (route.request().method() !== "POST" || lost)
+          return route.continue();
+        lost = true;
+        const answered = await route.fetch();
+        if (!answered.ok())
+          return route.fulfill({ response: answered });
+        await route.abort("connectionreset");
+      });
+      try {
+        await correctAndRelease.click();
+        await page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
+        expect("the value sent, held as sent", [await page.getByLabel("Haemoglobin, corrected").inputValue(), await page.getByLabel("Haemoglobin, corrected").isDisabled()], ["8.4", true]);
+        await page.getByRole("button", { name: "Try again: correct and release" }).click();
+        await page.getByText("Released to the doctor: Full blood count.", { exact: true }).waitFor();
+      }
+      finally {
+        await page.unroute(resultsCall);
+      }
+      expect("one key, sent twice", [keys.length, keys[0] !== "" && keys[0] === keys[1]], [2, true]);
+      await page.getByRole("button", { name: "Print the result slip" }).waitFor();
+      const current = (await opened(countId)).results.find(result => result.values.some(value => value.code === "HB"));
+      expect("the result the doctor has, a new one, and why", [current?.id !== countResult, current?.status, current?.correctionReason, current?.values.find(value => value.code === "HB")?.value], [true, "released", "Typed wrong", 8.4]);
+    });
+
+    await step("the count chosen again, after the malaria test, starts from the corrected values, not those it was opened with", async () => {
+      await correctMalaria.click();
+      await correctCount.click();
+      await page.getByRole("row", { name: /Haemoglobin/ }).getByText("8.4 g/dL", { exact: true }).waitFor();
+      expect("the corrected value, to start from", await page.getByLabel("Haemoglobin, corrected").inputValue(), "8.4");
+    });
+
+    await step("corrected to a critical value, it waits for who was told with no other test to choose; released, a read of the specimen that fails says so and holds the tests until it is read", async () => {
+      await page.getByLabel("Haemoglobin, corrected").fill("6.5");
+      await page.getByRole("button", { name: "Read wrong" }).click();
+      await page.getByRole("button", { name: "Alone on duty" }).click();
+      await correctAndRelease.click();
+      const record = page.getByRole("button", { name: "Record who was told and release" });
+      // Who was told is typed once the specimen is read again, as the count waits for its release.
+      await page.getByLabel("Who", { exact: true }).fill("Dr Daniel Kamau");
+      await page.getByRole("button", { name: "By phone" }).click();
+      await page.getByRole("button", { name: "Just now" }).click();
+      expect("another test to choose while the count waits for its release", await correctMalaria.count(), 0);
+      const specimenRead = (url: URL) => url.pathname === `/specimens/${countId}`;
+      let failed = false;
+      await page.route(specimenRead, async (route) => {
+        if (route.request().method() !== "GET" || failed)
+          return route.continue();
+        failed = true;
+        await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ message: "Made up by pnpm flows", requestId: "flows" }) });
+      });
+      try {
+        await record.click();
+        await page.getByText("Released to the doctor: Full blood count.", { exact: true }).waitFor();
+        const problem = page.getByRole("alert").filter({ hasText: /^The specimen could not be read again/ });
+        await problem.waitFor();
+        expect("a test to choose while the specimen is not read", await correctMalaria.count(), 0);
+        await problem.getByRole("button", { name: "Try again" }).click();
+        await problem.waitFor({ state: "detached" });
+        await correctMalaria.waitFor();
+      }
+      finally {
+        await page.unroute(specimenRead);
+      }
+      const current = (await opened(countId)).results.find(result => result.values.some(value => value.code === "HB"));
+      expect("the count the doctor has, and why", [current?.status, current?.correctionReason, current?.values.find(value => value.code === "HB")?.value], ["released", "Read wrong", 6.5]);
+    });
+
+    await step("found by the patient number, the malaria test saved and not sent is corrected and saved for a second person, and To verify marks it Corrected, with why", async () => {
+      const { accessionNumber, patient } = await opened(malariaId);
+      await find.fill(patient.opNumber);
+      const row = found.filter({ hasText: asked });
+      await row.getByText("Saved, not sent", { exact: true }).waitFor(nextRead);
+      await page.getByRole("button", { name: `Open ${accessionNumber} for ${asked}` }).click();
+      await heading(page).filter({ hasText: asked }).waitFor();
+      expect("the doctor has it", await page.getByText("The doctor has this result.").count(), 0);
+      await page.getByText("Tell Imara now if it changes what they need.", { exact: true }).waitFor();
+      await page.getByRole("group", { name: /, corrected$/ }).getByRole("button", { name: "Positive" }).click();
+      await page.getByRole("button", { name: "Repeated the test" }).click();
+      await page.getByLabel("Anything to add (needed for Other)").fill("Flows: second run");
+      await page.getByRole("button", { name: "Save for a second person to check" }).click();
+      await page.getByText("Saved for a second person to check: Malaria rapid test.", { exact: true }).waitFor();
+      const toVerify = work.getByRole("listitem").filter({ hasText: asked }).filter({ hasText: accessionNumber }).filter({ has: page.getByRole("button", { name: `Release the results for ${asked}` }) });
+      await toVerify.getByText("Corrected", { exact: true }).waitFor(nextRead);
+      await page.getByRole("button", { name: `Release the results for ${asked}` }).click();
+      await page.getByText("Corrected: Repeated the test: Flows: second run", { exact: true }).waitFor();
+    });
+
+    await step("the results are verified and marked read, the fees and charges cancelled, and the visits closed, so no list keeps a made-up patient", async () => {
+      if (labIn) {
+        const supervisor = await request.newContext();
+        await apiSignIn(supervisor, seeded("labsupervisor"), SEED_PASSWORD);
+        const { toVerify } = await (await supervisor.get(`${API_URL}/lab/worklist`, { headers: { "x-facility-id": facilityId } })).json() as { toVerify: { id: string; encounterId: string; hasCritical: boolean; told: unknown }[] };
+        for (const result of toVerify.filter(one => visits.includes(one.encounterId)))
+          await ok("verifying a result", supervisor.post(`${API_URL}/lab-results/${result.id}/verify`, { headers: as(), data: result.hasCritical && !result.told ? { told: { name: "Made up, by pnpm flows", how: "phone" } } : {} }));
+        await supervisor.dispose();
+      }
+      if (doctorIn) {
+        for (const one of (await unreadOf(doctor, as())).filter(one => visits.includes(one.encounterId)))
+          await ok("marking a result read", doctor.post(`${API_URL}/lab-results/${one.resultId}/reviewed`, { headers: as(), data: { action: "no_action_needed" } }), 201);
+      }
+      const finance = await request.newContext();
+      await apiSignIn(finance, seeded("finance"), SEED_PASSWORD);
+      for (const visitId of visits) {
+        const { charges } = await (await finance.get(`${API_URL}/encounters/${visitId}/charges`, { headers: { "x-facility-id": facilityId } })).json() as { charges: { id: string; cancelledAt: string | null }[] };
+        for (const charge of charges.filter(standing => standing.cancelledAt === null))
+          await ok("cancelling a charge", finance.post(`${API_URL}/charges/${charge.id}/cancel`, { headers: as(), data: { reason: "Charged by pnpm flows" } }));
+        const visit = await (await clerk.get(`${API_URL}/encounters/${visitId}`, { headers: { "x-facility-id": facilityId } })).json() as { status: string; queue: { entryId: string; status: string; servicePointName: string } | null };
+        // Only a patient waiting is taken out of the queue: one called in is finished with where they are.
+        if (visit.queue?.status === "serving")
+          await ok("finishing with the patient", visit.queue.servicePointName === clinic
+            ? doctor.post(`${API_URL}/queue-entries/${visit.queue.entryId}/finish`, { headers: as(), data: { comeBackWithResults: false } })
+            : nurse.post(`${API_URL}/queue-entries/${visit.queue.entryId}/triage`, { headers: as(), data: { priority: "routine" } }));
+        else if (visit.queue)
+          await ok("taking the patient out of the queue", clerk.post(`${API_URL}/queue-entries/${visit.queue.entryId}/remove`, { headers: as(), data: { outcome: "cancelled" } }));
+        if (visit.status === "open")
+          await ok("closing the visit", clerk.post(`${API_URL}/encounters/${visitId}/close`, { headers: as() }));
+      }
+      await finance.dispose();
+    }, { always: true });
+
+    for (const one of [clerk, nurse, doctor])
+      await one.dispose();
+    await context.close();
+  },
+};
+
+async function endTriage(entryId: string, headers: Record<string, string>): Promise<void> {
+  const nurse = await elsewhereAs("triage");
+  const ended = await nurse.post(`${API_URL}/queue-entries/${entryId}/triage`, { headers, data: { priority: "routine" } });
+  await nurse.dispose();
+  expect("ending the triage", ended.status(), 200);
+}
+
 /** The results a doctor has not marked read, every page of them. */
 async function unreadOf(doctor: APIRequestContext, headers: Record<string, string>): Promise<{ resultId: string; encounterId: string }[]> {
   const unread: { resultId: string; encounterId: string }[] = [];
   for (let offset = 0; ; offset += 100) {
-    const { results } = await (await doctor.get(`${API_URL}/results-to-review?scope=mine&offset=${offset}`, { headers })).json() as { results: { resultId: string; encounterId: string }[] };
+    const { results, restricted } = await (await doctor.get(`${API_URL}/results-to-review?scope=mine&offset=${offset}`, { headers })).json() as { results: { resultId: string; encounterId: string }[]; restricted: number };
     unread.push(...results);
-    if (results.length < 100)
+    // The API pages the rows before it takes out those the doctor may not see: a page is the last once both together are fewer.
+    if (results.length + restricted < 100)
       return unread;
   }
 }
@@ -4244,6 +4519,9 @@ const cancelFlow: Flow = {
         const visit = await (await clerk.get(`${API_URL}/encounters/${each}`, { headers: as() })).json() as { status: string; queue: { entryId: string; status: string } | null };
         if (visit.queue?.status === "serving" && doctorIn)
           await ok("finishing with the patient", doctor.post(`${API_URL}/queue-entries/${visit.queue.entryId}/finish`, { headers: as(), data: { comeBackWithResults: false } }));
+        // Called in at triage, and the triage failed: it ends with no clinic named, which joins no queue. Only a waiting patient is taken out.
+        else if (visit.queue?.status === "serving")
+          await endTriage(visit.queue.entryId, as());
         else if (visit.queue)
           await ok("taking the patient out of the queue", clerk.post(`${API_URL}/queue-entries/${visit.queue.entryId}/remove`, { headers: as(), data: { outcome: "cancelled" } }));
         if (visit.status === "open")
@@ -4259,7 +4537,7 @@ const cancelFlow: Flow = {
 
 const glassFlow: Flow = {
   name: "break-glass",
-  about: "the doctor sees a locked patient's records only as private, by count and day; opening them asks why, then words for Other, and Do not open them sends nothing; opened through a lost answer under one key, they show, with until when, and the reason is kept for the review; reloaded, the page learns the opening again; once it lapses, what it showed goes, though the doctor had left the screen",
+  about: "the doctor sees a locked patient's records only as private, by count and day, today's and an earlier visit's; opening them asks why, then words for Other, and Do not open them sends nothing; opened through a lost answer under one key, they show, with until when, and the reason is kept for the review; the earlier visit read before is read again, not opened again; reloaded, the page learns the opening again; a later read saying it is gone ends it, though no screen shows that read; once it lapses, what it showed goes, whether the doctor had left the screen or stayed on it",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -4267,8 +4545,10 @@ const glassFlow: Flow = {
     const name = `Faraji ${familyName}`;
     const clinic = "General OPD";
     const complaint = "Flows: chest pain since the morning";
+    const earlierComplaint = "Flows: a cough for a week";
     let facilityId = "";
     let patientId = "";
+    let earlierId = "";
     let visitId = "";
     let doctorIn = false;
     const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
@@ -4303,11 +4583,18 @@ const glassFlow: Flow = {
       const triagePoint = servicePoints.find(point => point.kind === "triage")?.id ?? "";
       const clinicId = servicePoints.find(point => point.name === clinic)?.id ?? "";
       patientId = (await ok("registering the patient", clerk.post(`${API_URL}/patients`, { headers: as(), data: { givenName: "Faraji", familyName, sex: "male", dateOfBirth: "1981-02-11", noPhoneReason: "no_phone", noIdReason: "not_carried" } }), 201) as { id: string }).id;
+      const triage = async (visit: string, data: object) => {
+        const { entries } = await (await nurse.get(`${API_URL}/service-points/${triagePoint}/queue`, { headers: as() })).json() as { entries: { entryId: string; encounterId: string }[] };
+        const entryId = entries.find(entry => entry.encounterId === visit)?.entryId ?? "";
+        await ok("calling the patient in at triage", nurse.post(`${API_URL}/queue-entries/${entryId}/serve`, { headers: as() }));
+        await ok("the triage", nurse.post(`${API_URL}/queue-entries/${entryId}/triage`, { headers: as(), data: { allergies: [{ noKnownAllergies: true }], priority: "routine", ...data } }));
+      };
+      // An earlier visit, ended at triage with no clinic named, and closed.
+      earlierId = (await ok("opening an earlier visit", clerk.post(`${API_URL}/encounters`, { headers: as(), data: { patientId, kind: "opd" } }), 201) as { id: string }).id;
+      await triage(earlierId, { complaint: earlierComplaint });
+      await ok("closing the earlier visit", clerk.post(`${API_URL}/encounters/${earlierId}/close`, { headers: as() }));
       visitId = (await ok("opening the visit", clerk.post(`${API_URL}/encounters`, { headers: as(), data: { patientId, kind: "opd" } }), 201) as { id: string }).id;
-      const { entries } = await (await nurse.get(`${API_URL}/service-points/${triagePoint}/queue`, { headers: as() })).json() as { entries: { entryId: string; encounterId: string }[] };
-      const entryId = entries.find(entry => entry.encounterId === visitId)?.entryId ?? "";
-      await ok("calling the patient in at triage", nurse.post(`${API_URL}/queue-entries/${entryId}/serve`, { headers: as() }));
-      await ok("the triage", nurse.post(`${API_URL}/queue-entries/${entryId}/triage`, { headers: as(), data: { complaint, allergies: [{ noKnownAllergies: true }], priority: "routine", nextServicePointId: clinicId } }));
+      await triage(visitId, { complaint, nextServicePointId: clinicId });
       await nurse.dispose();
       await ok("locking the record of a known person", admin.put(`${API_URL}/patients/${patientId}/record-lock`, { headers: as(), data: { recordLock: "known_person", reason: "Flows: a known person" } }));
       await authRoom(1);
@@ -4320,6 +4607,16 @@ const glassFlow: Flow = {
       await box.waitFor();
       await page.getByText("Today. Only staff given access see them.", { exact: true }).waitFor();
       expect("the complaint, shown", await page.getByText(complaint).count(), 0);
+    });
+
+    await step("the earlier visit shows only what is private too, by its count and day, with a way to open them", async () => {
+      await page.getByRole("button", { name: "Earlier visits" }).click();
+      await page.getByRole("button", { name: /^Open the visit: / }).click();
+      await box.waitFor();
+      await page.getByRole("button", { name: "Open them" }).waitFor();
+      expect("the earlier complaint, shown", await page.getByText(earlierComplaint).count(), 0);
+      await page.getByRole("button", { name: "Back to today's visit" }).click();
+      await page.getByRole("button", { name: "Earlier visits" }).waitFor();
     });
 
     await step("opening them asks why, then words for Other, and Do not open them shuts it with nothing sent, the keyboard back on the main button", async () => {
@@ -4391,6 +4688,23 @@ const glassFlow: Flow = {
       expect("the opening, as the API keeps it", [(await grantsOf()).length, grant?.reason, grant?.encounterId, grant?.patientLocked], [1, "Unconscious or cannot say: Flows: found collapsed, on what medicines?", visitId, true]);
     });
 
+    const earlierCall = (url: URL) => url.pathname === `/encounters/${earlierId}/consultation`;
+
+    await step("the earlier visit, read before they were opened and not read again for a dropped connection, offers to read it again, not to open them again; read again, it shows them", async () => {
+      await page.route(earlierCall, route => route.abort("connectionreset"));
+      await page.getByRole("button", { name: "Earlier visits" }).click();
+      await page.getByRole("button", { name: /^Open the visit: / }).click();
+      await page.getByRole("alert").filter({ hasText: "What is below was read before." }).waitFor();
+      const readEarlier = page.getByRole("button", { name: "Read them again" });
+      expect("opening them again, from what was read before", [await page.getByRole("button", { name: "Open them" }).count(), await readEarlier.isEnabled()], [0, true]);
+      await page.unroute(earlierCall);
+      await readEarlier.click();
+      await page.getByText(earlierComplaint).waitFor();
+      expect("openings sent", keys.length, 2);
+      await page.getByRole("button", { name: "Back to today's visit" }).click();
+      await page.getByText(complaint).first().waitFor();
+    });
+
     await step("reloaded while they are open, the page learns the opening again from the visit's read: they show, with until when", async () => {
       // Each read gives the opening's end as its answer did, though the API keeps it for longer.
       await page.route(readCall, async (route) => {
@@ -4405,7 +4719,32 @@ const glassFlow: Flow = {
       await page.getByRole("status").filter({ hasText: `Private records open to you until ${until}, or until this visit closes. Each one you read is recorded.` }).waitFor();
     });
 
+    await step("a read of the earlier visit that answers once the doctor is back, saying they are no longer open to the doctor, ends the opening though no screen shows it: today's visit is read again", async () => {
+      // Its answer is held, and then says what the API says once an opening has ended: the reader has none.
+      let answerEarlier!: () => void;
+      const earlierHeld = new Promise<void>(resolve => (answerEarlier = resolve));
+      await page.route(earlierCall, async (route) => {
+        await earlierHeld;
+        const answered = await route.fetch();
+        return route.fulfill({ response: answered, json: { ...await answered.json() as object, breakGlass: null } });
+      });
+      await page.getByRole("button", { name: "Earlier visits" }).click();
+      const earlierSent = page.waitForRequest(made => earlierCall(new URL(made.url())));
+      await page.getByRole("button", { name: /^Open the visit: / }).click();
+      await earlierSent;
+      await page.getByRole("button", { name: "Back to today's visit" }).click();
+      await page.getByText(complaint).first().waitFor();
+      const todayRead = page.waitForResponse(answer => new URL(answer.url()).pathname === `/encounters/${visitId}/consultation`, { timeout: 10_000 });
+      answerEarlier();
+      await todayRead;
+      // The API's opening stands, so the read again shows the triage, and when it ends.
+      await page.getByText(complaint).first().waitFor();
+      await page.getByRole("status").filter({ hasText: /^Private records open to you until/ }).waitFor();
+      await page.unroute(earlierCall);
+    });
+
     await step("once the opening lapses, what it showed goes, though the doctor had left for another screen: back with the patient, nothing opened shows before the visit is read again", async () => {
+      expect("time left before it lapses, to leave the screen first", new Date(lapsesAt).getTime() - Date.now() > 2_000, true);
       const desks = page.getByRole("navigation", { name: "Your desks" });
       await desks.getByRole("link", { name: "Results to review" }).click();
       await page.waitForURL("**/results-to-review");
@@ -4426,6 +4765,32 @@ const glassFlow: Flow = {
       await page.unroute(readCall);
     });
 
+    await step("once an opening lapses with the consultation open and nothing pressed, what it showed goes, and the visit is read again", async () => {
+      // Reloaded, the page learns the opening again from the visit's read, which says it lapses soon.
+      const soon = new Date(Date.now() + 15_000).toISOString();
+      await page.route(readCall, async (route) => {
+        const answered = await route.fetch();
+        const read = await answered.json() as { breakGlass: { expiresAt: string } | null };
+        return route.fulfill({ response: answered, json: read.breakGlass ? { ...read, breakGlass: { ...read.breakGlass, expiresAt: soon } } : read });
+      });
+      await page.reload();
+      await heading(page).filter({ hasText: name }).waitFor();
+      await page.getByText(complaint).first().waitFor();
+      // What is read once it lapses is held, to see the screen meanwhile, then answered as the API answers it.
+      let answer!: () => void;
+      const held = new Promise<void>(resolve => (answer = resolve));
+      await page.unroute(readCall);
+      await page.route(readCall, async (route) => {
+        await held;
+        await route.continue();
+      });
+      await page.getByText("Opening the record…", { exact: true }).waitFor({ timeout: new Date(soon).getTime() - Date.now() + 10_000 });
+      expect("what the opening showed, once it lapsed", [await page.getByText(complaint).count(), await page.getByText(/^Private records open to you/).count()], [0, 0]);
+      answer();
+      await page.getByText(complaint).first().waitFor();
+      await page.unroute(readCall);
+    });
+
     // What is left, each part by those who can clear it, so one that cannot sign in stops no other.
     await step("the administrator reviews the opening and unlocks the record", async () => {
       if (!patientId)
@@ -4436,21 +4801,29 @@ const glassFlow: Flow = {
       await admin.dispose();
     }, { always: true });
 
-    await step("the fee is cancelled, the patient is finished with, and the visit closed", async () => {
-      if (!visitId)
+    await step("the fees are cancelled, the patient is finished with, and the visits closed", async () => {
+      const visits = [earlierId, visitId].filter(Boolean);
+      if (visits.length === 0)
         return;
       const finance = await elsewhereAs("finance");
-      const { charges } = await (await finance.get(`${API_URL}/encounters/${visitId}/charges`, { headers: as() })).json() as { charges: { id: string; cancelledAt: string | null }[] };
-      for (const charge of charges.filter(standing => standing.cancelledAt === null))
-        await ok("cancelling a charge", finance.post(`${API_URL}/charges/${charge.id}/cancel`, { headers: as(), data: { reason: "Charged by pnpm flows" } }));
+      for (const id of visits) {
+        const { charges } = await (await finance.get(`${API_URL}/encounters/${id}/charges`, { headers: as() })).json() as { charges: { id: string; cancelledAt: string | null }[] };
+        for (const charge of charges.filter(standing => standing.cancelledAt === null))
+          await ok("cancelling a charge", finance.post(`${API_URL}/charges/${charge.id}/cancel`, { headers: as(), data: { reason: "Charged by pnpm flows" } }));
+      }
       await finance.dispose();
-      const visit = await (await clerk.get(`${API_URL}/encounters/${visitId}`, { headers: as() })).json() as { status: string; queue: { entryId: string; status: string } | null };
-      if (visit.queue?.status === "serving" && doctorIn)
-        await ok("finishing with the patient", doctor.post(`${API_URL}/queue-entries/${visit.queue.entryId}/finish`, { headers: as(), data: { comeBackWithResults: false } }));
-      else if (visit.queue)
-        await ok("taking the patient out of the queue", clerk.post(`${API_URL}/queue-entries/${visit.queue.entryId}/remove`, { headers: as(), data: { outcome: "cancelled" } }));
-      if (visit.status === "open")
-        await ok("closing the visit", clerk.post(`${API_URL}/encounters/${visitId}/close`, { headers: as() }));
+      for (const id of visits) {
+        const visit = await (await clerk.get(`${API_URL}/encounters/${id}`, { headers: as() })).json() as { status: string; queue: { entryId: string; status: string } | null };
+        if (visit.queue?.status === "serving" && doctorIn && id === visitId)
+          await ok("finishing with the patient", doctor.post(`${API_URL}/queue-entries/${visit.queue.entryId}/finish`, { headers: as(), data: { comeBackWithResults: false } }));
+        // Called in at triage, and the triage failed: it ends with no clinic named, which joins no queue. Only a waiting patient is taken out.
+        else if (visit.queue?.status === "serving")
+          await endTriage(visit.queue.entryId, as());
+        else if (visit.queue)
+          await ok("taking the patient out of the queue", clerk.post(`${API_URL}/queue-entries/${visit.queue.entryId}/remove`, { headers: as(), data: { outcome: "cancelled" } }));
+        if (visit.status === "open")
+          await ok("closing the visit", clerk.post(`${API_URL}/encounters/${id}/close`, { headers: as() }));
+      }
       await clerk.dispose();
     }, { always: true });
   },
@@ -5260,7 +5633,7 @@ const pharmacyFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, triageFlow, consultationFlow, labFlow, rejectFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, waiversFlow];
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, waiversFlow];
 
 // ---------------------------------------------------------------------------
 // The run

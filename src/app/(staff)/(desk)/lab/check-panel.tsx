@@ -122,6 +122,7 @@ export function CheckPanel({ group, draft, setDraft, did, onShown, onPress, onPr
           return (
             <section key={result.id} className="flex flex-col gap-2.5">
               <h2 className="text-lg font-semibold">{result.name}</h2>
+              {result.correctionReason !== null && <p className="font-semibold">{words.correction.correctedWhy(result.correctionReason)}</p>}
               <ResultValues result={result} />
               <ResultLine result={result} mine={!verifying} />
               {result.told && <ToldLine told={result.told} />}

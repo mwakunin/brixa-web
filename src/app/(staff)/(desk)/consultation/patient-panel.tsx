@@ -494,9 +494,11 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
     setChecking({ kind: "checking" });
     const { isError, error } = await onReadAgain();
     setChecking(isError ? { kind: "failed", why: failureText(error) } : { kind: "checked", at: clockTime(apiNow()) });
-    // What was asked to be read again is, whichever button read it.
-    if (!isError)
+    // What was asked to be read again is, whichever button read it: the results, and the private records opened.
+    if (!isError) {
       setToRead(known => known && { ...known, read: true });
+      setGlassRead(known => (known?.kind === "failed" ? null : known));
+    }
     return !isError;
   }
 
@@ -759,7 +761,7 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
                             </Button>
                           )}
                         </div>
-                        <p className="text-sm text-muted-foreground">{words.cancelling.under}</p>
+                        <p className="text-sm text-muted-foreground">{cancelling.kind === "test" ? words.cancelling.underTest : words.cancelling.underPrescription}</p>
                       </>
                     )}
               </>
