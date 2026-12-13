@@ -13,11 +13,11 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Part, Row } from "@/components/work-list";
 import { labWorklistKey, useLabWorklist } from "@/hooks/use-lab";
-import { useAwaitedAmong } from "@/hooks/use-repeat-safe";
+import { awaitedNow, useAwaitedAmong } from "@/hooks/use-repeat-safe";
 import { apiNow } from "@/lib/api/clock";
 import { failureText } from "@/lib/api/refusal";
 import { businessDate, dayWithin } from "@/lib/dates";
-import { asListed, checkGroups, chosenListed, enteredByWords, rejectedWhy } from "@/lib/lab";
+import { asListed, checkGroups, chosenListed, enteredByWords, rejectedWhy, retakeListed } from "@/lib/lab";
 import { actedHere, emptyCheckDraft, emptyResultDraft } from "@/lib/lab-press";
 import { pressEnded, pressing, type PressedWork, pressSeen } from "@/lib/pressed-work";
 import { NO_REASON } from "@/lib/reasons";
@@ -107,9 +107,14 @@ export function LabDesk() {
     chosenNow.current = key;
   }, [key]);
 
-  // A specimen chosen is kept as the worklist last listed it.
+  // A specimen chosen is kept as the worklist last listed it. One chosen for its results that the list has to take
+  // again was rejected meanwhile, and is shown so, with Take again: unless a write of its results still waits for its
+  // answer, whose Try again stays.
+  const retake = chosen?.kind === "specimen" && !actionsOf(chosen).some(awaitedNow) ? retakeListed(chosen.specimen, list) : undefined;
   const fresh = chosen?.kind === "specimen" || chosen?.kind === "reject" ? chosenListed(chosen, list) : undefined;
-  if ((chosen?.kind === "specimen" || chosen?.kind === "reject") && fresh && fresh !== chosen.specimen)
+  if (retake)
+    setChosen({ kind: "reject", specimen: retake });
+  else if ((chosen?.kind === "specimen" || chosen?.kind === "reject") && fresh && fresh !== chosen.specimen)
     setChosen({ kind: chosen.kind, specimen: fresh });
   // The specimens the worklist has listed: one it no longer has was dropped, not one just collected that it has yet to list.
   const [listedOnce, setListedOnce] = useState<ReadonlySet<string>>(new Set());

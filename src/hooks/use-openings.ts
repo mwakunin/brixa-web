@@ -20,6 +20,23 @@ let withholding = false;
 /** Moves as the openings change, or as their reads are withheld, for the screens to look again. */
 let version = 0;
 const listeners = new Set<() => void>();
+/** Each opening's end by this computer's steady timer, which putting its clock back does not move: set as it is kept, by the API's time then. */
+const steadyEnds = new WeakMap<GlassOpen, number>();
+/** How many openings were kept before each, for a read to tell those kept since it began. */
+let keptCount = 0;
+const keptAs = new WeakMap<GlassOpen, number>();
+
+/**
+ * When `open` ends, by the API's time at `now`: when the API said, or sooner
+ * when the steady timer says less is left. This computer's clock put back
+ * makes the API's time unknown until the next answer, and `now` this
+ * computer's clock: an opening does not stand longer for it.
+ */
+function endsAt(open: GlassOpen, now: Date): number {
+  return Math.min(new Date(open.expiresAt).getTime(), now.getTime() + (steadyEnds.get(open) ?? Infinity) - performance.now());
+}
+
+const standing = (open: GlassOpen, now: Date) => endsAt(open, now) > now.getTime();
 
 function tell() {
   version += 1;
@@ -32,7 +49,15 @@ function tell() {
  * ends until what it showed goes, a second later, or later when the page's
  * timers were held back. A read kept from before must not show it meanwhile.
  */
-export const readsWithheld = (now: Date): boolean => openings.some(open => !stillOpen(open, now));
+export const readsWithheld = (now: Date): boolean => openings.some(open => !standing(open, now));
+
+/**
+ * Whether a visit's read may be shown at `now`: not while the visits' reads
+ * are withheld, nor once the opening it was read under has ended, though it
+ * came too late to be kept before then.
+ */
+export const mayShow = (read: { breakGlass?: { expiresAt: string } | null }, now: Date): boolean =>
+  !readsWithheld(now) && (!read.breakGlass || stillOpen(read.breakGlass, now));
 
 const isVisitRead = (query: { queryKey: readonly unknown[] }) => query.queryKey[0] === "encounters" && query.queryKey[2] === "consultation";
 
@@ -42,8 +67,7 @@ const isVisitRead = (query: { queryKey: readonly unknown[] }) => query.queryKey[
  * shows; but the read that showed them ended, which the API read without them.
  * Then waits for the next to lapse.
  */
-function end(ended: readonly GlassOpen[], readNow?: string) {
-  const now = apiNow();
+function end(ended: readonly GlassOpen[], readNow?: string, now = apiNow()) {
   if (ended.length > 0) {
     openings = openings.filter(open => !ended.includes(open));
     void client?.resetQueries({ predicate: query => isVisitRead(query) && query.queryKey[1] !== readNow });
@@ -54,7 +78,7 @@ function end(ended: readonly GlassOpen[], readNow?: string) {
     tell();
   }
   clearTimeout(timer);
-  const at = nextLapse(openings, now);
+  const at = nextLapse(openings, now, open => endsAt(open, now));
   timer = at === null ? undefined : setTimeout(endLapsed, Math.max(0, at - now.getTime()));
 }
 
@@ -64,7 +88,8 @@ function end(ended: readonly GlassOpen[], readNow?: string) {
  * read of a visit is shown.
  */
 export function endLapsed() {
-  end(lapsed(openings, apiNow()));
+  const now = apiNow();
+  end(lapsed(openings, now, open => endsAt(open, now)), undefined, now);
 }
 
 /** Ends the openings a read of their visit shows closed: the API ended them with it. */
@@ -72,12 +97,27 @@ export function endClosed(read: { encounter: { id: string; status: string } }) {
   end(closedBy(openings, read), read.encounter.id);
 }
 
+/**
+ * Ends the patient's openings kept before a read of their visit began, when
+ * it gives the reader none (`breakGlass: null`): the API had ended them, as
+ * with another visit closed. One kept since, granted while it was read, stands.
+ */
+export function endAbsent(read: { patient: { id: string }; encounter: { id: string } }, since: number) {
+  end(openings.filter(open => open.patientId === read.patient.id && (keptAs.get(open) ?? Infinity) <= since), read.encounter.id);
+}
+
+/** How many openings were kept so far: taken as a read begins, for `endAbsent`. */
+export const openingsKept = () => keptCount;
+
 /** Keeps an opening the API granted, or gave with a read of the patient's visit: one kept already changes nothing. */
 export function keepOpening(queryClient: QueryClient, open: GlassOpen) {
   client = queryClient;
   if (openings.some(known => known.patientId === open.patientId && known.expiresAt === open.expiresAt && known.encounterId === open.encounterId))
     return;
   openings = [...openings.filter(known => known.patientId !== open.patientId || known.expiresAt !== open.expiresAt), open];
+  steadyEnds.set(open, performance.now() + new Date(open.expiresAt).getTime() - apiNow().getTime());
+  keptCount += 1;
+  keptAs.set(open, keptCount);
   if (!watching && typeof document !== "undefined") {
     watching = true;
     document.addEventListener("visibilitychange", () => {
@@ -91,7 +131,7 @@ export function keepOpening(queryClient: QueryClient, open: GlassOpen) {
 
 /** The patient's opening standing at `now`, the last granted. */
 export function openingOf(patientId: string, now: Date): GlassOpen | null {
-  return openings.filter(open => open.patientId === patientId && stillOpen(open, now)).at(-1) ?? null;
+  return openings.filter(open => open.patientId === patientId && standing(open, now)).at(-1) ?? null;
 }
 
 /** Calls `listener` as the openings change, or their reads are withheld; returns how to stop. */
@@ -110,8 +150,8 @@ export function useOpening(patientId: string): GlassOpen | null {
   return openingOf(patientId, apiNow());
 }
 
-/** Whether the visits' reads are withheld now, as `readsWithheld` says. */
-export function useReadsWithheld(): boolean {
+/** A visit's read while it may be shown, as `mayShow` says, looked at again as the openings change. */
+export function useShown<Read extends { breakGlass?: { expiresAt: string } | null }>(read: Read | undefined): Read | undefined {
   useSyncExternalStore(watchOpenings, snapshot, snapshot);
-  return readsWithheld(apiNow());
+  return read !== undefined && mayShow(read, apiNow()) ? read : undefined;
 }

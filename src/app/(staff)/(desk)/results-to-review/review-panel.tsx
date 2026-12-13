@@ -9,14 +9,13 @@ import { Foot, HowItWorks, patientDetails, Shell, showFirstProblem, Work } from 
 import { ReasonChoice } from "@/components/reason-choice";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { useBusinessDate } from "@/hooks/use-business-date";
 import { useConsultation } from "@/hooks/use-consultation";
 import { usePatient } from "@/hooks/use-patients";
 import { useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
-import { apiNow } from "@/lib/api/clock";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
-import { businessDate } from "@/lib/dates";
 import { actionNeeded, asRead, diagnosisWords, phoneOf, reviewAction, reviewBody, reviewOver, reviewProblem, visitWords } from "@/lib/reviews";
 import { en } from "@/strings/en";
 
@@ -66,7 +65,7 @@ export function ReviewPanel({ row: listed, pick, setPick, onAnswered }: {
   const over = state.kind === "refused" && reviewOver(state.error);
   // Refused without what was done, the visit having closed since: it must be said now.
   const needed = actionNeeded(row, state.kind === "refused" ? state.error : null);
-  const today = businessDate(apiNow());
+  const today = useBusinessDate();
   const result = visit?.results.find(one => one.id === row.resultId) ?? null;
   const name = row.patient.name;
 

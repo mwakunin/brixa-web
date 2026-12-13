@@ -202,6 +202,28 @@ describe("the actions a tab keeps", () => {
     expect(store.unseen("collect:o-2")).toBe(false);
   });
 
+  it("tell those already watching once a refusal is seen, by a screen opened on it or one that says it, and not again", () => {
+    const store = new ActionStore();
+    const told: string[] = [];
+    store.watch("release:s-1", () => told.push("list"), { shows: false });
+    store.set("release:s-1", settle(sent, { ok: false, error: notCollectable }));
+    store.set("release:s-2", settle(sent, { ok: false, error: notCollectable }));
+    store.watch("release:s-2", () => told.push("s-2 list"), { shows: false });
+    told.length = 0;
+
+    store.watch("release:s-1", () => told.push("screen"));
+    store.watch("release:s-1", () => told.push("another screen"));
+    expect(told).toEqual(["list"]);
+
+    told.length = 0;
+    const quiet = store.watch("release:s-2", () => told.push("quiet screen"), { tellsRefusal: false });
+    expect(told).toEqual([]);
+    store.said("release:s-2", store.get("release:s-2"));
+    store.said("release:s-2", store.get("release:s-2"));
+    expect(told).toEqual(["s-2 list", "quiet screen"]);
+    quiet();
+  });
+
   it("tell each screen watching an action of its changes, and only that action's", () => {
     const store = new ActionStore();
     const seen: string[] = [];

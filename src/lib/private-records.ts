@@ -50,24 +50,27 @@ export function datesWords(dates: readonly string[], today: string): string {
 }
 
 /** Whether an opening still stands at `now`: the API ends it then, or sooner if the visit closes. */
-export const stillOpen = (open: GlassOpen | null, now: Date): open is GlassOpen => open !== null && new Date(open.expiresAt).getTime() > now.getTime();
+export const stillOpen = (open: Pick<GlassOpen, "expiresAt"> | null, now: Date): boolean => open !== null && new Date(open.expiresAt).getTime() > now.getTime();
 
 export const openWords = (open: GlassOpen) => words.openUntil(clockTime(new Date(open.expiresAt)), open.encounterId !== null);
 
 /** What an opening showed goes a second after it lapses by the API's time, so a read again then is not given them in its last moment. */
 const LAPSE_AFTER_MS = 1000;
 
-/** The openings lapsed at `now`, what they showed to go. */
-export const lapsed = (openings: readonly GlassOpen[], now: Date): GlassOpen[] => openings.filter(open => new Date(open.expiresAt).getTime() + LAPSE_AFTER_MS <= now.getTime());
+/** When an opening ends, by the API's time: when the API said. */
+const expiry = (open: GlassOpen) => new Date(open.expiresAt).getTime();
+
+/** The openings lapsed at `now`, what they showed to go, each ending when `ends` says. */
+export const lapsed = (openings: readonly GlassOpen[], now: Date, ends = expiry): GlassOpen[] => openings.filter(open => ends(open) + LAPSE_AFTER_MS <= now.getTime());
 
 /**
  * When to look at them again after `now`: as the next ends, when what it
  * showed is withheld, and a second after, when it goes. Null with none.
  */
-export const nextLapse = (openings: readonly GlassOpen[], now: Date): number | null => {
+export const nextLapse = (openings: readonly GlassOpen[], now: Date, ends = expiry): number | null => {
   const moments = openings.map((open) => {
-    const ends = new Date(open.expiresAt).getTime();
-    return now.getTime() < ends ? ends : ends + LAPSE_AFTER_MS;
+    const at = ends(open);
+    return now.getTime() < at ? at : at + LAPSE_AFTER_MS;
   });
   return moments.length === 0 ? null : Math.min(...moments);
 };

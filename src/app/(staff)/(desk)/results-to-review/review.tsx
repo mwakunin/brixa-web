@@ -11,11 +11,10 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Row } from "@/components/work-list";
+import { useBusinessDate } from "@/hooks/use-business-date";
 import { useAwaitedAmong, useRefusedUnseenAmong } from "@/hooks/use-repeat-safe";
 import { useResultsToReview } from "@/hooks/use-reviews";
-import { apiNow } from "@/lib/api/clock";
 import { failureText } from "@/lib/api/refusal";
-import { businessDate } from "@/lib/dates";
 import { NO_REASON } from "@/lib/reasons";
 import { resultedWhen, reviewAction } from "@/lib/reviews";
 import { cn } from "@/lib/utils";
@@ -48,7 +47,7 @@ export function ReviewDesk() {
   const notMarked = keptOf(refused);
   // The one chosen, as the list says now: a read since may say more than when it was opened.
   const shown = chosen && (rows.find(row => row.resultId === chosen.resultId) ?? chosen);
-  const today = businessDate(apiNow());
+  const today = useBusinessDate();
   const open = (row: ToReview) => {
     setChosen(row);
     setOpened(known => ({ ...known, [row.resultId]: row }));

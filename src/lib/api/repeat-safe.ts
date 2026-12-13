@@ -121,8 +121,14 @@ export class ActionStore {
   /** A screen said the refusal `state`: it is seen. Nothing if the action has moved on since. */
   said(name: string, state: WriteState<unknown, unknown>): void {
     const kept = this.states.get(name);
-    if (kept?.state === state)
-      kept.seen = true;
+    if (kept?.state === state && !kept.seen)
+      this.seenNow(name, kept);
+  }
+
+  /** What the action `name` came to is seen: those watching it are told, for a list keeping it within reach to let it go. */
+  private seenNow(name: string, kept: { seen: boolean }): void {
+    kept.seen = true;
+    [...(this.watchers.get(name) ?? [])].forEach(watcher => watcher.changed());
   }
 
   /**
@@ -136,12 +142,12 @@ export class ActionStore {
    */
   watch(name: string, changed: () => void, { shows = true, tellsRefusal = true }: { shows?: boolean; tellsRefusal?: boolean } = {}): () => void {
     const watcher = { changed, shows, tellsRefusal };
+    const kept = this.states.get(name);
+    if (kept && !kept.seen && sees(watcher, kept.state))
+      this.seenNow(name, kept);
     const watching = this.watchers.get(name) ?? new Set();
     watching.add(watcher);
     this.watchers.set(name, watching);
-    const kept = this.states.get(name);
-    if (kept && sees(watcher, kept.state))
-      kept.seen = true;
     return () => {
       watching.delete(watcher);
       if (watching.size > 0)

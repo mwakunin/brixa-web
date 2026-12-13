@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { endClosed, endLapsed, keepOpening, openingOf, readsWithheld, watchOpenings } from "./use-openings";
+import { endAbsent, endClosed, endLapsed, keepOpening, mayShow, openingOf, openingsKept, readsWithheld, watchOpenings } from "./use-openings";
 
 /** A query client that only says which reads it was told to forget, among two visits' and a patient's. */
 function client() {
@@ -83,6 +83,37 @@ describe("an opening kept for every screen", () => {
     expect(openingOf("p-2", new Date())).toBeNull();
     vi.advanceTimersByTime(5 * 60 * 60_000);
     expect(forgotten()).toHaveLength(1);
+  });
+
+  it("ends it on time though this computer's clock is put back meanwhile, by its steady timer", () => {
+    const { queryClient, forgotten } = client();
+    keepOpening(queryClient, { patientId: "p-7", encounterId: "e-1", expiresAt: "2026-12-10T08:10:00.000Z" });
+    vi.setSystemTime(new Date("2026-12-10T07:00:00.000Z"));
+    vi.advanceTimersByTime(10 * 60_000);
+    expect([readsWithheld(new Date()), openingOf("p-7", new Date())]).toEqual([true, null]);
+    vi.advanceTimersByTime(1000);
+    expect([readsWithheld(new Date()), forgotten()]).toEqual([false, [["e-1", "e-2"]]]);
+  });
+
+  it("shows no read given with an opening that has ended, though it came too late to be kept", () => {
+    expect(mayShow({ breakGlass: { expiresAt: "2026-12-10T08:00:00.000Z" } }, new Date())).toBe(false);
+    expect(mayShow({ breakGlass: { expiresAt: "2026-12-10T08:00:01.000Z" } }, new Date())).toBe(true);
+    expect(mayShow({ breakGlass: null }, new Date())).toBe(true);
+  });
+
+  it("ends the patient's openings kept before a read that gives none began, and not one kept since, nor another patient's", () => {
+    const { queryClient, forgotten } = client();
+    keepOpening(queryClient, { patientId: "p-8", encounterId: "e-1", expiresAt: "2026-12-10T09:00:00.000Z" });
+    keepOpening(queryClient, { patientId: "p-9", encounterId: null, expiresAt: "2026-12-10T09:00:00.000Z" });
+    const since = openingsKept();
+    keepOpening(queryClient, { patientId: "p-8", encounterId: null, expiresAt: "2026-12-10T10:00:00.000Z" });
+
+    endAbsent({ patient: { id: "p-8" }, encounter: { id: "e-2" } }, since);
+
+    expect(forgotten()).toEqual([["e-1"]]);
+    expect([openingOf("p-8", new Date())?.encounterId, openingOf("p-9", new Date())?.encounterId]).toEqual([null, null]);
+    endAbsent({ patient: { id: "p-8" }, encounter: { id: "e-2" } }, openingsKept());
+    expect([forgotten(), openingOf("p-8", new Date())]).toEqual([[["e-1"], ["e-1"]], null]);
   });
 
   it("looks again when told to, as when the screen is looked at after its timers were held back", () => {

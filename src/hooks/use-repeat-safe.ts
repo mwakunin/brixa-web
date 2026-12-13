@@ -95,6 +95,10 @@ function useAmong(names: string[], holds: (scoped: string) => boolean): string[]
 }
 
 const awaitedIn = (scoped: string) => waitingIn(actions.get(scoped)) !== null;
+
+/** Whether the action `name` is being sent or waits for its answer now: for what a screen shows as it is drawn, read again with it. */
+export const awaitedNow = (name: string): boolean => awaitedIn(atFacility(name));
+
 const refusedUnseen = (scoped: string) => actions.get(scoped).kind === "refused" && actions.unseen(scoped);
 
 /** Which of the actions `names` are being sent or wait for their answer, kept up to date: for a list to keep their work within reach. */

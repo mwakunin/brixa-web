@@ -23,8 +23,13 @@ type TestReason = keyof typeof words.testReasons;
 type PrescriptionReason = keyof typeof words.prescriptionReasons;
 export type CancelReason = TestReason | PrescriptionReason;
 
-/** A cancel being asked, kept with the patient's draft, so turning to another patient loses nothing. */
-export interface CancelDraft { target: CancelTarget; pick: ReasonPick<CancelReason> }
+/**
+ * A cancel being asked, kept with the patient's draft, so turning to another
+ * patient loses nothing. `over` once a press found nothing left to cancel:
+ * only reading the visit again goes on, though the refusal that said so went
+ * with the screen.
+ */
+export interface CancelDraft { target: CancelTarget; pick: ReasonPick<CancelReason>; over?: true }
 
 /** What a press sends: the target, and the reason as one line. */
 export interface CancelSent { target: CancelTarget; reason: string }

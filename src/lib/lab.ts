@@ -189,6 +189,10 @@ export function chosenListed(chosen: { kind: "specimen" | "reject"; specimen: Sp
   return where?.find(specimen => specimen.id === id);
 }
 
+/** A specimen chosen for its results as the list has it to take again: rejected since, here or at another computer. */
+export const retakeListed = (specimen: Specimen, list: Pick<Worklist, "toRecollect"> | undefined): Specimen | undefined =>
+  list?.toRecollect.find(again => again.id === specimen.id);
+
 /**
  * A specimen as the list now has it. The list drops one once every test on
  * it has a result, and one with a result is never rejected: so once dropped,

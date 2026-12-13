@@ -233,8 +233,9 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
   const cancelling = cancelSent?.target ?? draft.cancel?.target ?? null;
   const cancelKey = cancelling && (cancelling.kind === "test" ? cancelling.itemId : cancelling.orderId);
   const cancelRefused = cancel.state.kind === "refused" && cancelling && sameTarget(cancel.state.action.body.target, cancelling) ? cancel.state.error : null;
-  // Taken or cancelled at another computer: nothing is left to press, and the visit is read again to show it.
-  const cancelEnded = cancelRefused !== null && cancelOver(cancelRefused);
+  // Taken or cancelled at another computer: nothing is left to press, and the visit is read again to show it. Kept with
+  // the draft, so a doctor back from another patient still reads it again before the press counts on what it shows.
+  const cancelEnded = draft.cancel?.over === true || (cancelRefused !== null && cancelOver(cancelRefused));
   // Nothing else is cancelled until the visit is read again: another would close the box before it shows what changed.
   const cancelLocked = held || cancelSent !== null || cancel.state.kind === "sending" || cancelEnded || glassing;
   const [cancelShownProblem, setCancelShownProblem] = useState<ReasonProblem | null>(null);
@@ -395,6 +396,9 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
       changeConsultation(queryClient, encounterId, known => withCancelled(known, ended.result));
       setDraft(known => ({ ...known, cancel: null, progress: afterCancelled(known.progress, target) }));
       setCancelledNow(cancelledWords(target));
+    }
+    else if (ended.kind === "refused" && cancelOver(ended.error)) {
+      setDraft(known => (known.cancel && sameTarget(known.cancel.target, target) ? { ...known, cancel: { ...known.cancel, over: true } } : known));
     }
   }
 

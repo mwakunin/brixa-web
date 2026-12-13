@@ -18,6 +18,7 @@ import {
   reachWords,
   reasonText,
   rejectedWhy,
+  retakeListed,
   releaseLabel,
   testsTyped,
   toldBody,
@@ -294,6 +295,13 @@ describe("a specimen as the list now has it", () => {
     expect(chosenListed({ kind: "reject", specimen: { ...known, status: "rejected" } }, listed([inLab], []))).toBeUndefined();
     expect(chosenListed({ kind: "reject", specimen: { ...known, status: "rejected" } }, listed([], [rejected]))).toBe(rejected);
     expect(chosenListed({ kind: "specimen", specimen: known }, undefined)).toBeUndefined();
+  });
+
+  it("has a specimen chosen for its results as the list has it to take again, once it was rejected", () => {
+    const rejected = { ...specimen(fbc), status: "rejected" as const };
+    expect(retakeListed(known, { toRecollect: [rejected] })).toBe(rejected);
+    expect(retakeListed(known, { toRecollect: [] })).toBeUndefined();
+    expect(retakeListed(known, undefined)).toBeUndefined();
   });
 
   it("once dropped, has each result still to verify, and the rest verified, as every test on it has one", () => {
