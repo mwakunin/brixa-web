@@ -93,8 +93,8 @@ describe("the last visit in one line", () => {
     expect(lastVisitWords(null, today)).toBeNull();
   });
 
-  it("says a restricted visit is not shown", () => {
-    expect(lastVisitWords(last({ restricted: true }), today)).toBe("Last visit, 3 March: not shown to you, as its record is restricted.");
+  it("says a private visit is not shown", () => {
+    expect(lastVisitWords(last({ restricted: true }), today)).toBe("Last visit, 3 March: private, and not shown to you.");
   });
 });
 
@@ -199,7 +199,7 @@ describe("the lab tests whose result is still to come", () => {
 describe("the earlier visits listed", () => {
   it("are the patient's others, newest first, with when, what kind and whom they saw; not today's, nor one cancelled", () => {
     const visit = (id: string, startedAt: string, over: Partial<Visit> = {}): Visit =>
-      ({ id, patientId: "p-1", kind: "opd", status: "closed", startedAt, endedAt: null, cancelReason: null, parentEncounterId: null, queue: null, attending: { membershipId: "m-d", name: "Daniel Kamau" }, admission: null, ...over });
+      ({ id, patientId: "p-1", kind: "opd", status: "closed", startedAt, endedAt: null, closedHow: null, cancelReason: null, parentEncounterId: null, queue: null, attending: { membershipId: "m-d", name: "Daniel Kamau" }, admission: null, ...over });
     const listed = earlierVisits([
       visit("today", "2026-12-01T06:00:00.000Z", { status: "open" }),
       visit("march", "2026-03-03T06:00:00.000Z"),
@@ -245,7 +245,7 @@ describe("the tests and procedures the doctor can pick", () => {
   });
 });
 
-const drug: Drug = { code: "AL-20-120-TAB", genericName: "Artemether/Lumefantrine", strength: "20 mg/120 mg", form: "Tablet", doseUnit: "tablet", route: "oral", controlledSchedule: null };
+const drug: Drug = { code: "AL-20-120-TAB", genericName: "Artemether/Lumefantrine", strength: "20 mg/120 mg", form: "Tablet", doseUnit: "tablet", route: "oral", controlledSchedule: null, controlled: false };
 
 function line(over: Partial<MedicineDraft>): MedicineDraft {
   return { line: "l1", drug, doseAmount: "4", frequency: "bd", days: "3", quantity: "", instructions: "", allergyOverride: null, ...over };

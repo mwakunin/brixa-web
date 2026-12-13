@@ -25,7 +25,10 @@
  *   meanwhile or a test another clinician asked for: the API's answer says so.
  */
 import type { paths } from "@/lib/api/schema";
+import type { CancelDraft } from "@/lib/cancel-order";
 import type { MedicineDraft, Note, NoteDraft, Order, PrescriptionBody, Result, Send } from "@/lib/consultation";
+import type { GlassReason } from "@/lib/private-records";
+import type { ReasonPick } from "@/lib/reasons";
 import type { AllergyDraft } from "@/lib/triage";
 
 import { ApiError } from "@/lib/api/refusal";
@@ -52,6 +55,12 @@ export interface ConsultDraft {
   prescribing: boolean;
   /** An allergy being recorded, as typed; null while the form is closed. */
   allergy: AllergyDraft | null;
+  /** A test or a prescription being cancelled, with why so far; null while none is. */
+  cancel: CancelDraft | null;
+  /** Opening the private records, with why so far; null while it is not asked. */
+  glass: ReasonPick<GlassReason> | null;
+  /** What is asked to be opened: an earlier visit's private records, by count and day; null for those of the visit shown. */
+  glassFor: { count: number; dates: string[] } | null;
   /** Whether the patient need not come back for the results still to come. */
   noNeedToComeBack: boolean;
   /** What the one button has done so far, kept until the patient is sent on, so a press that stopped short is resumed. */
@@ -84,6 +93,9 @@ export const emptyConsult: ConsultDraft = {
   medicines: [],
   prescribing: false,
   allergy: null,
+  cancel: null,
+  glass: null,
+  glassFor: null,
   noNeedToComeBack: false,
   progress: { ordered: 0, toRecord: [], recorded: 0, prescribed: null, signed: false },
   pressing: false,

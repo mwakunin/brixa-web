@@ -22,6 +22,7 @@ const medicine = (over: Partial<Medicine> = {}): Medicine => ({
   givenOtherUnits: false,
   prepared: false,
   controlledSchedule: null,
+  controlled: false,
   needsPharmacist: false,
   stockFlag: null,
   products: [product("A")],

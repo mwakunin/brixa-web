@@ -117,23 +117,48 @@ export function actedHere(results: Record<string, LabResult>): { kind: "released
  */
 export type Refused = { step: "enter" | "release" | "verify"; test: string | null; error: unknown } | "none" | null;
 
+/** The refusals the lab's panels have said, by the error itself: a press's refusal may be said by another panel sending the same action. */
+const saidErrors = new WeakSet<object>();
+
+/** A panel said this refusal: one opened again on the press that met it keeps quiet once its action has moved on. */
+export function markSaid(error: unknown) {
+  if (typeof error === "object" && error !== null)
+    saidErrors.add(error);
+}
+
+/** Whether a panel said the refusal a press here met, whichever panel it was. */
+export const wasSaid = (refused: Refused): boolean =>
+  typeof refused === "object" && refused !== null && typeof refused.error === "object" && refused.error !== null && saidErrors.has(refused.error);
+
 /**
  * What a panel says was refused: what a press here was (`refused`), else, with
  * nothing pressed here yet, what an earlier press was (`states`). Either is
  * said when it came while the panel was open; one that was there when it
- * opened (`opened`), only if no screen had shown it yet (`unseen`): refused
- * while the lab was with another patient, or after the lab was left. The
- * pharmacy says a refusal once in the same way.
+ * opened (`opened`), only if no screen had said it yet (`unseen`, of the
+ * action it came to): refused while the lab was with another patient, or
+ * after the lab was left. The pharmacy says a refusal once in the same way.
+ * `at` is the action whose refusal is said, for the panel to mark it said
+ * (-1 when its action has moved on, as when it answered another test's press
+ * since): one kept quiet stays unseen, for the other panel sending the same
+ * action to say. A press's refusal whose action has moved on is said unless a
+ * screen said it before (`saidBefore`).
  */
 export function refusalSaid(
   now: { states: WriteState<unknown, unknown>[]; refused: Refused },
-  opened: { states: WriteState<unknown, unknown>[]; refused: Refused; unseen: boolean },
-): { step: "enter" | "release" | "verify" | null; test: string | null; error: unknown } | null {
-  const fresh = (kept: unknown, atOpen: unknown) => opened.unseen || kept !== atOpen;
-  if (now.refused !== null)
-    return now.refused !== "none" && fresh(now.refused, opened.refused) ? now.refused : null;
-  const earlier = now.states.find((state, at) => state.kind === "refused" && fresh(state, opened.states[at]));
-  return earlier?.kind === "refused" ? { step: null, test: null, error: earlier.error } : null;
+  opened: { states: WriteState<unknown, unknown>[]; refused: Refused; unseen: boolean[]; saidBefore: boolean },
+): { step: "enter" | "release" | "verify" | null; test: string | null; error: unknown; at: number } | null {
+  if (now.refused === "none")
+    return null;
+  if (now.refused !== null) {
+    const { error } = now.refused;
+    const at = now.states.findIndex(state => state.kind === "refused" && state.error === error);
+    const unseen = at === -1 ? !opened.saidBefore : opened.unseen[at] === true;
+    return now.refused !== opened.refused || unseen ? { ...now.refused, at } : null;
+  }
+  // The later step's, of two refused since: the actions go in the order a press sends them.
+  const at = now.states.findLastIndex((state, i) => state.kind === "refused" && (opened.unseen[i] === true || state !== opened.states[i]));
+  const earlier = now.states[at];
+  return earlier?.kind === "refused" ? { step: null, test: null, error: earlier.error, at } : null;
 }
 
 // ---------------------------------------------------------------------------

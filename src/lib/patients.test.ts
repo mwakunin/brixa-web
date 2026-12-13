@@ -13,7 +13,10 @@ const found: FoundPatient = {
   sex: "female",
   dateOfBirth: "1997-06-14",
   age: 29,
+  dobIsEstimated: false,
   phone: "+254712345678",
+  residence: null,
+  sameAs: null,
   idDocument: { type: "national_id", value: "31204567" },
 };
 
@@ -27,6 +30,10 @@ const record: PatientRecord = {
   age: 29,
   phone: "+254712345678",
   dobIsEstimated: false,
+  residence: null,
+  sameAs: null,
+  recordLock: null,
+  importedAt: null,
   noPhoneReason: null,
   noIdReason: null,
   unidentified: false,

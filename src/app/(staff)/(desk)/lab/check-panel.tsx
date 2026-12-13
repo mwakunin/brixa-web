@@ -18,7 +18,7 @@ import { checkWork, pressCheck, pressOutcome } from "@/lib/lab-press";
 import { en } from "@/strings/en";
 
 import { DoneMessages, slipAnswered } from "./done";
-import { PrintSlip, ReasonForm, StepProblem, ToldForm } from "./parts";
+import { LAB_WATCH, PrintSlip, ReasonForm, StepProblem, ToldForm } from "./parts";
 import { releaseAction } from "./result-panel";
 
 const words = en.lab;
@@ -60,7 +60,7 @@ export function CheckPanel({ group, draft, setDraft, did, onShown, onPress, onPr
     return verifying
       ? unwrap(api.POST("/lab-results/{id}/verify", { params, body: body.body as VerifySent["body"], headers, signal }))
       : unwrap(api.POST("/lab-results/{id}/release", { params, body: body.body as ReleaseSent["body"], headers, signal }));
-  });
+  }, LAB_WATCH);
   const state = act.state as WriteState<unknown, unknown>;
   const sending = draft.pressing || state.kind === "sending";
   const waiting = waitingIn(act.state)?.body ?? null;
@@ -142,7 +142,7 @@ export function CheckPanel({ group, draft, setDraft, did, onShown, onPress, onPr
         <HowItWorks lines={verifying ? [words.howVerify, words.howCritical] : [words.howRelease, words.howVerify, words.howCritical]} />
       </Work>
       <Foot>
-        <StepProblem states={[state]} refused={draft.refused} unseen={act.unseen} title={verifying ? words.notVerified(name) : words.notReleased(name)} />
+        <StepProblem actions={[act]} refused={draft.refused} title={verifying ? words.notVerified(name) : words.notReleased(name)} />
         {finished
           ? Object.keys(draft.acted).length > 0 && <PrintSlip documentId={slipAnswered(did)} name={name} orderId={first.orderId} />
           : (

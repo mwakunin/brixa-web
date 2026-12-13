@@ -2,6 +2,7 @@ import type { paths } from "@/lib/api/schema";
 
 import { ApiError, failureText } from "@/lib/api/refusal";
 import { businessDate, clockTime, dayWithin, printedDate } from "@/lib/dates";
+import { reasonLine } from "@/lib/reasons";
 import { mayBeThousands, tooManyDigits } from "@/lib/typed-number";
 import { en } from "@/strings/en";
 
@@ -21,6 +22,10 @@ export type Acted = paths["/lab-results/{id}/release"]["post"]["responses"][200]
 export type EnterBody = NonNullable<paths["/specimens/{id}/results"]["post"]["requestBody"]>["content"]["application/json"];
 export type Told = NonNullable<NonNullable<paths["/lab-results/{id}/release"]["post"]["requestBody"]>["content"]["application/json"]["told"]>;
 export type SpecimenType = ToCollect["specimenType"];
+/** Why a specimen cannot be tested. */
+export type Rejection = NonNullable<Specimen["rejectionReason"]>;
+/** A specimen rejected (`POST /specimens/{id}/reject`): what is sent. */
+export type RejectBody = NonNullable<paths["/specimens/{id}/reject"]["post"]["requestBody"]>["content"]["application/json"];
 export type Flag = NonNullable<LabResult["values"][number]["flag"]>;
 
 const words = en.lab;
@@ -173,6 +178,26 @@ export interface CheckGroup {
 }
 
 /**
+ * The specimen chosen, as the worklist lists it now, if it does: one to give
+ * results, in the lab; one to reject, in the lab or, once rejected, to take
+ * again. One rejected here stays rejected while a list read before the
+ * rejection still has it in the lab: what a press on it keeps must say so.
+ */
+export function chosenListed(chosen: { kind: "specimen" | "reject"; specimen: Specimen }, list: Pick<Worklist, "inLab" | "toRecollect"> | undefined): Specimen | undefined {
+  const { id, status } = chosen.specimen;
+  const where = chosen.kind === "specimen" ? list?.inLab : [...list?.toRecollect ?? [], ...status === "rejected" ? [] : list?.inLab ?? []];
+  return where?.find(specimen => specimen.id === id);
+}
+
+/** The API's answer to taking a sample again that was taken again already, at another computer: nothing is left to take. */
+export const retakenBefore = (error: unknown): boolean =>
+  error instanceof ApiError && error.refusal.kind === "refused" && error.refusal.code === "already_recollected";
+
+/** A specimen chosen for its results as the list has it to take again: rejected since, here or at another computer. */
+export const retakeListed = (specimen: Specimen, list: Pick<Worklist, "toRecollect"> | undefined): Specimen | undefined =>
+  list?.toRecollect.find(again => again.id === specimen.id);
+
+/**
  * A specimen as the list now has it. The list drops one once every test on
  * it has a result, and one with a result is never rejected: so once dropped,
  * a result still listed to verify is as listed there, and any other is
@@ -265,6 +290,18 @@ export function askedByWords(requestedBy: ToCollect["requestedBy"]): string {
   if (requestedBy === null)
     return words.askedBySelf;
   return requestedBy.facility ? words.askedByOutside(requestedBy.name, requestedBy.facility) : words.askedBy(requestedBy.name);
+}
+
+/** Whom to ask when the patient cannot be reached to give a sample again: the clinician who asked, if one of ours, a nurse or the front desk. */
+export function reachWords(requestedBy: ToCollect["requestedBy"]): string {
+  return requestedBy && !requestedBy.facility ? words.reachAsk(requestedBy.name) : words.reachAskDesk;
+}
+
+/** Why a specimen was rejected, in words: the reason, with what was added, or for Something else what was typed alone. */
+export function rejectedWhy({ rejectionReason, rejectionNote }: Pick<Specimen, "rejectionReason" | "rejectionNote">): string {
+  if (rejectionReason === null)
+    return "";
+  return reasonLine({ code: rejectionReason, note: rejectionNote ?? "" }, "other", code => words.rejections[code]);
 }
 
 /** The main button, by how many results it releases. */

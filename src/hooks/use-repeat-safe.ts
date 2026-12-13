@@ -31,10 +31,15 @@ function atFacility(name: string): string {
  * again, the screen finds it sending, or with no answer and Try again. An
  * answer that comes while a screen shows the action is its to act on, from
  * `state`: the press that sent it may have been left with its screen.
+ *
+ * A screen that says a refusal only when its own work lets it, as the lab's
+ * panels do, passes `tellsRefusal: false` and calls `said` when it says
+ * one: a refusal it kept quiet is then kept for another screen sending the
+ * same action, which finds it `unseen`.
  */
-export function useRepeatSafe<Body, Result>(name: string, send: (action: Action<Body>, signal: AbortSignal) => Promise<Result>) {
+export function useRepeatSafe<Body, Result>(name: string, send: (action: Action<Body>, signal: AbortSignal) => Promise<Result>, { tellsRefusal = true }: { tellsRefusal?: boolean } = {}) {
   const scoped = atFacility(name);
-  const watch = useCallback((changed: () => void) => actions.watch(scoped, changed), [scoped]);
+  const watch = useCallback((changed: () => void) => actions.watch(scoped, changed, { tellsRefusal }), [scoped, tellsRefusal]);
   const read = useCallback(() => actions.get(scoped) as WriteState<Body, Result>, [scoped]);
   const state = useSyncExternalStore(watch, read, () => READY);
   // Read as the screen opens, before it watches the action: whether what it came to was kept with no screen showing it.
@@ -59,7 +64,10 @@ export function useRepeatSafe<Body, Result>(name: string, send: (action: Action<
     return ended;
   }
 
-  return { state, press, unseen };
+  /** The refusal `state` came to was said: seen, so forgotten once the screen is left. */
+  const said = useCallback(() => actions.said(scoped, state), [scoped, state]);
+
+  return { state, press, unseen, said };
 }
 
 /**
@@ -73,17 +81,31 @@ export function useAwaited(name: string): boolean {
   return useSyncExternalStore(watch, read, () => false);
 }
 
-/** Which of the actions `names` are being sent or wait for their answer, kept up to date: for a list to keep their work within reach. */
-export function useAwaitedAmong(names: string[]): string[] {
+/** Which of the actions `names` hold for `holds`, kept up to date: for a list to keep their work within reach. */
+function useAmong(names: string[], holds: (scoped: string) => boolean): string[] {
   const scoped = names.map(atFacility).join("\n");
   const watch = useCallback((changed: () => void) => {
     // A list keeps the work within reach; what an action came to is seen where it is shown.
     const stop = (scoped ? scoped.split("\n") : []).map(name => actions.watch(name, changed, { shows: false }));
     return () => stop.forEach(end => end());
   }, [scoped]);
-  const read = useCallback(() => (scoped ? scoped.split("\n") : []).filter(name => waitingIn(actions.get(name)) !== null).join("\n"), [scoped]);
-  const awaited = useSyncExternalStore(watch, read, () => "").split("\n");
-  return names.filter(name => awaited.includes(atFacility(name)));
+  const read = useCallback(() => (scoped ? scoped.split("\n") : []).filter(holds).join("\n"), [scoped, holds]);
+  const among = useSyncExternalStore(watch, read, () => "").split("\n");
+  return names.filter(name => among.includes(atFacility(name)));
+}
+
+const awaitedIn = (scoped: string) => waitingIn(actions.get(scoped)) !== null;
+
+const refusedUnseen = (scoped: string) => actions.get(scoped).kind === "refused" && actions.unseen(scoped);
+
+/** Which of the actions `names` are being sent or wait for their answer, kept up to date: for a list to keep their work within reach. */
+export function useAwaitedAmong(names: string[]): string[] {
+  return useAmong(names, awaitedIn);
+}
+
+/** Which of the actions `names` were refused with no screen showing it since, kept up to date: for a list to keep their work within reach until it is. */
+export function useRefusedUnseenAmong(names: string[]): string[] {
+  return useAmong(names, refusedUnseen);
 }
 
 /** Whether the action `name` has anything to show: an answer still awaited, or one that came while no screen showed it. */

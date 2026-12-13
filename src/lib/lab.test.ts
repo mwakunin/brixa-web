@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import type { AnalyteToGive, LabResult, Specimen, SpecimenTest, ToldDraft, Worklist } from "./lab";
 
+import { en } from "@/strings/en";
+
 import { ApiError } from "./api/refusal";
 import {
   askedByWords,
   asListed,
+  chosenListed,
   callDay,
   callDayShown,
   checkGroups,
@@ -14,7 +17,11 @@ import {
   flagShown,
   labRefusalText,
   rangeWords,
+  reachWords,
   reasonText,
+  rejectedWhy,
+  retakeListed,
+  retakenBefore,
   releaseLabel,
   testsTyped,
   toldBody,
@@ -281,6 +288,32 @@ describe("a specimen as the list now has it", () => {
     expect(asListed(known, list([now], []), true, {})).toBe(now);
   });
 
+  it("chosen to reject, is the list's in the lab or to take again; once rejected here, only rejected, though a list read before it still has it in the lab", () => {
+    const inLab = specimen(fbc);
+    const rejected = { ...specimen(fbc), status: "rejected" as const };
+    const listed = (lab: Specimen[], again: Specimen[]): Worklist => ({ ...list(lab, []), toRecollect: again });
+    expect(chosenListed({ kind: "specimen", specimen: known }, listed([inLab], []))).toBe(inLab);
+    expect(chosenListed({ kind: "reject", specimen: known }, listed([inLab], []))).toBe(inLab);
+    expect(chosenListed({ kind: "reject", specimen: known }, listed([], [rejected]))).toBe(rejected);
+    expect(chosenListed({ kind: "reject", specimen: { ...known, status: "rejected" } }, listed([inLab], []))).toBeUndefined();
+    expect(chosenListed({ kind: "reject", specimen: { ...known, status: "rejected" } }, listed([], [rejected]))).toBe(rejected);
+    expect(chosenListed({ kind: "specimen", specimen: known }, undefined)).toBeUndefined();
+  });
+
+  it("has a specimen chosen for its results as the list has it to take again, once it was rejected", () => {
+    const rejected = { ...specimen(fbc), status: "rejected" as const };
+    expect(retakeListed(known, { toRecollect: [rejected] })).toBe(rejected);
+    expect(retakeListed(known, { toRecollect: [] })).toBeUndefined();
+    expect(retakeListed(known, undefined)).toBeUndefined();
+  });
+
+  it("knows the sample was taken again already only from the API's answer that says so", () => {
+    const refusal = (code: string) => new ApiError({ kind: "refused", message: "Refused", code, fields: {} }, 409);
+    expect(retakenBefore(refusal("already_recollected"))).toBe(true);
+    expect(retakenBefore(refusal("not_rejected"))).toBe(false);
+    expect(retakenBefore(new Error("Failed to fetch"))).toBe(false);
+  });
+
   it("once dropped, has each result still to verify, and the rest verified, as every test on it has one", () => {
     expect(results(asListed(known, list([], [result({ id: "r-fbc", orderItemId: "i-fbc", status: "released" })]), true, { "i-mrdt": malaria }))).toEqual([["r-fbc", "released"], ["r-mrdt", "verified"]]);
     // One another desk entered, and a third person verified: it has a result, though this desk never had its id.
@@ -325,6 +358,22 @@ describe("who asked for the tests", () => {
     expect(askedByWords({ name: "Daniel Kamau", facility: null })).toBe("Asked for by Daniel Kamau");
     expect(askedByWords({ name: "Dr W. Kamau", facility: "Mji Mpya Clinic" })).toBe("Asked for by Dr W. Kamau, Mji Mpya Clinic");
     expect(askedByWords(null)).toBe("Asked for by the patient");
+  });
+});
+
+describe("a sample to take again", () => {
+  it("asks the clinician who asked for help to reach the patient, and the desks when the tests came from outside", () => {
+    expect(reachWords({ name: "Daniel Kamau", facility: null })).toBe("Cannot reach them? Ask Daniel Kamau, a nurse or the front desk to try.");
+    expect(reachWords({ name: "Dr W. Kamau", facility: "Mji Mpya Clinic" })).toBe("Cannot reach them? Ask a nurse or the front desk to try.");
+    expect(reachWords(null)).toBe("Cannot reach them? Ask a nurse or the front desk to try.");
+  });
+
+  it("says why it was rejected: the reason with what was added, or for something else what was typed", () => {
+    expect(rejectedWhy({ rejectionReason: "clotted", rejectionNote: null })).toBe("Clotted");
+    expect(rejectedWhy({ rejectionReason: "insufficient", rejectionNote: "Half the tube" })).toBe("Not enough: Half the tube");
+    expect(rejectedWhy({ rejectionReason: "other", rejectionNote: "Dropped on the floor" })).toBe("Dropped on the floor");
+    expect(rejectedWhy({ rejectionReason: "other", rejectionNote: null })).toBe(en.lab.rejections.other);
+    expect(rejectedWhy({ rejectionReason: null, rejectionNote: null })).toBe("");
   });
 });
 
