@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { AnalyteToGive, LabResult, Specimen, SpecimenTest, ToldDraft, Worklist } from "./lab";
 
+import { en } from "@/strings/en";
+
 import { ApiError } from "./api/refusal";
 import {
   askedByWords,
@@ -19,6 +21,7 @@ import {
   reasonText,
   rejectedWhy,
   retakeListed,
+  retakenBefore,
   releaseLabel,
   testsTyped,
   toldBody,
@@ -304,6 +307,13 @@ describe("a specimen as the list now has it", () => {
     expect(retakeListed(known, undefined)).toBeUndefined();
   });
 
+  it("knows the sample was taken again already only from the API's answer that says so", () => {
+    const refusal = (code: string) => new ApiError({ kind: "refused", message: "Refused", code, fields: {} }, 409);
+    expect(retakenBefore(refusal("already_recollected"))).toBe(true);
+    expect(retakenBefore(refusal("not_rejected"))).toBe(false);
+    expect(retakenBefore(new Error("Failed to fetch"))).toBe(false);
+  });
+
   it("once dropped, has each result still to verify, and the rest verified, as every test on it has one", () => {
     expect(results(asListed(known, list([], [result({ id: "r-fbc", orderItemId: "i-fbc", status: "released" })]), true, { "i-mrdt": malaria }))).toEqual([["r-fbc", "released"], ["r-mrdt", "verified"]]);
     // One another desk entered, and a third person verified: it has a result, though this desk never had its id.
@@ -362,6 +372,7 @@ describe("a sample to take again", () => {
     expect(rejectedWhy({ rejectionReason: "clotted", rejectionNote: null })).toBe("Clotted");
     expect(rejectedWhy({ rejectionReason: "insufficient", rejectionNote: "Half the tube" })).toBe("Not enough: Half the tube");
     expect(rejectedWhy({ rejectionReason: "other", rejectionNote: "Dropped on the floor" })).toBe("Dropped on the floor");
+    expect(rejectedWhy({ rejectionReason: "other", rejectionNote: null })).toBe(en.lab.rejections.other);
     expect(rejectedWhy({ rejectionReason: null, rejectionNote: null })).toBe("");
   });
 });

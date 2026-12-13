@@ -22,9 +22,11 @@ let version = 0;
 const listeners = new Set<() => void>();
 /** Each opening's end by this computer's steady timer, which putting its clock back does not move: set as it is kept, by the API's time then. */
 const steadyEnds = new WeakMap<GlassOpen, number>();
-/** How many openings were kept before each, for a read to tell those kept since it began. */
-let keptCount = 0;
+/** Moments in order: each opening as it is kept, and each read of a visit as it begins, to tell which came first. */
+let moments = 0;
 const keptAs = new WeakMap<GlassOpen, number>();
+/** For each patient, when the last read of their visits to say the reader had no opening began. */
+const absentFrom = new Map<string, number>();
 
 /**
  * When `open` ends, by the API's time at `now`: when the API said, or sooner
@@ -51,13 +53,24 @@ function tell() {
  */
 export const readsWithheld = (now: Date): boolean => openings.some(open => !standing(open, now));
 
+/** A visit's read, as the store judges it: whose it is, and the opening it was read under, if any. */
+interface Read { patient: { id: string }; breakGlass?: { expiresAt: string } | null }
+
 /**
- * Whether a visit's read may be shown at `now`: not while the visits' reads
- * are withheld, nor once the opening it was read under has ended, though it
- * came too late to be kept before then.
+ * Whether `read`, begun at `since` (`readBegins`), gave an opening that a
+ * read of the patient's visits begun later said the reader no longer had:
+ * a slow answer, overtaken. What it gives is not shown, and it is read again.
  */
-export const mayShow = (read: { breakGlass?: { expiresAt: string } | null }, now: Date): boolean =>
-  !readsWithheld(now) && (!read.breakGlass || stillOpen(read.breakGlass, now));
+export const overtaken = (read: Read, since: number): boolean => Boolean(read.breakGlass) && since < (absentFrom.get(read.patient.id) ?? 0);
+
+/**
+ * Whether a visit's read, begun at `since`, may be shown at `now`: not while
+ * the visits' reads are withheld, nor once the opening it was read under has
+ * ended, though it came too late to be kept before then, nor once a later
+ * read said it had.
+ */
+export const mayShow = (read: Read, now: Date, since: number): boolean =>
+  !readsWithheld(now) && (!read.breakGlass || stillOpen(read.breakGlass, now)) && !overtaken(read, since);
 
 const isVisitRead = (query: { queryKey: readonly unknown[] }) => query.queryKey[0] === "encounters" && query.queryKey[2] === "consultation";
 
@@ -98,16 +111,22 @@ export function endClosed(read: { encounter: { id: string; status: string } }) {
 }
 
 /**
- * Ends the patient's openings kept before a read of their visit began, when
- * it gives the reader none (`breakGlass: null`): the API had ended them, as
- * with another visit closed. One kept since, granted while it was read, stands.
+ * Ends the patient's openings kept before a read of their visit began at
+ * `since`, when it gives the reader none (`breakGlass: null`): the API had
+ * ended them, as with another visit closed. One kept since, granted while it
+ * was read, stands; a read begun before it that gives one is `overtaken`.
  */
 export function endAbsent(read: { patient: { id: string }; encounter: { id: string } }, since: number) {
-  end(openings.filter(open => open.patientId === read.patient.id && (keptAs.get(open) ?? Infinity) <= since), read.encounter.id);
+  const later = since > (absentFrom.get(read.patient.id) ?? 0);
+  if (later)
+    absentFrom.set(read.patient.id, since);
+  end(openings.filter(open => open.patientId === read.patient.id && (keptAs.get(open) ?? Infinity) < since), read.encounter.id);
+  if (later)
+    tell();
 }
 
-/** How many openings were kept so far: taken as a read begins, for `endAbsent`. */
-export const openingsKept = () => keptCount;
+/** The moment a read of a visit begins, for what it gives to be weighed against the openings kept and the reads begun since. */
+export const readBegins = () => ++moments;
 
 /** Keeps an opening the API granted, or gave with a read of the patient's visit: one kept already changes nothing. */
 export function keepOpening(queryClient: QueryClient, open: GlassOpen) {
@@ -116,8 +135,7 @@ export function keepOpening(queryClient: QueryClient, open: GlassOpen) {
     return;
   openings = [...openings.filter(known => known.patientId !== open.patientId || known.expiresAt !== open.expiresAt), open];
   steadyEnds.set(open, performance.now() + new Date(open.expiresAt).getTime() - apiNow().getTime());
-  keptCount += 1;
-  keptAs.set(open, keptCount);
+  keptAs.set(open, ++moments);
   if (!watching && typeof document !== "undefined") {
     watching = true;
     document.addEventListener("visibilitychange", () => {
@@ -150,8 +168,8 @@ export function useOpening(patientId: string): GlassOpen | null {
   return openingOf(patientId, apiNow());
 }
 
-/** A visit's read while it may be shown, as `mayShow` says, looked at again as the openings change. */
-export function useShown<Read extends { breakGlass?: { expiresAt: string } | null }>(read: Read | undefined): Read | undefined {
+/** A visit's read, begun at `since`, while it may be shown, as `mayShow` says, looked at again as the openings change. */
+export function useShown<Shown extends Read>(read: Shown | undefined, since: number): Shown | undefined {
   useSyncExternalStore(watchOpenings, snapshot, snapshot);
-  return read !== undefined && mayShow(read, apiNow()) ? read : undefined;
+  return read !== undefined && mayShow(read, apiNow(), since) ? read : undefined;
 }

@@ -23,5 +23,6 @@ describe("a reason given in one press", () => {
     expect(reasonLine<Why>({ code: "wrong_test", note: "" }, "other", words)).toBe("Wrong test");
     expect(reasonLine<Why>({ code: "wrong_test", note: " meant  a urine test " }, "other", words)).toBe("Wrong test: meant a urine test");
     expect(reasonLine<Why>({ code: "other", note: "Lab has no reagent" }, "other", words)).toBe("Lab has no reagent");
+    expect(reasonLine<Why>({ code: "other", note: "  " }, "other", words)).toBe(words("other"));
   });
 });

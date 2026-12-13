@@ -30,11 +30,12 @@ export function codedReason<Code extends string>(pick: ReasonPick<Code> & { code
 
 /**
  * For an API that keeps the reason as one line of text: the choice in
- * words, then what was typed. Other is what was typed alone.
+ * words, then what was typed. Other is what was typed alone, or the word
+ * for Other when nothing was: as a record kept without its note says.
  */
 export function reasonLine<Code extends string>(pick: ReasonPick<Code> & { code: Code }, other: Code, words: (code: Code) => string): string {
   const note = pick.note.trim().replace(/\s+/g, " ");
   if (pick.code === other)
-    return note;
+    return note || words(other);
   return note ? `${words(pick.code)}: ${note}` : words(pick.code);
 }

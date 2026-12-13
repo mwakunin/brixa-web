@@ -117,6 +117,19 @@ export function actedHere(results: Record<string, LabResult>): { kind: "released
  */
 export type Refused = { step: "enter" | "release" | "verify"; test: string | null; error: unknown } | "none" | null;
 
+/** The refusals the lab's panels have said, by the error itself: a press's refusal may be said by another panel sending the same action. */
+const saidErrors = new WeakSet<object>();
+
+/** A panel said this refusal: one opened again on the press that met it keeps quiet once its action has moved on. */
+export function markSaid(error: unknown) {
+  if (typeof error === "object" && error !== null)
+    saidErrors.add(error);
+}
+
+/** Whether a panel said the refusal a press here met, whichever panel it was. */
+export const wasSaid = (refused: Refused): boolean =>
+  typeof refused === "object" && refused !== null && typeof refused.error === "object" && refused.error !== null && saidErrors.has(refused.error);
+
 /**
  * What a panel says was refused: what a press here was (`refused`), else, with
  * nothing pressed here yet, what an earlier press was (`states`). Either is

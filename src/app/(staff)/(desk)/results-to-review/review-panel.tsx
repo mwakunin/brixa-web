@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import type { ReasonPick, ReasonProblem } from "@/lib/reasons";
 import type { ReviewAction, ReviewBody, Reviewed, ToReview } from "@/lib/reviews";
@@ -134,7 +134,14 @@ export function ReviewPanel({ row: listed, pick, setPick, onAnswered }: {
             <Fact term={words.theVisit} value={visitWords(visit.encounter, today)} />
             <Fact term={words.whyCame} value={visit.complaint?.text ?? words.notRecorded} />
             <Fact term={words.diagnosisTitle} value={diagnosisWords(visit.diagnoses)} />
-            <Fact term={phone.label} value={phone.phone} />
+            <Fact term={phone.label} value={phone.phone}>
+              {/* A record that could not be read is read again here: the result and what is chosen stay. */}
+              {record.error && (
+                <Button variant="link" className="flex px-0 font-normal" disabled={record.isFetching} onClick={() => void record.refetch()}>
+                  {words.phoneAgain}
+                </Button>
+              )}
+            </Fact>
           </dl>
         )}
         {!done && !over && (
@@ -182,11 +189,11 @@ export function ReviewPanel({ row: listed, pick, setPick, onAnswered }: {
   );
 }
 
-function Fact({ term, value }: { term: string; value: string }) {
+function Fact({ term, value, children }: { term: string; value: string; children?: ReactNode }) {
   return (
     <div>
       <dt className="text-sm text-muted-foreground">{term}</dt>
-      <dd className="font-semibold">{value}</dd>
+      <dd className="font-semibold">{value}{children}</dd>
     </div>
   );
 }

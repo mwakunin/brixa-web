@@ -20,7 +20,7 @@ import { type WriteState } from "@/lib/api/repeat-safe";
 import { clockTime } from "@/lib/dates";
 import { documentFailureText, documentTab, openDocument } from "@/lib/documents";
 import { askedByWords, callDayShown, labRefusalText, valueWords, withDay } from "@/lib/lab";
-import { refusalSaid } from "@/lib/lab-press";
+import { markSaid, refusalSaid, wasSaid } from "@/lib/lab-press";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
@@ -164,9 +164,6 @@ export function ToldForm({ told, problems, held, help, results, onChange }: {
   );
 }
 
-/** The refusals of presses here a panel has said, for one opened again to keep quiet once their action has moved on. */
-const saidRefusals = new WeakSet<object>();
-
 /** How a lab panel watches what it sends: a refusal is seen once `StepProblem` says it. */
 export const LAB_WATCH = { tellsRefusal: false };
 
@@ -180,23 +177,24 @@ export function StepProblem({ actions, refused, title, after }: {
   /** What a press here sends, as `useRepeatSafe` gives it, watched with `tellsRefusal: false`. */
   actions: { state: WriteState<unknown, unknown>; unseen: boolean; said: () => void }[];
   refused: Refused;
-  title: string;
+  /** What was not done: one for every action, or one title per action, in the order `actions` gives them. */
+  title: string | string[];
   after?: string | null;
 }) {
   const states = actions.map(action => action.state);
   // As things were when the panel opened, to tell a refusal seen before from one that comes now.
-  const [opened] = useState(() => ({ states, refused, unseen: actions.map(action => action.unseen), saidBefore: typeof refused === "object" && refused !== null && saidRefusals.has(refused) }));
+  const [opened] = useState(() => ({ states, refused, unseen: actions.map(action => action.unseen), saidBefore: wasSaid(refused) }));
   const noAnswer = states.some(state => state.kind === "no_answer");
   const shown = noAnswer ? null : refusalSaid({ states, refused }, opened);
   const said = shown ? actions[shown.at]?.said : undefined;
-  const shownRefusal = shown && typeof refused === "object" && refused !== null ? refused : null;
+  // The error said, whoever's press met it: a panel opened again on that press keeps quiet about it.
+  const shownError = shown?.error;
   useEffect(() => {
     said?.();
   }, [said]);
   useEffect(() => {
-    if (shownRefusal)
-      saidRefusals.add(shownRefusal);
-  }, [shownRefusal]);
+    markSaid(shownError);
+  }, [shownError]);
   if (noAnswer) {
     return (
       <Alert variant="problem">
@@ -210,7 +208,7 @@ export function StepProblem({ actions, refused, title, after }: {
   const named = { enter: words.testNotSaved, release: words.testNotReleased, verify: words.testNotVerified };
   return (
     <Alert variant="problem">
-      <AlertTitle>{shown.step && shown.test ? named[shown.step](shown.test) : title}</AlertTitle>
+      <AlertTitle>{shown.step && shown.test ? named[shown.step](shown.test) : typeof title === "string" ? title : title[shown.at] ?? title[0]}</AlertTitle>
       <AlertDescription>
         <p>{labRefusalText(shown.error)}</p>
         {after && <p>{after}</p>}

@@ -10,14 +10,14 @@ import { keptChanges } from "@/lib/api/kept-changes";
 import { unwrap } from "@/lib/api/refusal";
 import { SEARCH_FROM } from "@/lib/consultation";
 
-import { endAbsent, endClosed, endLapsed, keepOpening, openingsKept, useShown } from "./use-openings";
+import { endAbsent, endClosed, endLapsed, keepOpening, overtaken, readBegins, useShown } from "./use-openings";
 
 export const consultationKey = (encounterId: string) => ["encounters", encounterId, "consultation"] as const;
 
 /** What the doctor's writes changed while a read was under way, such as a check for results. */
 const kept = keptChanges<Consultation>();
 
-/** How many openings had been kept as each visit's last read began, for one giving none to end those kept before. */
+/** When each visit's last read began (`readBegins`): one giving no opening ends those kept before; one giving one may be overtaken. */
 const readFrom = new Map<string, number>();
 
 /**
@@ -41,7 +41,7 @@ export function useConsultation(encounterId: string) {
   const query = useQuery({
     queryKey: consultationKey(encounterId),
     queryFn: () => kept.read(encounterId, async () => {
-      const since = openingsKept();
+      const since = readBegins();
       const read = await unwrap(api.GET("/encounters/{id}/consultation", { params: { path: { id: encounterId } } }));
       readFrom.set(encounterId, since);
       return read;
@@ -51,19 +51,24 @@ export function useConsultation(encounterId: string) {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
-  const data = useShown(query.data);
+  const data = useShown(query.data, readFrom.get(encounterId) ?? 0);
+  // Each read answered, though it gives what was known and the cache keeps the same object for it.
+  const answeredAt = query.dataUpdatedAt;
   useEffect(() => {
     endLapsed();
     const read = query.data;
     if (!read)
       return;
+    const since = readFrom.get(encounterId) ?? 0;
     endClosed(read);
-    if (read.breakGlass)
+    if (read.breakGlass && overtaken(read, since))
+      void queryClient.resetQueries({ queryKey: consultationKey(encounterId), exact: true });
+    else if (read.breakGlass)
       keepOpening(queryClient, { patientId: read.patient.id, encounterId: read.breakGlass.encounterId, expiresAt: read.breakGlass.expiresAt });
     // Absent from an API from before brixa-api #59: it says nothing.
     else if (read.breakGlass === null)
-      endAbsent(read, readFrom.get(encounterId) ?? 0);
-  }, [encounterId, query.data, queryClient]);
+      endAbsent(read, since);
+  }, [answeredAt, encounterId, query.data, queryClient]);
   return { data, isError: query.isError, error: query.error, isFetching: query.isFetching, refetch: query.refetch };
 }
 

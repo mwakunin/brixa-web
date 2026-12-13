@@ -15,7 +15,7 @@ import { apiNow } from "@/lib/api/clock";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
 import { businessDate, clockTime, dayWithin } from "@/lib/dates";
-import { reachWords, rejectedWhy } from "@/lib/lab";
+import { reachWords, rejectedWhy, retakenBefore } from "@/lib/lab";
 import { printedPhone } from "@/lib/phone";
 import { codedReason, type ReasonPick, reasonProblem, type ReasonProblem } from "@/lib/reasons";
 import { en } from "@/strings/en";
@@ -40,8 +40,15 @@ const REJECTIONS = Object.keys(words.rejections) as Rejection[];
  * next number, which opens to be written on the tube. A sample not taken
  * there and then waits under To take again, and opens here.
  */
-export function RejectPanel({ specimen: listed, why, setWhy, onShown, onPress, onPressed, onRejected, onRetaken, onBack }: {
+export function RejectPanel({ specimen: listed, contactAsked = true, why, setWhy, onShown, onPress, onPressed, onRejected, onRetaken, onBack }: {
   specimen: Specimen;
+  /**
+   * Whether whoever opened the panel asked for it: then their phone number
+   * is read at once. One opened because another computer rejected the
+   * specimen whose results were open reads it only when asked: opening a
+   * patient's record is recorded.
+   */
+  contactAsked?: boolean;
   /** Why, as chosen so far: kept by the desk, so turning to another loses nothing. */
   why: ReasonPick<Rejection>;
   setWhy: (why: ReasonPick<Rejection>) => void;
@@ -75,10 +82,13 @@ export function RejectPanel({ specimen: listed, why, setWhy, onShown, onPress, o
   const retaken = retake.state.kind === "done" ? retake.state.result : null;
   const sending = reject.state.kind === "sending" || retake.state.kind === "sending";
   const name = specimen.patient.name;
-  const patient = usePatient(specimen.patient.id);
+  const [asked, setAsked] = useState(contactAsked);
+  const patient = usePatient(specimen.patient.id, asked || contactAsked);
   const phone = patient.data
     ? patient.data.phone ? words.leftPhone(printedPhone(patient.data.phone)) : words.leftNoPhone
     : patient.error ? words.leftFailed(failureText(patient.error)) : words.leftReading;
+  // Taken again at another computer, as the API answered Take it again: nobody need give the sample again.
+  const retakenElsewhere = retake.state.kind === "refused" && retakenBefore(retake.state.error);
 
   // The button that opened the panel is gone: the keyboard goes to whom it shows, or, with no answer yet, to Try again
   // below (the effect after this one), as at the pharmacy.
@@ -143,11 +153,19 @@ export function RejectPanel({ specimen: listed, why, setWhy, onShown, onPress, o
         )}
         <p className="text-lg font-semibold">{words.forTests(words.specimenTitle[specimen.specimenType], specimen.tests.map(test => test.name).join(", "))}</p>
         {rejectedAt && <p>{words.rejectedWhen(dayWithin(businessDate(rejectedAt), businessDate(apiNow())), clockTime(rejectedAt), rejectedWhy(specimen))}</p>}
-        {!retaken && (
+        {!retaken && !retakenElsewhere && (
           <Alert variant="caution" role="note">
             <AlertDescription className="flex flex-col gap-1">
               <p className="font-semibold">{words.mustGiveAgain(name)}</p>
-              <p>{phone}</p>
+              {asked || contactAsked
+                ? <p>{phone}</p>
+                : (
+                    <p>
+                      {words.leftAsk}
+                      {" "}
+                      <Button variant="link" className="px-0" onClick={() => setAsked(true)}>{words.leftShow}</Button>
+                    </p>
+                  )}
               <p>{reachWords(specimen.requestedBy)}</p>
             </AlertDescription>
           </Alert>
@@ -171,7 +189,7 @@ export function RejectPanel({ specimen: listed, why, setWhy, onShown, onPress, o
         <HowItWorks lines={[words.howRejectNumber(specimen.accessionNumber), words.howRejectCharge, words.howRejectResults]} />
       </Work>
       <Foot>
-        <StepProblem actions={[reject, retake]} refused={null} title={rejected ? words.notRetaken(name) : words.notRejected(name)} />
+        <StepProblem actions={[reject, retake]} refused={null} title={[words.notRejected(name), words.notRetaken(name)]} />
         {!rejected && (
           <>
             <div className="flex flex-wrap gap-3">
@@ -183,7 +201,7 @@ export function RejectPanel({ specimen: listed, why, setWhy, onShown, onPress, o
             <p className="text-sm text-muted-foreground">{words.underReject}</p>
           </>
         )}
-        {rejected && !retaken && (
+        {rejected && !retaken && !retakenElsewhere && (
           <>
             <Button ref={main} disabled={sending} onClick={() => void pressRetake()}>
               {retake.state.kind === "sending" ? words.retaking : retake.state.kind === "no_answer" ? words.tryAgainRetake : words.retakeButton}

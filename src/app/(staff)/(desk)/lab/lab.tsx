@@ -13,7 +13,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Part, Row } from "@/components/work-list";
 import { labWorklistKey, useLabWorklist } from "@/hooks/use-lab";
-import { awaitedNow, useAwaitedAmong } from "@/hooks/use-repeat-safe";
+import { hasAction, useAwaitedAmong } from "@/hooks/use-repeat-safe";
 import { apiNow } from "@/lib/api/clock";
 import { failureText } from "@/lib/api/refusal";
 import { businessDate, dayWithin } from "@/lib/dates";
@@ -38,7 +38,7 @@ const FINISHED_KEPT = 5;
 type Results = { kind: "specimen"; specimen: Specimen } | { kind: "check"; group: CheckGroup };
 
 /** What the lab has chosen to work on: tests to collect, a specimen to result or to reject and take again, or results to check. */
-type Chosen = { kind: "collect"; due: ToCollect } | Results | { kind: "reject"; specimen: Specimen };
+type Chosen = { kind: "collect"; due: ToCollect } | Results | { kind: "reject"; specimen: Specimen; unasked?: true };
 
 const collectKey = (due: ToCollect) => `collect:${due.orderId}:${due.specimenType}`;
 const specimenKey = (id: string) => `specimen:${id}`;
@@ -108,14 +108,14 @@ export function LabDesk() {
   }, [key]);
 
   // A specimen chosen is kept as the worklist last listed it. One chosen for its results that the list has to take
-  // again was rejected meanwhile, and is shown so, with Take again: unless a write of its results still waits for its
-  // answer, whose Try again stays.
-  const retake = chosen?.kind === "specimen" && !actionsOf(chosen).some(awaitedNow) ? retakeListed(chosen.specimen, list) : undefined;
+  // again was rejected meanwhile, and is shown so, with Take again, though nobody asked for whom to reach yet: unless a
+  // write of its results has something to show, a Try again or an answer not seen, which its results panel shows first.
+  const retake = chosen?.kind === "specimen" && !actionsOf(chosen).some(hasAction) ? retakeListed(chosen.specimen, list) : undefined;
   const fresh = chosen?.kind === "specimen" || chosen?.kind === "reject" ? chosenListed(chosen, list) : undefined;
   if (retake)
-    setChosen({ kind: "reject", specimen: retake });
+    setChosen({ kind: "reject", specimen: retake, unasked: true });
   else if ((chosen?.kind === "specimen" || chosen?.kind === "reject") && fresh && fresh !== chosen.specimen)
-    setChosen({ kind: chosen.kind, specimen: fresh });
+    setChosen({ ...chosen, specimen: fresh });
   // The specimens the worklist has listed: one it no longer has was dropped, not one just collected that it has yet to list.
   const [listedOnce, setListedOnce] = useState<ReadonlySet<string>>(new Set());
   const newlyListed = list?.inLab.filter(specimen => !listedOnce.has(specimen.id)) ?? [];
@@ -257,6 +257,7 @@ export function LabDesk() {
                     onRejected={rejected}
                     onRetaken={specimen => retaken(chosen.specimen, specimen)}
                     onBack={chosen.specimen.status === "rejected" ? null : () => choose({ kind: "specimen", specimen: chosen.specimen })}
+                    contactAsked={!chosen.unasked}
                   />
                 )
               : (

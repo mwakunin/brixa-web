@@ -3053,9 +3053,21 @@ const rejectFlow: Flow = {
         await page.getByRole("button", { name: `Result for ${second}` }).click();
         await heading(page).filter({ hasText: second }).waitFor();
         expect("its results, before the worklist is read again", await page.getByRole("button", { name: "Reject the specimen" }).count(), 1);
+        // Opened by the worklist, not by the lab: the patient's record, which is recorded as read, waits to be asked for.
+        const recordReads: string[] = [];
+        const readRecord = (request: PageRequest) => {
+          if (request.method() === "GET" && /^\/patients\/[\w-]+$/.test(new URL(request.url()).pathname))
+            recordReads.push(request.url());
+        };
+        page.on("request", readRecord);
         answerList();
         await page.getByRole("button", { name: "Take it again now" }).waitFor();
         expect("its results, once the worklist has it rejected", await page.getByRole("button", { name: "Reject the specimen" }).count(), 0);
+        const show = page.getByRole("button", { name: "Show their phone number" });
+        expect("the phone number offered, and the record not read", [await show.count(), recordReads.length], [1, 0]);
+        page.off("request", readRecord);
+        await show.click();
+        await page.getByRole("note").filter({ hasText: "If they have left: no phone number is recorded for them." }).waitFor();
       }
       finally {
         answerReject();

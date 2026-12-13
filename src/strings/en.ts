@@ -703,7 +703,7 @@ export const en = {
     howNote: "Your note is saved as a draft as you type, and only you see it until you sign. It is signed when the patient leaves you for the pharmacy or for home, not when they go for tests.",
     howPrescription: "A medicine the patient is allergic to is stopped unless you give a reason. The prescription gets its number and can be printed.",
     howCancelCharge: "Cancelling takes the charge off, unless it is already on a bill: then the cashier puts the bill right.",
-    howCancelWhen: "A test is cancelled until the lab takes the sample. A prescription is cancelled until the pharmacy prepares it.",
+    howCancelWhen: "A test is cancelled until the lab takes the sample. A prescription is cancelled while any of it is still to be prepared: what is left is cancelled, and what the pharmacy has prepared stays.",
     /** Cancelling a test or a prescription on the visit (board 11b). */
     cancelling: {
       test: "Cancel",
@@ -974,6 +974,8 @@ export const en = {
     leftNoPhone: "If they have left: no phone number is recorded for them.",
     leftReading: "If they have left, phone them: reading their number…",
     leftFailed: (why: string) => `If they have left, phone them. Their number could not be read: ${why}`,
+    leftAsk: "If they have left, phone them.",
+    leftShow: "Show their phone number",
     reachAsk: (name: string) => `Cannot reach them? Ask ${name}, a nurse or the front desk to try.`,
     reachAskDesk: "Cannot reach them? Ask a nurse or the front desk to try.",
     rejectButton: (number: string) => `Reject ${number}`,
@@ -992,7 +994,7 @@ export const en = {
     retakenDone: (number: string) => `Taken again: the new sample is ${number}, in the lab.`,
     howRejectNumber: (number: string) => `The number ${number} is never used again. The new sample takes the day's next number, for the same tests.`,
     howRejectCharge: "Nothing is charged again.",
-    howRejectResults: "A specimen with a result on it is not rejected: correct the result instead.",
+    howRejectResults: "A specimen with a result on it is not rejected. Correcting a result is not offered yet.",
   },
   /** Results to review: results back after the patient went home, read by whoever is on duty. */
   reviews: {
@@ -1033,6 +1035,7 @@ export const en = {
     noPhone: "None recorded",
     phoneReading: "Reading…",
     phoneFailed: "Could not be read",
+    phoneAgain: "Read their phone number again",
     whatDone: "What was done, if anything",
     whatDoneNeeded: "What was done (needed: this result is not normal, and the patient has gone home)",
     /** What was done about a result, in the order the clinician is asked. */

@@ -8,7 +8,7 @@ import { ApiError } from "./api/refusal";
 import { type Action, READY, settle, toSend, waitingIn, type WriteState } from "./api/repeat-safe";
 import { clockTime } from "./dates";
 import { reasonText } from "./lab";
-import { actedHere, checkWork, emptyCheckDraft, emptyResultDraft, pressCheck, pressOutcome, pressResults, refusalSaid, resultWork, toldCovering, typedAsSent } from "./lab-press";
+import { actedHere, checkWork, emptyCheckDraft, emptyResultDraft, markSaid, pressCheck, pressOutcome, pressResults, refusalSaid, resultWork, toldCovering, typedAsSent, wasSaid } from "./lab-press";
 
 const me = { membershipId: "m-peter", name: "Peter Njoroge" };
 const patient = { id: "p-1", name: "Amina Njeri", opNumber: "OP1", sex: "female" as const, ageYears: 29 };
@@ -1033,6 +1033,16 @@ describe("a refusal is said once", () => {
     const refused = here();
     expect(refusalSaid({ states: [READY], refused }, { states: [READY], refused: null, unseen: [false], saidBefore: false })).toEqual({ ...refused, at: -1 });
     expect(refusalSaid({ states: [READY], refused }, { states: [READY], refused, unseen: [true], saidBefore: true })).toBeNull();
+  });
+
+  it("a press here said first by another panel sending the same action is not said again once the action has moved on", () => {
+    const mine = new ApiError({ kind: "refused", message: "A result must be entered before it is released", code: "not_entered", fields: {} }, 409);
+    const refused = { step: "release" as const, test: "Haemoglobin", error: mine };
+    expect(wasSaid(refused)).toBe(false);
+    const sending = { kind: "sending", action } as WriteState<unknown, unknown>;
+    const elsewhere = refusalSaid({ states: [settle(action, { ok: false, error: mine })], refused: null }, { states: [sending], refused: null, unseen: [false], saidBefore: false });
+    markSaid(elsewhere?.error);
+    expect(refusalSaid({ states: [READY], refused }, { states: [READY], refused, unseen: [false], saidBefore: wasSaid(refused) })).toBeNull();
   });
 
   it("one refused while the lab was with another patient, though another test's answer came after it", () => {

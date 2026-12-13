@@ -2,7 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { endAbsent, endClosed, endLapsed, keepOpening, mayShow, openingOf, openingsKept, readsWithheld, watchOpenings } from "./use-openings";
+import { endAbsent, endClosed, endLapsed, keepOpening, mayShow, openingOf, overtaken, readBegins, readsWithheld, watchOpenings } from "./use-openings";
 
 /** A query client that only says which reads it was told to forget, among two visits' and a patient's. */
 function client() {
@@ -96,24 +96,44 @@ describe("an opening kept for every screen", () => {
   });
 
   it("shows no read given with an opening that has ended, though it came too late to be kept", () => {
-    expect(mayShow({ breakGlass: { expiresAt: "2026-12-10T08:00:00.000Z" } }, new Date())).toBe(false);
-    expect(mayShow({ breakGlass: { expiresAt: "2026-12-10T08:00:01.000Z" } }, new Date())).toBe(true);
-    expect(mayShow({ breakGlass: null }, new Date())).toBe(true);
+    const patient = { id: "p-10" };
+    expect(mayShow({ patient, breakGlass: { expiresAt: "2026-12-10T08:00:00.000Z" } }, new Date(), readBegins())).toBe(false);
+    expect(mayShow({ patient, breakGlass: { expiresAt: "2026-12-10T08:00:01.000Z" } }, new Date(), readBegins())).toBe(true);
+    expect(mayShow({ patient, breakGlass: null }, new Date(), readBegins())).toBe(true);
   });
 
   it("ends the patient's openings kept before a read that gives none began, and not one kept since, nor another patient's", () => {
     const { queryClient, forgotten } = client();
     keepOpening(queryClient, { patientId: "p-8", encounterId: "e-1", expiresAt: "2026-12-10T09:00:00.000Z" });
     keepOpening(queryClient, { patientId: "p-9", encounterId: null, expiresAt: "2026-12-10T09:00:00.000Z" });
-    const since = openingsKept();
+    const since = readBegins();
     keepOpening(queryClient, { patientId: "p-8", encounterId: null, expiresAt: "2026-12-10T10:00:00.000Z" });
 
     endAbsent({ patient: { id: "p-8" }, encounter: { id: "e-2" } }, since);
 
     expect(forgotten()).toEqual([["e-1"]]);
     expect([openingOf("p-8", new Date())?.encounterId, openingOf("p-9", new Date())?.encounterId]).toEqual([null, null]);
-    endAbsent({ patient: { id: "p-8" }, encounter: { id: "e-2" } }, openingsKept());
+    endAbsent({ patient: { id: "p-8" }, encounter: { id: "e-2" } }, readBegins());
     expect([forgotten(), openingOf("p-8", new Date())]).toEqual([[["e-1"], ["e-1"]], null]);
+  });
+
+  it("neither keeps nor shows an opening a slow read gives once a read of the patient begun after it gave none, and tells the screens", () => {
+    const none = { patient: { id: "p-11" }, encounter: { id: "e-1" }, breakGlass: null };
+    const read = { ...none, breakGlass: { expiresAt: "2026-12-10T09:00:00.000Z" } };
+    const slow = readBegins();
+    const later = readBegins();
+    const told = vi.fn();
+    const stop = watchOpenings(told);
+    expect(overtaken(read, slow)).toBe(false);
+
+    endAbsent(none, later);
+
+    expect([overtaken(read, slow), mayShow(read, new Date(), slow), told.mock.calls.length > 0]).toEqual([true, false, true]);
+    expect([overtaken(read, readBegins()), overtaken({ ...read, patient: { id: "p-12" } }, slow), overtaken(none, slow)]).toEqual([false, false, false]);
+    told.mockClear();
+    endAbsent(none, slow);
+    expect([overtaken(read, slow), told.mock.calls.length]).toEqual([true, 0]);
+    stop();
   });
 
   it("looks again when told to, as when the screen is looked at after its timers were held back", () => {

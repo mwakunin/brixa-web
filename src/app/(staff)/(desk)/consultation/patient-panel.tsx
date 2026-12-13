@@ -218,6 +218,9 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
   const asked = glassing && draft.glassFor ? draft.glassFor : shut;
   // The visit read again once they are opened: until it is, what is shown is the read from before.
   const [glassRead, setGlassRead] = useState<{ kind: "reading" } | { kind: "failed"; why: string } | null>(null);
+  // Opened, but what shows was read before they were: as when the panel is back from another patient before the visit is
+  // read again, or that read failed. They are read again, not opened again.
+  const readBefore = glassRead === null && opened !== null && shut.count > 0 && !glassing;
 
   // Cancelling a test or a prescription (board 11b): one at a time, with the foot's buttons while it is open.
   const cancel = useRepeatSafe<CancelSent, Order>(`cancel:${encounterId}`, async ({ key, body }, signal) => {
@@ -290,8 +293,9 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
       main.current?.focus();
   }, [cancel.state.kind, cancelEnded, cancelRead?.kind]);
   useEffect(() => {
+    // Within the cancel: a medicine left to put right above it does not take the keyboard from its reason.
     if (cancelPointed > 0)
-      showFirstProblem(work.current);
+      showFirstProblem(cancelHeading.current?.parentElement ?? null);
   }, [cancelPointed]);
 
   // Opening asked takes the keyboard, in view; answered or left, the keyboard goes back to the main button.
@@ -373,6 +377,12 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
     const { isError, error } = await onReadAgain();
     setGlassRead(isError ? { kind: "failed", why: failureText(error) } : null);
     return !isError;
+  }
+
+  /** Read them again, pressed: the button goes once they are read, and the main one takes the keyboard's place. */
+  async function pressReadOpened() {
+    if (await readOpened())
+      main.current?.focus();
   }
 
   /** Cancels what is open, with why; once it is cancelled, the visit shows it so without another read. */
@@ -562,7 +572,7 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
           </p>
         )}
       </div>
-      {earlier && <EarlierVisits patientId={entry.patient.id} name={name} current={encounterId} onBack={() => setEarlier(false)} onOpenPrivate={openGlass} openDisabled={running || held || cancelling !== null || glassing} />}
+      {earlier && <EarlierVisits patientId={entry.patient.id} name={name} current={encounterId} onBack={() => setEarlier(false)} onOpenPrivate={openGlass} openDisabled={running || held || cancelling !== null || glassing || glassRead !== null || readBefore} />}
       {/* Positioned, so a label kept for screen readers alone stays inside it and never makes the page scroll. */}
       <div ref={work} className={cn("relative min-h-0 flex-1 flex-col overflow-y-auto px-6 py-5", earlier ? "hidden" : "flex")}>
         <div className="flex min-w-0 max-w-[1100px] flex-col gap-6">
@@ -582,20 +592,19 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
               <AlertTitle>{words.privateRecords.notRead}</AlertTitle>
               <AlertDescription className="flex flex-col items-start gap-3">
                 <p>{glassRead.why}</p>
-                <Button
-                  variant="quiet"
-                  onClick={async () => {
-                    // The button goes once they are read: the main one takes the keyboard's place.
-                    if (await readOpened())
-                      main.current?.focus();
-                  }}
-                >
-                  {words.privateRecords.readAgain}
-                </Button>
+                <Button variant="quiet" onClick={() => void pressReadOpened()}>{words.privateRecords.readAgain}</Button>
               </AlertDescription>
             </Alert>
           )}
-          {glassRead === null && (shut.count > 0 || glassing) && (
+          {readBefore && (
+            <Alert variant="caution">
+              <AlertTitle>{words.privateRecords.notRead}</AlertTitle>
+              <AlertDescription className="flex flex-col items-start gap-3">
+                <Button variant="quiet" onClick={() => void pressReadOpened()}>{words.privateRecords.readAgain}</Button>
+              </AlertDescription>
+            </Alert>
+          )}
+          {glassRead === null && !readBefore && (shut.count > 0 || glassing) && (
             <PrivateRecords
               count={asked.count}
               dates={datesWords(asked.dates, today)}

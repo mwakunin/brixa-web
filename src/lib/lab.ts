@@ -189,6 +189,10 @@ export function chosenListed(chosen: { kind: "specimen" | "reject"; specimen: Sp
   return where?.find(specimen => specimen.id === id);
 }
 
+/** The API's answer to taking a sample again that was taken again already, at another computer: nothing is left to take. */
+export const retakenBefore = (error: unknown): boolean =>
+  error instanceof ApiError && error.refusal.kind === "refused" && error.refusal.code === "already_recollected";
+
 /** A specimen chosen for its results as the list has it to take again: rejected since, here or at another computer. */
 export const retakeListed = (specimen: Specimen, list: Pick<Worklist, "toRecollect"> | undefined): Specimen | undefined =>
   list?.toRecollect.find(again => again.id === specimen.id);
