@@ -34,9 +34,9 @@ export function actionNeeded(row: Pick<ToReview, "abnormal" | "hasCritical" | "v
   return notNormal(row) && !row.visitOpen;
 }
 
-/** A result as listed, still here or gone home as the visit's read says once it is read: the list may be older. */
+/** A result as listed, still here only while the visit's read says so too: a visit closes for good, and either read may be the later. */
 export function asRead<Row extends Pick<ToReview, "visitOpen">>(row: Row, visit: { encounter: { status: string } } | undefined): Row {
-  return visit ? { ...row, visitOpen: visit.encounter.status === "open" } : row;
+  return visit ? { ...row, visitOpen: row.visitOpen && visit.encounter.status === "open" } : row;
 }
 
 /** The repeat-safe action of marking a result read. */

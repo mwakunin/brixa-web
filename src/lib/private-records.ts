@@ -19,8 +19,8 @@ export type GlassReason = keyof typeof words.reasons;
 /** What `POST /patients/{id}/break-glass` grants. */
 export type Grant = paths["/patients/{id}/break-glass"]["post"]["responses"][201]["content"]["application/json"];
 
-/** An opening the API granted, as long as it stands: kept with the patient's draft, in memory only. */
-export interface GlassOpen { expiresAt: string; withVisit: boolean }
+/** An opening the API granted, as long as it stands: kept for every screen, in memory only. */
+export interface GlassOpen { patientId: string; encounterId: string | null; expiresAt: string }
 
 /** The reasons offered, in the order the board gives them. */
 export const glassReasons = Object.entries(words.reasons).map(([value, label]) => ({ value: value as GlassReason, label }));
@@ -52,4 +52,17 @@ export function datesWords(dates: readonly string[], today: string): string {
 /** Whether an opening still stands at `now`: the API ends it then, or sooner if the visit closes. */
 export const stillOpen = (open: GlassOpen | null, now: Date): open is GlassOpen => open !== null && new Date(open.expiresAt).getTime() > now.getTime();
 
-export const openWords = (open: GlassOpen) => words.openUntil(clockTime(new Date(open.expiresAt)), open.withVisit);
+export const openWords = (open: GlassOpen) => words.openUntil(clockTime(new Date(open.expiresAt)), open.encounterId !== null);
+
+/** What an opening showed goes a second after it lapses by the API's time, so a read again then is not given them in its last moment. */
+const LAPSE_AFTER_MS = 1000;
+
+/** The openings lapsed at `now`, what they showed to go. */
+export const lapsed = (openings: readonly GlassOpen[], now: Date): GlassOpen[] => openings.filter(open => new Date(open.expiresAt).getTime() + LAPSE_AFTER_MS <= now.getTime());
+
+/** When the next of them lapses, to look again then; null with none. */
+export const nextLapse = (openings: readonly GlassOpen[]): number | null => (openings.length === 0 ? null : Math.min(...openings.map(open => new Date(open.expiresAt).getTime())) + LAPSE_AFTER_MS);
+
+/** The openings a read of a visit shows ended: those that were to end with it, once it is closed. */
+export const closedBy = (openings: readonly GlassOpen[], read: { encounter: { id: string; status: string } }): GlassOpen[] =>
+  read.encounter.status === "open" ? [] : openings.filter(open => open.encounterId === read.encounter.id);

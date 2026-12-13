@@ -21,11 +21,11 @@ describe("a result to review", () => {
     expect(actionNeeded(flags(false, false, false))).toBe(false);
   });
 
-  it("is still here as the visit's read says, once it is read: the list may have been read before the visit closed", () => {
+  it("is still here only while both reads say so: the visit closes for good, and either read may be the later one", () => {
     const listed = { ...flags(true, false, true), resultId: "r-1" };
     expect(asRead(listed, undefined)).toBe(listed);
     expect(asRead(listed, { encounter: { status: "closed" } })).toEqual({ ...listed, visitOpen: false });
-    expect(asRead({ ...listed, visitOpen: false }, { encounter: { status: "open" } }).visitOpen).toBe(true);
+    expect(asRead({ ...listed, visitOpen: false }, { encounter: { status: "open" } }).visitOpen).toBe(false);
     expect(actionNeeded(asRead(listed, { encounter: { status: "closed" } }))).toBe(true);
   });
 

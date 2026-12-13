@@ -142,7 +142,8 @@ export function refusalSaid(
     const unseen = at === -1 ? !opened.saidBefore : opened.unseen[at] === true;
     return now.refused !== opened.refused || unseen ? { ...now.refused, at } : null;
   }
-  const at = now.states.findIndex((state, i) => state.kind === "refused" && (opened.unseen[i] === true || state !== opened.states[i]));
+  // The later step's, of two refused since: the actions go in the order a press sends them.
+  const at = now.states.findLastIndex((state, i) => state.kind === "refused" && (opened.unseen[i] === true || state !== opened.states[i]));
   const earlier = now.states[at];
   return earlier?.kind === "refused" ? { step: null, test: null, error: earlier.error, at } : null;
 }

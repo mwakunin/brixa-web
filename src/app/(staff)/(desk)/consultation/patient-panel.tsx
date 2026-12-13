@@ -19,6 +19,7 @@ import { changeConsultation, consultationKey, useConsultation, useIcdCodes } fro
 import { useDebounced } from "@/hooks/use-debounced";
 import { useLabTests, usePriceList } from "@/hooks/use-desk";
 import { type NoteSaving, useNoteDraft } from "@/hooks/use-note-draft";
+import { keepOpening, useOpening } from "@/hooks/use-openings";
 import { useAwaited, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
@@ -49,7 +50,7 @@ import {
 } from "@/lib/consultation";
 import { businessDate, clockTime } from "@/lib/dates";
 import { formatKes } from "@/lib/money";
-import { datesWords, glassProblem, glassReason, openWords, stillOpen, withheld } from "@/lib/private-records";
+import { datesWords, glassProblem, glassReason, openWords, withheld } from "@/lib/private-records";
 import { NO_REASON } from "@/lib/reasons";
 import { cn } from "@/lib/utils";
 import { ageWords, emptyAllergy } from "@/lib/triage";
@@ -212,7 +213,9 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
   const glassHeading = useRef<HTMLHeadingElement>(null);
   const wasGlassing = useRef(glassing);
   const shut = withheld(consultation);
-  const opened = stillOpen(draft.glassOpen, apiNow()) ? draft.glassOpen : null;
+  const opened = useOpening(entry.patient.id);
+  // An earlier visit's, while they are asked to be opened from it; else the visit's shown.
+  const asked = glassing && draft.glassFor ? draft.glassFor : shut;
   // The visit read again once they are opened: until it is, what is shown is the read from before.
   const [glassRead, setGlassRead] = useState<{ kind: "reading" } | { kind: "failed"; why: string } | null>(null);
 
@@ -237,6 +240,8 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
   // Each press that finds something to put right points to it again.
   const [cancelPointed, setCancelPointed] = useState(0);
   const [cancelledNow, setCancelledNow] = useState<string | null>(null);
+  // The visit read again once a cancel found it changed at another computer: the cancel stays until it is read.
+  const [cancelRead, setCancelRead] = useState<{ kind: "reading" } | { kind: "failed"; why: string } | null>(null);
   const cancelHeading = useRef<HTMLHeadingElement>(null);
   const wasCancelling = useRef(cancelKey !== null);
 
@@ -279,9 +284,9 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
     wasCancelling.current = cancelKey !== null;
   }, [cancelKey]);
   useEffect(() => {
-    if (cancel.state.kind === "no_answer" || cancelEnded)
+    if (cancel.state.kind === "no_answer" || cancelEnded || cancelRead?.kind === "failed")
       main.current?.focus();
-  }, [cancel.state.kind, cancelEnded]);
+  }, [cancel.state.kind, cancelEnded, cancelRead?.kind]);
   useEffect(() => {
     if (cancelPointed > 0)
       showFirstProblem(work.current);
@@ -306,20 +311,6 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
     if (glassPointed > 0)
       showFirstProblem(work.current);
   }, [glassPointed]);
-  // Once the opening lapses, what it showed goes: every visit's read is forgotten, and this one is read again before anything shows.
-  const glassUntil = draft.glassOpen?.expiresAt ?? null;
-  useEffect(() => {
-    if (glassUntil === null)
-      return;
-    const lapse = () => {
-      setDraft(known => ({ ...known, glassOpen: null }));
-      const consultations = { predicate: (query: { queryKey: readonly unknown[] }) => query.queryKey[0] === "encounters" && query.queryKey[2] === "consultation" };
-      void queryClient.resetQueries(consultations);
-    };
-    // A second after it lapses by the API's time, so the read again is not given them in its last moment.
-    const timer = setTimeout(lapse, Math.max(0, new Date(glassUntil).getTime() - apiNow().getTime() + 1000));
-    return () => clearTimeout(timer);
-  }, [glassUntil, queryClient, setDraft]);
 
   // What must be put right on a medicine is brought into view, and the keyboard taken to its field, as at triage.
   useEffect(() => {
@@ -340,12 +331,13 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
     setDraft(known => (known.cancel && sameTarget(known.cancel.target, target) ? known : { ...known, cancel: { target, pick: NO_REASON } }));
   }
 
-  function openGlass() {
+  /** Asks why the private records are opened: those of an earlier visit, by its count and day, or of the visit shown. */
+  function openGlass(of: { count: number; dates: string[] } | null) {
     setEarlier(false);
     setGlassShownProblem(null);
     setGlassBefore(glass.state);
     setCancelledNow(null);
-    setDraft(known => ({ ...known, glass: known.glass ?? NO_REASON }));
+    setDraft(known => ({ ...known, glass: known.glass ?? NO_REASON, glassFor: of }));
   }
 
   /** Opens the private records, with why; then the visit, and any earlier one opened later, is read again to show them. */
@@ -365,7 +357,9 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
     }
     const ended = await glass.press(body);
     if (ended.kind === "done") {
-      setDraft(known => ({ ...known, glass: null, glassOpen: { expiresAt: ended.result.expiresAt, withVisit: ended.result.encounterId !== null } }));
+      // Kept for every screen: once it ends, what it showed goes wherever it shows.
+      keepOpening(queryClient, { patientId: entry.patient.id, encounterId: ended.result.encounterId, expiresAt: ended.result.expiresAt });
+      setDraft(known => ({ ...known, glass: null, glassFor: null }));
       // Other visits are read afresh when shown; this one now, and a failed read is said, to read again without opening again.
       void queryClient.invalidateQueries({ predicate: query => query.queryKey[0] === "encounters" && query.queryKey[2] === "consultation" && query.queryKey[1] !== encounterId });
       await readOpened();
@@ -401,6 +395,22 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
       setDraft(known => ({ ...known, cancel: null, progress: afterCancelled(known.progress, target) }));
       setCancelledNow(cancelledWords(target));
     }
+  }
+
+  /**
+   * Reads the visit again once a cancel found it changed at another computer. The cancel stays, and nothing is sent on,
+   * until it is read: then the press no longer counts on what was cancelled, by a press whose answer was lost or elsewhere.
+   */
+  async function readCancelled(target: CancelTarget) {
+    setCancelRead({ kind: "reading" });
+    const { isError, error } = await onReadAgain();
+    if (isError) {
+      setCancelRead({ kind: "failed", why: failureText(error) });
+      return;
+    }
+    setCancelRead(null);
+    const fresh = queryClient.getQueryData<Consultation>(consultationKey(encounterId));
+    setDraft(known => ({ ...known, cancel: null, progress: fresh && cancelledIn(fresh, target) ? afterCancelled(known.progress, target) : known.progress }));
   }
 
   /** Sends the patient on, one step after another; a step done is shown as done and not done again. */
@@ -554,7 +564,8 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
           <div className="flex flex-col gap-1">
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
               {lastVisit ? <span>{lastVisit}</span> : <span className="text-secondary-foreground">{words.firstVisit}</span>}
-              <Button variant="quiet" disabled={running} onClick={() => setEarlier(true)}>{words.earlier.link}</Button>
+              {/* Not while a cancel or an opening is asked: its foot, with any refusal, would be out of sight. */}
+              <Button variant="quiet" disabled={running || cancelling !== null || glassing} onClick={() => setEarlier(true)}>{words.earlier.link}</Button>
               {!draft.allergy && <Button variant="quiet" disabled={running} onClick={() => setDraft(known => ({ ...known, allergy: emptyAllergy }))}>{words.recordAllergy}</Button>}
             </div>
             {triaged && <p className="text-sm text-muted-foreground">{words.takenAtTriage(clockTime(new Date("recordedAt" in triaged ? triaged.recordedAt : triaged.observedAt)), triaged.recordedBy.name)}</p>}
@@ -581,8 +592,8 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
           )}
           {glassRead === null && (shut.count > 0 || glassing) && (
             <PrivateRecords
-              count={shut.count}
-              dates={datesWords(shut.dates, today)}
+              count={asked.count}
+              dates={datesWords(asked.dates, today)}
               name={name}
               asking={glassing
                 ? {
@@ -595,7 +606,7 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
                     },
                   }
                 : null}
-              onOpen={openGlass}
+              onOpen={() => openGlass(null)}
               openDisabled={running || held || cancelling !== null}
               headingRef={glassHeading}
             />
@@ -699,20 +710,13 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
                 {cancelEnded
                   ? (
                       <>
-                        <Button
-                          ref={main}
-                          onClick={() => {
-                            const target = cancelling;
-                            setDraft(known => ({ ...known, cancel: null }));
-                            void readResults().then((read) => {
-                              // Cancelled at another computer, or by a press whose answer was lost: the press no longer counts on it.
-                              const fresh = read ? queryClient.getQueryData<Consultation>(consultationKey(encounterId)) : undefined;
-                              if (fresh && cancelledIn(fresh, target))
-                                setDraft(known => ({ ...known, progress: afterCancelled(known.progress, target) }));
-                            });
-                          }}
-                        >
-                          {words.cancelling.readAgain}
+                        {cancelRead?.kind === "failed" && (
+                          <Alert variant="problem">
+                            <AlertDescription>{words.cancelling.readFailed(cancelRead.why)}</AlertDescription>
+                          </Alert>
+                        )}
+                        <Button ref={main} disabled={cancelRead?.kind === "reading"} onClick={() => void readCancelled(cancelling)}>
+                          {cancelRead?.kind === "reading" ? words.cancelling.reading : words.cancelling.readAgain}
                         </Button>
                         <p className="text-sm text-muted-foreground">{words.cancelling.underOver}</p>
                       </>

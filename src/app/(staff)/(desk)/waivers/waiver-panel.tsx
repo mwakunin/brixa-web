@@ -33,8 +33,11 @@ const REJECTIONS: readonly Rejection[] = ["not_justified", "wrong_amount_or_item
  * in one press. The API refuses a waiver decided by whoever asked for it
  * (rule 24), in its own words.
  */
-export function WaiverPanel({ id, adjustment, listsRead, next, onChoose }: {
+export function WaiverPanel({ id, why: drafted, setWhy, adjustment, listsRead, next, onChoose }: {
   id: string;
+  /** Why it is rejected, as chosen so far: kept by the desk, so turning to another waiver loses nothing typed; undefined until chosen. */
+  why: ReasonPick<Rejection> | undefined;
+  setWhy: (why: ReasonPick<Rejection>) => void;
   /** The waiver as the lists last said, null while they are read or once it has left them. */
   adjustment: Adjustment | null;
   listsRead: boolean;
@@ -51,8 +54,9 @@ export function WaiverPanel({ id, adjustment, listsRead, next, onChoose }: {
   const main = useRef<HTMLButtonElement>(null);
   const work = useRef<HTMLDivElement>(null);
   const action = `decide-waiver:${id}`;
-  // Shown again while a rejection waits or after it was refused: its reason as sent, to put right.
-  const [why, setWhy] = useState<ReasonPick<Rejection>>(() => sentWhy(sentBody<Deciding>(action)));
+  // Until one is chosen here, a rejection's reason as sent, shown again while it waits or after it was refused, to put right.
+  const [sent] = useState<ReasonPick<Rejection>>(() => sentWhy(sentBody<Deciding>(action)));
+  const why = drafted ?? sent;
   const [problem, setProblem] = useState<ReturnType<typeof reasonProblem>>(null);
   // Counts the presses that found something to put right, to bring it into view each time.
   const [pointed, setPointed] = useState(0);

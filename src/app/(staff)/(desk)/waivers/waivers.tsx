@@ -2,9 +2,10 @@
 
 import { Check, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { useId } from "react";
+import { useId, useState } from "react";
 
-import type { Adjustment } from "@/lib/waivers";
+import type { ReasonPick } from "@/lib/reasons";
+import type { Adjustment, Rejection } from "@/lib/waivers";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -38,6 +39,9 @@ export function Waivers() {
   // The chosen waiver, wherever it is now: still waiting, or decided. Another kind of adjustment is not this desk's to decide.
   const chosen = [...(waiting.data ?? []), ...(recent.data ?? [])].find(adjustment => adjustment.id === chosenId && adjustment.kind === "waiver") ?? null;
 
+  // Why each is rejected, as chosen so far: kept here, so turning to another waiver loses nothing typed.
+  const [whys, setWhys] = useState<Record<string, ReasonPick<Rejection>>>({});
+
   function choose(id: string) {
     window.history.replaceState(null, "", `?waiver=${id}`);
   }
@@ -50,6 +54,8 @@ export function Waivers() {
             <WaiverPanel
               key={chosenId}
               id={chosenId}
+              why={whys[chosenId]}
+              setWhy={why => setWhys(known => ({ ...known, [chosenId]: why }))}
               adjustment={chosen}
               listsRead={waiting.isSuccess && recent.isSuccess}
               next={queue?.find(adjustment => adjustment.id !== chosenId) ?? null}

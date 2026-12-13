@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { datesWords, glassProblem, glassReason, glassReasons, openWords, stillOpen, withheld } from "./private-records";
+import { closedBy, datesWords, glassProblem, glassReason, glassReasons, lapsed, nextLapse, openWords, stillOpen, withheld } from "./private-records";
 
 describe("glassReasons", () => {
   it("offers the board's reasons, Other last", () => {
@@ -49,7 +49,7 @@ describe("datesWords", () => {
 });
 
 describe("stillOpen and openWords", () => {
-  const open = { expiresAt: "2026-12-10T11:32:00.000Z", withVisit: true };
+  const open = { patientId: "p-1", encounterId: "e-1", expiresAt: "2026-12-10T11:32:00.000Z" };
 
   it("stands until it ends", () => {
     expect(stillOpen(open, new Date("2026-12-10T11:31:59.000Z"))).toBe(true);
@@ -59,6 +59,25 @@ describe("stillOpen and openWords", () => {
 
   it("says until when, in Nairobi's time, and the visit when it ends with it", () => {
     expect(openWords(open)).toBe("Private records open to you until 14:32, or until this visit closes. Each one you read is recorded.");
-    expect(openWords({ ...open, withVisit: false })).toBe("Private records open to you until 14:32. Each one you read is recorded.");
+    expect(openWords({ ...open, encounterId: null })).toBe("Private records open to you until 14:32. Each one you read is recorded.");
+  });
+});
+
+describe("the openings kept", () => {
+  const one = { patientId: "p-1", encounterId: "e-1", expiresAt: "2026-12-10T11:32:00.000Z" };
+  const other = { patientId: "p-2", encounterId: null, expiresAt: "2026-12-10T12:00:00.000Z" };
+
+  it("lapse a second after the API ends them, so a read again then is not given them in its last moment", () => {
+    expect(lapsed([one, other], new Date("2026-12-10T11:32:00.999Z"))).toEqual([]);
+    expect(lapsed([one, other], new Date("2026-12-10T11:32:01.000Z"))).toEqual([one]);
+    expect(nextLapse([other, one])).toBe(new Date("2026-12-10T11:32:01.000Z").getTime());
+    expect(nextLapse([])).toBeNull();
+  });
+
+  it("end with their visit once a read shows it closed, and not for another visit's", () => {
+    expect(closedBy([one, other], { encounter: { id: "e-1", status: "closed" } })).toEqual([one]);
+    expect(closedBy([one, other], { encounter: { id: "e-1", status: "cancelled" } })).toEqual([one]);
+    expect(closedBy([one, other], { encounter: { id: "e-1", status: "open" } })).toEqual([]);
+    expect(closedBy([one, other], { encounter: { id: "e-9", status: "closed" } })).toEqual([]);
   });
 });

@@ -1015,6 +1015,13 @@ describe("a refusal is said once", () => {
     expect(refusalSaid({ states: [READY, state], refused: null }, { states: [READY, state], refused: null, unseen: [false, false], saidBefore: false })).toBeNull();
   });
 
+  it("the later step's, when two were refused while the panel was open: rejected, then taken again", () => {
+    const opened = { states: [READY, READY], refused: null, unseen: [false, false], saidBefore: false };
+    const later = new ApiError({ kind: "refused", message: "This specimen has been taken again", code: "already_recollected", fields: {} }, 409);
+    const retaken = settle(toSend<string>(null, "again"), { ok: false, error: later }) as WriteState<unknown, unknown>;
+    expect(refusalSaid({ states: [refusedState(), retaken], refused: null }, opened)).toEqual({ step: null, test: null, error: later, at: 1 });
+  });
+
   it("not because another of the panel's actions came to something nobody saw", () => {
     const [state, refused] = [refusedState(), here()];
     const done: WriteState<unknown, unknown> = { kind: "done", result: null };

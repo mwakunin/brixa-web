@@ -753,6 +753,8 @@ export const en = {
       under: "Nothing else on the visit changes.",
       notCancelled: "Not cancelled",
       readAgain: "Read the visit again",
+      reading: "Reading the visit…",
+      readFailed: (why: string) => `The visit could not be read: ${why}`,
       underOver: "It was changed at another computer: read again, the visit shows it as it stands.",
       doneTest: (name: string) => `Cancelled: ${name}. It is off the lab's list.`,
       donePrescription: (number: string) => `Cancelled: ${number}. Its paper shows it withdrawn.`,

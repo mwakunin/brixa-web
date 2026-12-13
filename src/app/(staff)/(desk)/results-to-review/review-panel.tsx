@@ -118,18 +118,18 @@ export function ReviewPanel({ row: listed, pick, setPick, onAnswered }: {
           </Alert>
         )}
         <div className="flex flex-wrap gap-1.5"><ReviewBadges row={row} /></div>
-        {visit
-          ? result
-            ? <ul className="flex flex-col gap-2"><ResultCard result={result} /></ul>
-            : <p className="text-secondary-foreground">{words.notShown}</p>
-          : consultation.error
-            ? (
-                <Alert variant="problem">
-                  <AlertDescription>{words.visitFailed(failureText(consultation.error))}</AlertDescription>
-                  <Button variant="link" className="self-start" onClick={() => void consultation.refetch()}>{en.errors.tryAgain}</Button>
-                </Alert>
-              )
-            : <p role="status" className="text-muted-foreground">{words.reading}</p>}
+        {result && <ul className="flex flex-col gap-2"><ResultCard result={result} /></ul>}
+        {/* A read that failed is said, with Try again, though an earlier one is known: it may be from before the result came out. */}
+        {consultation.error
+          ? (
+              <Alert variant="problem">
+                <AlertDescription>{words.visitFailed(failureText(consultation.error))}</AlertDescription>
+                <Button variant="link" className="self-start" disabled={consultation.isFetching} onClick={() => void consultation.refetch()}>{en.errors.tryAgain}</Button>
+              </Alert>
+            )
+          : !result && (visit && !consultation.isFetching
+              ? <p className="text-secondary-foreground">{words.notShown}</p>
+              : <p role="status" className="text-muted-foreground">{words.reading}</p>)}
         {visit && (
           <dl className="grid grid-cols-1 gap-x-6 gap-y-3.5 lg:grid-cols-2">
             <Fact term={words.theVisit} value={visitWords(visit.encounter, today)} />

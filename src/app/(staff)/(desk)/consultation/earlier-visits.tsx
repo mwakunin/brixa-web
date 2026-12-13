@@ -31,8 +31,8 @@ export function EarlierVisits({ patientId, name, current, onBack, onOpenPrivate,
   name: string;
   current: string;
   onBack: () => void;
-  /** Back to today's visit, to ask why the private records are opened. */
-  onOpenPrivate: () => void;
+  /** Back to today's visit, to ask why this visit's private records are opened: they are said by their count and day. */
+  onOpenPrivate: (shut: { count: number; dates: string[] }) => void;
   openDisabled: boolean;
 }) {
   const [opened, setOpened] = useState<{ id: string; line: string } | null>(null);
@@ -83,7 +83,7 @@ function Reading({ read }: { read: { data?: unknown; isError: boolean; error: un
   return read.data ? null : <p role="status" className="text-muted-foreground">{words.earlier.reading}</p>;
 }
 
-function EarlierVisit({ encounterId, ...open }: { encounterId: string; name: string; onOpenPrivate: () => void; openDisabled: boolean }) {
+function EarlierVisit({ encounterId, ...open }: { encounterId: string; name: string; onOpenPrivate: (shut: { count: number; dates: string[] }) => void; openDisabled: boolean }) {
   const read = useConsultation(encounterId);
   return (
     <>
@@ -93,7 +93,7 @@ function EarlierVisit({ encounterId, ...open }: { encounterId: string; name: str
   );
 }
 
-function EarlierRecord({ visit, name, onOpenPrivate, openDisabled }: { visit: Consultation; name: string; onOpenPrivate: () => void; openDisabled: boolean }) {
+function EarlierRecord({ visit, name, onOpenPrivate, openDisabled }: { visit: Consultation; name: string; onOpenPrivate: (shut: { count: number; dates: string[] }) => void; openDisabled: boolean }) {
   const notes = visit.notes.filter(note => note.status === "signed" && !note.enteredInError);
   const diagnoses = visit.diagnoses.filter(diagnosis => diagnosis.endedAt === null);
   const medicines = visit.orders.filter(order => order.prescription !== null && !order.prescription.voided).flatMap(order => order.items.filter(item => item.medication !== null && item.status !== "cancelled"));
@@ -103,7 +103,7 @@ function EarlierRecord({ visit, name, onOpenPrivate, openDisabled }: { visit: Co
   const labels = { presentingComplaint: words.earlier.complaintPart, history: words.notePart.history, examination: words.notePart.examination, plan: words.notePart.plan };
   return (
     <div className="flex max-w-[900px] flex-col gap-5">
-      {shut.count > 0 && <PrivateRecords count={shut.count} dates={datesWords(shut.dates, businessDate(apiNow()))} name={name} asking={null} onOpen={onOpenPrivate} openDisabled={openDisabled} />}
+      {shut.count > 0 && <PrivateRecords count={shut.count} dates={datesWords(shut.dates, businessDate(apiNow()))} name={name} asking={null} onOpen={() => onOpenPrivate(shut)} openDisabled={openDisabled} />}
       {nothing && visit.restricted.length === 0 && <p className="text-secondary-foreground">{words.earlier.nothing}</p>}
       {(visit.complaint || vitals.length > 0) && (
         <div className="flex flex-col gap-1">

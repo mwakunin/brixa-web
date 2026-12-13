@@ -1,6 +1,7 @@
 "use client";
 
 import { type QueryClient, useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
 
 import type { Consultation } from "@/lib/consultation";
 
@@ -8,6 +9,8 @@ import { api } from "@/lib/api/client";
 import { keptChanges } from "@/lib/api/kept-changes";
 import { unwrap } from "@/lib/api/refusal";
 import { SEARCH_FROM } from "@/lib/consultation";
+
+import { endClosed, endLapsed } from "./use-openings";
 
 export const consultationKey = (encounterId: string) => ["encounters", encounterId, "consultation"] as const;
 
@@ -22,9 +25,12 @@ const kept = keptChanges<Consultation>();
  * in place (`changeConsultation`) rather than reading it again. Asked for
  * while the computer is offline, it fails and says so, rather than waiting
  * for a connection with nothing said.
+ *
+ * Each read shown ends the private records' openings lapsed meanwhile, and
+ * any it shows ended with their visit: what they showed goes.
  */
 export function useConsultation(encounterId: string) {
-  return useQuery({
+  const query = useQuery({
     queryKey: consultationKey(encounterId),
     queryFn: () => kept.read(encounterId, async () => unwrap(api.GET("/encounters/{id}/consultation", { params: { path: { id: encounterId } } }))),
     networkMode: "always",
@@ -32,6 +38,13 @@ export function useConsultation(encounterId: string) {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
+  const { data } = query;
+  useEffect(() => {
+    endLapsed();
+    if (data)
+      endClosed(data);
+  }, [data]);
+  return query;
 }
 
 /**
