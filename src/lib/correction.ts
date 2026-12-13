@@ -95,3 +95,8 @@ export function tellWords(requestedBy: Found["requestedBy"], patientName: string
     return words.tellPatient(first);
   return requestedBy.facility ? words.tellOutside(requestedBy.name, requestedBy.facility, first) : words.tell(requestedBy.name, first);
 }
+
+/** Where the correction reaches the one who asked: the doctor's results to review for a clinician here; no list for an outside doctor or the patient. */
+export function reviewWords(requestedBy: Found["requestedBy"], patientName: string): string {
+  return requestedBy !== null && requestedBy.facility === null ? words.howReview(patientName.split(" ")[0] ?? patientName) : words.howNotReviewed;
+}

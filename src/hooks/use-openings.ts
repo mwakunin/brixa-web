@@ -28,8 +28,10 @@ let moments = 0;
 const keptAs = new WeakMap<GlassOpen, number>();
 /** For each patient, when the last read of their visits to say the reader had no opening began. */
 const absentFrom = new Map<string, number>();
-/** For each visit, when the newest of its reads answered began: a slow one answering after it does not move it back. */
-const readFrom = new Map<string, number>();
+/** When the read that gave each answer began, as it is kept: what the doctor's writes change in it keeps that (`begunAt`). */
+const begun = new WeakMap<object, number>();
+/** The visits read again for an opening their read came after, by visit and opening: each once. */
+const readAgainFor = new Set<string>();
 
 /**
  * When `open` ends, by the API's time at `now`: when the API said, or sooner
@@ -146,8 +148,18 @@ export function endAbsent(read: { patient: { id: string }; encounter: { id: stri
 /** The moment a read of a visit begins, for what it gives to be weighed against the openings kept and the reads begun since. */
 export const readBegins = () => ++moments;
 
-/** When the newest answered read of the visit began, for what it gives to be weighed (`useShown`); 0 before any. */
-export const readSince = (encounterId: string): number => readFrom.get(encounterId) ?? 0;
+/**
+ * Marks what a read of a visit gave, as it is kept, with when the read that
+ * gave it began, for it to be weighed from then (`readStart`): not from a
+ * read begun since, whose answer may have been put aside.
+ */
+export function begunAt<Kept extends object>(read: Kept, since: number): Kept {
+  begun.set(read, since);
+  return read;
+}
+
+/** When the read that gave `read` began (`begunAt`); 0, the oldest, when not known. */
+export const readStart = (read: object): number => begun.get(read) ?? 0;
 
 /**
  * Keeps an opening the API granted, or gave with a read of the patient's
@@ -181,19 +193,44 @@ export function keepOpening(queryClient: QueryClient, open: GlassOpen, since?: n
  * A visit's read answered, begun at `since` (`readBegins`), as the query
  * receives it, whether or not a screen still shows it: what it says of the
  * openings holds. It ends those it shows ended with their visit, keeps the
- * reader's opening it gives, unless a read begun later gave none or it has
- * ended already, and ends the patient's openings kept before it when it
- * gives none.
+ * reader's opening it gives, unless a read begun later gave none, has the
+ * visit read again when that opening ended before it came (`readAgain`),
+ * and ends the patient's openings kept before it when it gives none.
  */
 export function readAnswered(queryClient: QueryClient, read: Answer, since: number) {
   client = queryClient;
-  readFrom.set(read.encounter.id, Math.max(since, readSince(read.encounter.id)));
   endClosed(read);
-  if (read.breakGlass && !overtaken(read, since) && stillOpen(read.breakGlass, apiNow()))
-    keepOpening(queryClient, { patientId: read.patient.id, encounterId: read.breakGlass.encounterId, expiresAt: read.breakGlass.expiresAt }, since);
+  if (read.breakGlass && !overtaken(read, since)) {
+    const open = { patientId: read.patient.id, encounterId: read.breakGlass.encounterId, expiresAt: read.breakGlass.expiresAt };
+    if (stillOpen(open, apiNow()))
+      keepOpening(queryClient, open, since);
+    else if (!openings.some(kept => kept.patientId === open.patientId && kept.expiresAt === open.expiresAt))
+      readAgain(read.encounter.id, open);
+  }
   // Absent from an API from before brixa-api #59: it says nothing.
   else if (read.breakGlass === null)
     endAbsent(read, since);
+}
+
+/**
+ * A read of the visit came after the opening it gave had ended, so it is not
+ * shown: a second after the end, when the API has ended it too, the visit is
+ * forgotten while it holds that read, and read again if a screen shows it.
+ * Once for each opening; one kept ends as any kept does.
+ */
+function readAgain(encounterId: string, open: GlassOpen) {
+  const once = `${encounterId} ${open.expiresAt}`;
+  if (readAgainFor.has(once))
+    return;
+  readAgainFor.add(once);
+  const now = apiNow();
+  const at = nextLapse([open], now) ?? now.getTime();
+  setTimeout(() => {
+    void client?.resetQueries({
+      predicate: query => query.queryKey[0] === "encounters" && query.queryKey[1] === encounterId && query.queryKey[2] === "consultation"
+        && (query.state.data as Read | undefined)?.breakGlass?.expiresAt === open.expiresAt,
+    });
+  }, Math.max(0, at - now.getTime()));
 }
 
 /** The patient's opening standing at `now`, the last granted. */
@@ -217,8 +254,8 @@ export function useOpening(patientId: string): GlassOpen | null {
   return openingOf(patientId, apiNow());
 }
 
-/** A visit's read, begun at `since`, while it may be shown, as `mayShow` says, looked at again as the openings change. */
-export function useShown<Shown extends Read>(read: Shown | undefined, since: number): Shown | undefined {
+/** A visit's read kept, while it may be shown, as `mayShow` says from when it began (`readStart`), looked at again as the openings change. */
+export function useShown<Shown extends Read>(read: Shown | undefined): Shown | undefined {
   useSyncExternalStore(watchOpenings, snapshot, snapshot);
-  return read !== undefined && mayShow(read, apiNow(), since) ? read : undefined;
+  return read !== undefined && mayShow(read, apiNow(), readStart(read)) ? read : undefined;
 }

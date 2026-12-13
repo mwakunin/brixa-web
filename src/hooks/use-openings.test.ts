@@ -2,15 +2,16 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { endAbsent, endClosed, endLapsed, keepOpening, mayShow, openingOf, overtaken, readAnswered, readBegins, readSince, readsWithheld, watchOpenings } from "./use-openings";
+import { begunAt, endAbsent, endClosed, endLapsed, keepOpening, mayShow, openingOf, overtaken, readAnswered, readBegins, readStart, readsWithheld, watchOpenings } from "./use-openings";
 
 type Query = { queryKey: readonly unknown[]; state: { data?: unknown } };
 
 /**
  * A query client that only says which reads it was told to forget: two of
- * the patient's visits, another patient's, one not read yet, and the patient.
+ * the patient's visits, another patient's, one not read yet, the patient,
+ * and any `more`.
  */
-function client(patientId: string) {
+function client(patientId: string, more: Query[] = []) {
   const reset = vi.fn<(filters: { predicate: (query: Query) => boolean }) => Promise<void>>(async () => {});
   const queries: Query[] = [
     { queryKey: ["encounters", "e-1", "consultation"], state: { data: { patient: { id: patientId } } } },
@@ -18,6 +19,7 @@ function client(patientId: string) {
     { queryKey: ["encounters", "e-3", "consultation"], state: { data: { patient: { id: "p-other" } } } },
     { queryKey: ["encounters", "e-4", "consultation"], state: {} },
     { queryKey: ["patients", patientId], state: { data: { id: patientId } } },
+    ...more,
   ];
   const forgotten = () => reset.mock.calls.map(([filters]) => queries.filter(query => filters.predicate(query)).map(query => query.queryKey[1]));
   return { queryClient: { resetQueries: reset } as unknown as QueryClient, forgotten };
@@ -170,13 +172,19 @@ describe("an opening kept for every screen", () => {
     expect([forgotten(), openingOf("p-14", new Date())?.patientId]).toEqual([[["e-1", "e-2", "e-4"]], "p-14"]);
   });
 
-  it("keeps when the newest answered read of a visit began, though an older one answers after it", () => {
+  it("judges a read kept by when it began, though a read of the visit begun since gave none and was put aside, and one read since that gives the opening again is shown", () => {
     const { queryClient } = client("p-15");
-    const older = readBegins();
-    const newer = readBegins();
-    readAnswered(queryClient, readOf("p-15", "e-15", null), newer);
-    readAnswered(queryClient, readOf("p-15", "e-15", null), older);
-    expect([readSince("e-15"), readSince("e-16")]).toEqual([newer, 0]);
+    const open = { encounterId: "e-15", expiresAt: "2026-12-10T09:00:00.000Z" };
+    const shown = begunAt(readOf("p-15", "e-15", open), readBegins());
+    readAnswered(queryClient, shown, readStart(shown));
+    expect(mayShow(shown, new Date(), readStart(shown))).toBe(true);
+
+    readAnswered(queryClient, readOf("p-15", "e-15", null), readBegins());
+    expect([overtaken(shown, readStart(shown)), mayShow(shown, new Date(), readStart(shown))]).toEqual([true, false]);
+
+    const again = begunAt(readOf("p-15", "e-15", open), readBegins());
+    readAnswered(queryClient, again, readStart(again));
+    expect([mayShow(again, new Date(), readStart(again)), readStart({ ...again })]).toEqual([true, 0]);
   });
 
   it("ends an opening a read gave once a read of the patient begun after that one, though answered later, gives none; one a later read gave again stands", () => {
@@ -198,10 +206,22 @@ describe("an opening kept for every screen", () => {
     expect(openingOf("p-16", new Date())).toMatchObject(open);
   });
 
-  it("keeps no opening a read gives that has ended by the time it answers, so the read is not forgotten for it, nor read again and again", () => {
-    const { queryClient, forgotten } = client("p-17");
-    readAnswered(queryClient, readOf("p-17", "e-1", { encounterId: "e-1", expiresAt: "2026-12-10T08:00:00.000Z" }), readBegins());
+  it("keeps no opening a read gives that has ended by the time it answers, and reads that visit again once, a second after it ended, if it still holds that read", () => {
+    const ended = { encounterId: "e-5", expiresAt: "2026-12-10T07:59:59.500Z" };
+    const standing = { encounterId: null, expiresAt: "2026-12-10T09:00:00.000Z" };
+    const { queryClient, forgotten } = client("p-17", [
+      { queryKey: ["encounters", "e-5", "consultation"], state: { data: readOf("p-17", "e-5", ended) } },
+      { queryKey: ["encounters", "e-6", "consultation"], state: { data: readOf("p-17", "e-6", standing) } },
+    ]);
+    readAnswered(queryClient, readOf("p-17", "e-5", ended), readBegins());
+    expect(openingOf("p-17", new Date())).toBeNull();
+    vi.advanceTimersByTime(499);
+    expect(forgotten()).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(forgotten()).toEqual([["e-5"]]);
+
+    readAnswered(queryClient, readOf("p-17", "e-5", ended), readBegins());
     vi.advanceTimersByTime(2000);
-    expect([openingOf("p-17", new Date()), forgotten()]).toEqual([null, []]);
+    expect([openingOf("p-17", new Date()), forgotten()]).toEqual([null, [["e-5"]]]);
   });
 });

@@ -10,7 +10,7 @@ import { keptChanges } from "@/lib/api/kept-changes";
 import { unwrap } from "@/lib/api/refusal";
 import { SEARCH_FROM } from "@/lib/consultation";
 
-import { endLapsed, overtaken, readAnswered, readBegins, readSince, useShown } from "./use-openings";
+import { begunAt, endLapsed, overtaken, readAnswered, readBegins, readStart, useShown } from "./use-openings";
 
 export const consultationKey = (encounterId: string) => ["encounters", encounterId, "consultation"] as const;
 
@@ -35,46 +35,62 @@ const kept = keptChanges<Consultation>();
  * opening ends until it is gone, none of their reads is shown: one kept from
  * before may show what it opened, as may one that came after its own opening
  * ended. One shown, then overtaken by a read begun after it that gave none,
- * goes, and the visit is read again.
+ * goes, and the visit is read again, once no read of it is under way. Each
+ * is weighed from when the read that gave it began (`readConsultation`).
  */
 export function useConsultation(encounterId: string) {
   const queryClient = useQueryClient();
   const query = useQuery({
     queryKey: consultationKey(encounterId),
-    queryFn: () => kept.read(encounterId, async () => {
-      const since = readBegins();
-      const read = await unwrap(api.GET("/encounters/{id}/consultation", { params: { path: { id: encounterId } } }));
-      readAnswered(queryClient, read, since);
-      return read;
-    }),
+    queryFn: () => readConsultation(queryClient, encounterId, async () => unwrap(api.GET("/encounters/{id}/consultation", { params: { path: { id: encounterId } } }))),
+    // Kept as it is answered, for `readStart` to know it: not merged into the read before.
+    structuralSharing: false,
     networkMode: "always",
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
-  const since = readSince(encounterId);
-  const data = useShown(query.data, since);
+  const data = useShown(query.data);
   // Each read answered, though it gives what was known and the cache keeps the same object for it.
   const answeredAt = query.dataUpdatedAt;
   useEffect(() => {
     endLapsed();
   }, [answeredAt, encounterId]);
-  // Looked at again as the openings change, as `useShown` is: overtaken once shown, or as it came.
-  const overtook = query.data !== undefined && overtaken(query.data, since);
+  // Looked at again as the openings change, as `useShown` is: overtaken once shown, or as it came. A read under way answers it.
+  const overtook = query.data !== undefined && overtaken(query.data, readStart(query.data));
+  const reading = query.isFetching;
   useEffect(() => {
-    if (overtook)
+    if (overtook && !reading)
       void queryClient.resetQueries({ queryKey: consultationKey(encounterId), exact: true });
-  }, [overtook, encounterId, queryClient]);
+  }, [overtook, reading, encounterId, queryClient]);
   return { data, isError: query.isError, error: query.error, isFetching: query.isFetching, refetch: query.refetch };
+}
+
+/**
+ * One read of the consultation with `send`, sent again while the doctor's
+ * writes change it under way (`keptChanges`). Each send begins at its own
+ * moment and is answered as `readAnswered` says; what is given back is
+ * marked with when the send that gave it began, to be weighed from then.
+ */
+export async function readConsultation(queryClient: QueryClient, encounterId: string, send: () => Promise<Consultation>): Promise<Consultation> {
+  let since = 0;
+  const read = await kept.read(encounterId, async () => {
+    since = readBegins();
+    const answer = await send();
+    readAnswered(queryClient, answer, since);
+    return answer;
+  });
+  return begunAt(read, since);
 }
 
 /**
  * Puts what a write gave back into the consultation already read, so the screen shows it without another audited read,
  * and into one being read, which may not have it yet, or may be newer: `change` is one of `consult-answers.ts`.
+ * What it changes keeps when its read began.
  */
 export function changeConsultation(queryClient: QueryClient, encounterId: string, change: (known: Consultation) => Consultation): void {
   kept.changed(encounterId, change);
-  queryClient.setQueryData<Consultation>(consultationKey(encounterId), known => (known ? change(known) : known));
+  queryClient.setQueryData<Consultation>(consultationKey(encounterId), known => (known ? begunAt(change(known), readStart(known)) : known));
 }
 
 /** Diagnoses whose name holds what was typed (`GET /icd-codes?q=`), once it is long enough to search for. */

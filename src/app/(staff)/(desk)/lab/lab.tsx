@@ -186,9 +186,12 @@ export function LabDesk() {
     const looking = chosenNow.current === at;
     setPressedWork(known => pressEnded(known, at, outcome, looking));
     readAgain();
-    // A correction moves the specimen found on: its row says so once found again.
-    if (at.startsWith("correct:"))
+    // A correction moves the specimen found on: its row says so once found again, and the specimen opened is read
+    // again, for its next correction to start from what was sent.
+    if (at.startsWith(correctKey(""))) {
       void queryClient.invalidateQueries({ queryKey: ["lab", "specimens"] });
+      void queryClient.invalidateQueries({ queryKey: ["lab", "specimen", at.slice(correctKey("").length)], exact: true });
+    }
   }
 
   function did(work: Results, what: LabDone[]) {

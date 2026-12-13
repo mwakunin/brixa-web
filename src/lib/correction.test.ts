@@ -2,7 +2,7 @@ import type { LabResult, SpecimenTest } from "@/lib/lab";
 
 import { describe, expect, it } from "vitest";
 
-import { correctionLine, correctionProblems, foundStatus, tellWords, unchanged } from "./correction";
+import { correctionLine, correctionProblems, foundStatus, reviewWords, tellWords, unchanged } from "./correction";
 
 const test: SpecimenTest = {
   orderItemId: "item-1",
@@ -69,6 +69,18 @@ describe("correcting a finished result", () => {
       "Tell Dr Daniel Kamau now if it changes what Amina needs.",
       "Tell Dr Ruth Otieno, Mji Clinic, now if it changes what Amina needs.",
       "Tell Amina now if it changes what they need.",
+    ]);
+  });
+
+  it("promises the doctor's results to review only for what a clinician here asked for", () => {
+    expect([
+      reviewWords({ name: "Dr Daniel Kamau", facility: null }, "Amina Njeri"),
+      reviewWords({ name: "Dr Ruth Otieno", facility: "Mji Clinic" }, "Amina Njeri"),
+      reviewWords(null, "Amina Njeri"),
+    ]).toEqual([
+      "Every correction goes back on the doctor's results to review, marked Corrected, whether Amina is still here or has gone home.",
+      "A result asked for from outside the hospital, or by the patient, goes on no doctor's results to review here: the correction reaches whoever asked only when you tell them.",
+      "A result asked for from outside the hospital, or by the patient, goes on no doctor's results to review here: the correction reaches whoever asked only when you tell them.",
     ]);
   });
 });

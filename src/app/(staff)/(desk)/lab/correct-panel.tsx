@@ -17,7 +17,7 @@ import { useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
-import { asSent, CORRECTION_NOTE_MAX, correctable, correcting, correctionLine, correctionProblems, correctionReasons, tellWords } from "@/lib/correction";
+import { asSent, CORRECTION_NOTE_MAX, correctable, correcting, correctionLine, correctionProblems, correctionReasons, reviewWords, tellWords } from "@/lib/correction";
 import { rangeWords } from "@/lib/lab";
 import { emptyResultDraft, pressOutcome, pressResults, resultProblems, resultWork, typedAsSent } from "@/lib/lab-press";
 import { NO_REASON } from "@/lib/reasons";
@@ -81,7 +81,7 @@ export function CorrectPanel({ found, draft, setDraft, did, onShown, onPress, on
         <SpecimenLine specimen={opened.data ?? found} finished />
       </PatientHead>
       {opened.data
-        ? <Correcting specimen={opened.data} reading={opened.isFetching} draft={draft} setDraft={setDraft} did={did} onPress={onPress} onPressed={onPressed} onDid={onDid} onAgain={() => void opened.refetch()} />
+        ? <Correcting specimen={opened.data} reading={opened.isFetching} failure={opened.isError ? opened.error : null} draft={draft} setDraft={setDraft} did={did} onPress={onPress} onPressed={onPressed} onDid={onDid} readAgain={() => void opened.refetch()} />
         : (
             <Work>
               {opened.isError
@@ -98,17 +98,19 @@ export function CorrectPanel({ found, draft, setDraft, did, onShown, onPress, on
   );
 }
 
-function Correcting({ specimen, reading, draft, setDraft, did, onPress, onPressed, onDid, onAgain }: {
+function Correcting({ specimen, reading, failure, draft, setDraft, did, onPress, onPressed, onDid, readAgain }: {
   specimen: Opened;
   /** Whether the specimen is being read again: what is shown of it may be the old. */
   reading: boolean;
+  /** Why it could not be read again, if it could not: what is shown of it is the old. */
+  failure: unknown;
   draft: CorrectDraft;
   setDraft: (update: (known: CorrectDraft) => CorrectDraft) => void;
   did: LabDone[];
   onPress: () => void;
   onPressed: (outcome: "done" | "refused" | "no_answer") => void;
   onDid: (did: LabDone[]) => void;
-  onAgain: () => void;
+  readAgain: () => void;
 }) {
   const name = specimen.patient.name;
   const enter = useRepeatSafe<EnterSent, LabResult>(correctAction(specimen.id), async ({ key, body }, signal) =>
@@ -133,10 +135,15 @@ function Correcting({ specimen, reading, draft, setDraft, did, onPress, onPresse
   const steps = [enter.state, release.state] as WriteState<unknown, unknown>[];
   const sending = now.result.pressing || steps.some(step => step.kind === "sending");
   const noAnswer = steps.some(step => step.kind === "no_answer");
-  const held = (state?.held ?? sending) || reading;
+  // Nothing is chosen or typed from what may be old, until the specimen is read: a press waiting for its answer is still sent again.
+  const stale = reading || failure !== null;
+  const held = (state?.held ?? sending) || stale;
   // The correction is still to send, or sent with no answer yet: once it is entered, why is asked no more.
   const entering = state !== null && (state.open.length > 0 || state.waits === "enter");
   const tryAgain = state?.tryAgain ?? null;
+  const pressable = !sending && !(stale && tryAgain === null);
+  // Another test is chosen only once nothing waits: not while a correction entered waits to be released, which choosing would drop.
+  const mayChoose = !held && (state?.toRelease.length ?? 0) === 0;
 
   useEffect(() => {
     if (noAnswer && !sending)
@@ -190,6 +197,12 @@ function Correcting({ specimen, reading, draft, setDraft, did, onPress, onPresse
   return (
     <>
       <Work workRef={work}>
+        {failure !== null && (
+          <Alert variant="problem">
+            <AlertDescription>{said.readFailed(failureText(failure))}</AlertDescription>
+            <Button variant="link" className="self-start" onClick={readAgain}>{en.errors.tryAgain}</Button>
+          </Alert>
+        )}
         <DoneMessages did={did} />
         {tests.length === 0 && <p className="text-secondary-foreground">{said.nothing}</p>}
         {doctorHas && !finished && (
@@ -203,7 +216,7 @@ function Correcting({ specimen, reading, draft, setDraft, did, onPress, onPresse
         )}
         {tests.map(({ test, result }) => {
           if (chosen?.test !== test || !state)
-            return <TestDone key={test.orderItemId} test={test} result={result} onCorrect={held ? null : () => change(() => begun(test, result))} />;
+            return <TestDone key={test.orderItemId} test={test} result={result} onCorrect={mayChoose ? () => change(() => begun(test, result)) : null} />;
           const known = state.shown[0]?.known ?? null;
           if (finished && known)
             return <TestDone key={test.orderItemId} test={test} result={known} onCorrect={null} />;
@@ -248,8 +261,8 @@ function Correcting({ specimen, reading, draft, setDraft, did, onPress, onPresse
           </div>
         )}
         {chosen && !finished && <ReasonForm reason={now.result.reason} problem={problems.reason} held={held} onChange={reason => changeResult(known => ({ ...known, reason }))} />}
-        {finished && <Button variant="quiet" className="self-start" onClick={() => { setDraft(() => emptyCorrectDraft); onAgain(); }}>{said.again}</Button>}
-        <HowItWorks lines={[said.howOld, said.howReview(name.split(" ")[0] ?? name), said.howAlone]} />
+        {finished && <Button variant="quiet" className="self-start" onClick={() => { setDraft(() => emptyCorrectDraft); readAgain(); }}>{said.again}</Button>}
+        <HowItWorks lines={[said.howOld, reviewWords(specimen.requestedBy, name), said.howAlone]} />
       </Work>
       <Foot>
         <StepProblem actions={[enter, release]} refused={now.result.refused} title={releasing ? said.notCorrected(name) : said.notSaved(name)} />
@@ -261,8 +274,8 @@ function Correcting({ specimen, reading, draft, setDraft, did, onPress, onPresse
         {chosen && !finished && (
           <>
             <div className="flex flex-wrap gap-3">
-              <Button ref={main} className="flex-[1_1_300px]" disabled={sending || tryAgain === "save"} onClick={() => void press("release")}>{mainLabel}</Button>
-              <Button ref={second} variant="second" className="flex-none" disabled={sending || tryAgain === "release"} onClick={() => void press("save")}>{saveLabel}</Button>
+              <Button ref={main} className="flex-[1_1_300px]" disabled={!pressable || tryAgain === "save"} onClick={() => void press("release")}>{mainLabel}</Button>
+              <Button ref={second} variant="second" className="flex-none" disabled={!pressable || tryAgain === "release"} onClick={() => void press("save")}>{saveLabel}</Button>
             </div>
             <p className="text-sm text-muted-foreground">{tellWords(specimen.requestedBy, name)}</p>
           </>
