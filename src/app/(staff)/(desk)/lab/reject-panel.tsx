@@ -138,7 +138,7 @@ export function RejectPanel({ specimen: listed, contactAsked = true, why, setWhy
   return (
     <Shell>
       <PatientHead patient={specimen.patient} headingRef={head}>
-        <SpecimenLine specimen={specimen} rejecting />
+        <SpecimenLine specimen={specimen} finished />
       </PatientHead>
       <Work workRef={work}>
         {rejectedHere && (
