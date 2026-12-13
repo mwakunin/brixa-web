@@ -759,7 +759,7 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
                             </Button>
                           )}
                         </div>
-                        <p className="text-sm text-muted-foreground">{words.cancelling.under}</p>
+                        <p className="text-sm text-muted-foreground">{cancelling.kind === "test" ? words.cancelling.underTest : words.cancelling.underPrescription}</p>
                       </>
                     )}
               </>

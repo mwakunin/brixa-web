@@ -2998,11 +2998,18 @@ const rejectFlow: Flow = {
           await held;
         return route.continue();
       });
-      await page.getByRole("button", { name: `Reject ${number}` }).click();
-      await page.getByRole("button", { name: `Result for ${second}` }).click();
+      // Whatever comes of the step, the rejection held is let go and answered before anything looks at the specimen again.
+      const answered = page.waitForResponse(response => rejectCall(new URL(response.url())) && response.request().method() === "POST", { timeout: 30_000 }).catch(() => null);
       const rejectIt = page.getByRole("button", { name: "Reject the specimen" });
-      await rejectIt.waitFor();
-      release();
+      try {
+        await page.getByRole("button", { name: `Reject ${number}` }).click();
+        await page.getByRole("button", { name: `Result for ${second}` }).click();
+        await rejectIt.waitFor();
+      }
+      finally {
+        release();
+        await answered;
+      }
       await page.getByRole("status").filter({ hasText: `Rejected: ${number}.` }).waitFor();
       await page.unroute(rejectCall);
       expect("its results, once it is rejected", await rejectIt.count(), 0);
@@ -3105,11 +3112,14 @@ const rejectFlow: Flow = {
           return route.fulfill({ response: answered });
         await route.abort("connectionreset");
       });
+      let rejectedNumber = "";
       try {
         await page.getByRole("button", { name: "Reject the specimen" }).click();
         await page.getByRole("button", { name: "Haemolysed" }).click();
         await page.getByRole("button", { name: /^Reject L-\d{8}-\d{3}$/ }).click();
-        await page.getByRole("status").filter({ hasText: /^Rejected: L-\d{8}-\d{3}\./ }).waitFor();
+        const rejectedSaid = page.getByRole("status").filter({ hasText: /^Rejected: L-\d{8}-\d{3}\./ });
+        await rejectedSaid.waitFor();
+        rejectedNumber = (await rejectedSaid.innerText()).match(/L-\d{8}-\d{3}/)?.[0] ?? "";
         await page.getByRole("button", { name: "Take it again now" }).click();
         await page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
       }
@@ -3125,7 +3135,7 @@ const rejectFlow: Flow = {
       await page.getByRole("button", { name: "Try again: take it again" }).click();
       const again = await collected();
       await page.unroute(recollectCall);
-      expect("one key, sent twice, and a new number", [retakeKeys.length, retakeKeys[0] !== "" && retakeKeys[0] === retakeKeys[1], again !== ""], [2, true, true]);
+      expect("one key, sent twice, and a new number, not the rejected one's", [retakeKeys.length, retakeKeys[0] !== "" && retakeKeys[0] === retakeKeys[1], rejectedNumber !== "" && again !== rejectedNumber], [2, true, true]);
     });
 
     await step("a specimen another desk gave a result meanwhile is refused rejection, in the API's words; back at its results, it offers rejection no more", async () => {
@@ -3191,13 +3201,22 @@ const rejectFlow: Flow = {
   },
 };
 
+/** Ends a triage the nurse called a patient in for and never finished: with no clinic named, it joins no queue. */
+async function endTriage(entryId: string, headers: Record<string, string>): Promise<void> {
+  const nurse = await elsewhereAs("triage");
+  const ended = await nurse.post(`${API_URL}/queue-entries/${entryId}/triage`, { headers, data: { priority: "routine" } });
+  await nurse.dispose();
+  expect("ending the triage", ended.status(), 200);
+}
+
 /** The results a doctor has not marked read, every page of them. */
 async function unreadOf(doctor: APIRequestContext, headers: Record<string, string>): Promise<{ resultId: string; encounterId: string }[]> {
   const unread: { resultId: string; encounterId: string }[] = [];
   for (let offset = 0; ; offset += 100) {
-    const { results } = await (await doctor.get(`${API_URL}/results-to-review?scope=mine&offset=${offset}`, { headers })).json() as { results: { resultId: string; encounterId: string }[] };
+    const { results, restricted } = await (await doctor.get(`${API_URL}/results-to-review?scope=mine&offset=${offset}`, { headers })).json() as { results: { resultId: string; encounterId: string }[]; restricted: number };
     unread.push(...results);
-    if (results.length < 100)
+    // The API pages the rows before it takes out those the doctor may not see: a page is the last once both together are fewer.
+    if (results.length + restricted < 100)
       return unread;
   }
 }
@@ -4244,6 +4263,9 @@ const cancelFlow: Flow = {
         const visit = await (await clerk.get(`${API_URL}/encounters/${each}`, { headers: as() })).json() as { status: string; queue: { entryId: string; status: string } | null };
         if (visit.queue?.status === "serving" && doctorIn)
           await ok("finishing with the patient", doctor.post(`${API_URL}/queue-entries/${visit.queue.entryId}/finish`, { headers: as(), data: { comeBackWithResults: false } }));
+        // Called in at triage, and the triage failed: it ends with no clinic named, which joins no queue. Only a waiting patient is taken out.
+        else if (visit.queue?.status === "serving")
+          await endTriage(visit.queue.entryId, as());
         else if (visit.queue)
           await ok("taking the patient out of the queue", clerk.post(`${API_URL}/queue-entries/${visit.queue.entryId}/remove`, { headers: as(), data: { outcome: "cancelled" } }));
         if (visit.status === "open")
@@ -4447,6 +4469,9 @@ const glassFlow: Flow = {
       const visit = await (await clerk.get(`${API_URL}/encounters/${visitId}`, { headers: as() })).json() as { status: string; queue: { entryId: string; status: string } | null };
       if (visit.queue?.status === "serving" && doctorIn)
         await ok("finishing with the patient", doctor.post(`${API_URL}/queue-entries/${visit.queue.entryId}/finish`, { headers: as(), data: { comeBackWithResults: false } }));
+      // Called in at triage, and the triage failed: it ends with no clinic named, which joins no queue. Only a waiting patient is taken out.
+      else if (visit.queue?.status === "serving")
+        await endTriage(visit.queue.entryId, as());
       else if (visit.queue)
         await ok("taking the patient out of the queue", clerk.post(`${API_URL}/queue-entries/${visit.queue.entryId}/remove`, { headers: as(), data: { outcome: "cancelled" } }));
       if (visit.status === "open")

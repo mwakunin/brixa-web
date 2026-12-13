@@ -17902,6 +17902,271 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/specimens/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Open a specimen with its results
+         * @description As found, with each test's current result in full (`results`), whatever its status: what a result is corrected from, the values as sent beside the corrected ones. The lab's own work, so a sensitive test's result shows to any lab member. Audited.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The specimen */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            accessionNumber: string;
+                            /** Format: uuid */
+                            orderId: string;
+                            /** Format: uuid */
+                            encounterId: string;
+                            /** @enum {string} */
+                            urgency: "routine" | "urgent";
+                            /** @enum {string} */
+                            specimenType: "blood" | "urine" | "stool" | "sputum" | "swab" | "csf" | "body_fluid" | "other";
+                            /** @enum {string} */
+                            status: "collected" | "received" | "rejected";
+                            collectedAt: string;
+                            collectedBy: {
+                                /** Format: uuid */
+                                membershipId: string;
+                                name: string;
+                            };
+                            receivedAt: string | null;
+                            rejectedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "haemolysed" | "clotted" | "insufficient" | "wrong_container" | "mislabelled" | "leaked" | "too_old" | "request_mismatch" | "no_request_form" | "lipaemic_or_icteric" | "contaminated" | "wrong_timing" | "other" | null;
+                            rejectionNote: string | null;
+                            /** Format: uuid */
+                            recollectionOf: string | null;
+                            patient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                opNumber: string | null;
+                                /** @enum {string|null} */
+                                sex: "male" | "female" | "intersex" | null;
+                                ageYears: number;
+                            };
+                            requestedBy: {
+                                name: string;
+                                facility: string | null;
+                            } | null;
+                            tests: {
+                                /** Format: uuid */
+                                orderItemId: string;
+                                code: string;
+                                name: string;
+                                unpaid: boolean;
+                                analytes: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    code: string;
+                                    name: string;
+                                    /** @enum {string} */
+                                    resultType: "numeric" | "choice" | "text";
+                                    unit: string | null;
+                                    choices: string[] | null;
+                                    required: boolean;
+                                    range: {
+                                        low: number | null;
+                                        high: number | null;
+                                    } | null;
+                                }[];
+                                result: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    /** @enum {string} */
+                                    status: "entered" | "released" | "verified" | "superseded";
+                                } | null;
+                            }[];
+                            results: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                orderId: string;
+                                /** Format: uuid */
+                                encounterId: string;
+                                patient: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    opNumber: string | null;
+                                    /** @enum {string|null} */
+                                    sex: "male" | "female" | "intersex" | null;
+                                    ageYears: number;
+                                };
+                                requestedBy: {
+                                    name: string;
+                                    facility: string | null;
+                                } | null;
+                                /** Format: uuid */
+                                orderItemId: string;
+                                /** Format: uuid */
+                                specimenId: string;
+                                accessionNumber: string;
+                                code: string;
+                                name: string;
+                                version: number;
+                                correctionReason: string | null;
+                                /** @enum {string} */
+                                status: "entered" | "released" | "verified" | "superseded";
+                                enteredAt: string;
+                                enteredBy: {
+                                    /** Format: uuid */
+                                    membershipId: string;
+                                    name: string;
+                                };
+                                releasedAt: string | null;
+                                releaseReason: string | null;
+                                verifiedAt: string | null;
+                                verifiedBy: {
+                                    /** Format: uuid */
+                                    membershipId: string;
+                                    name: string;
+                                } | null;
+                                hasCritical: boolean;
+                                told: {
+                                    name: string;
+                                    /** @enum {string} */
+                                    how: "in_person" | "phone";
+                                    at: string;
+                                } | null;
+                                values: {
+                                    /** Format: uuid */
+                                    analyteId: string;
+                                    code: string;
+                                    name: string;
+                                    /** @enum {string} */
+                                    resultType: "numeric" | "choice" | "text";
+                                    value: number | string;
+                                    unit: string | null;
+                                    range: {
+                                        low: number | null;
+                                        high: number | null;
+                                    } | null;
+                                    /** @enum {string|null} */
+                                    flag: "low" | "high" | "critical_low" | "critical_high" | "abnormal" | null;
+                                }[];
+                            }[];
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, role not allowed, or a lapsed licence (`licence_expired`) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "licence_expired";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not a specimen id */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "id"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/orders/{id}/specimens": {
         parameters: {
             query?: never;

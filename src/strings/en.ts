@@ -750,7 +750,8 @@ export const en = {
       tryAgainTest: "Try again: cancel the test",
       tryAgainPrescription: "Try again: cancel the prescription",
       keep: "Keep it",
-      under: "Nothing else on the visit changes.",
+      underTest: "Its charge comes off, unless it is already on a bill: then the cashier puts the bill right.",
+      underPrescription: "What the pharmacy has prepared stays, with its charge.",
       notCancelled: "Not cancelled",
       readAgain: "Read the visit again",
       reading: "Reading the visit…",
@@ -1058,7 +1059,7 @@ export const en = {
     howOff: "Marking it read takes it off everyone's list.",
     howTreat: "To treat the patient, start a visit today: the front desk does it.",
     howEveryone: "Everyone's list comes first: whoever is on duty reads.",
-    howNote: "A result that is not normal, of a patient gone home, needs a note of what was done. A normal one needs none.",
+    howNote: "A result that is not normal, of a patient gone home, needs what was done, and Something else needs a few words too. A normal one needs neither.",
   },
   /** The pharmacy: prescriptions to prepare, and what is prepared to hand over. */
   pharmacy: {
