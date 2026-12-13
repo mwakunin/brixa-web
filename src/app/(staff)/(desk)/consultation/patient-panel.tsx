@@ -306,7 +306,7 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
     if (glassPointed > 0)
       showFirstProblem(work.current);
   }, [glassPointed]);
-  // Once the opening lapses, what it showed goes: this visit is read again, and other visits' reads are forgotten until shown.
+  // Once the opening lapses, what it showed goes: every visit's read is forgotten, and this one is read again before anything shows.
   const glassUntil = draft.glassOpen?.expiresAt ?? null;
   useEffect(() => {
     if (glassUntil === null)
@@ -314,8 +314,7 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
     const lapse = () => {
       setDraft(known => ({ ...known, glassOpen: null }));
       const consultations = { predicate: (query: { queryKey: readonly unknown[] }) => query.queryKey[0] === "encounters" && query.queryKey[2] === "consultation" };
-      queryClient.removeQueries({ ...consultations, type: "inactive" });
-      void queryClient.invalidateQueries(consultations);
+      void queryClient.resetQueries(consultations);
     };
     // A second after it lapses by the API's time, so the read again is not given them in its last moment.
     const timer = setTimeout(lapse, Math.max(0, new Date(glassUntil).getTime() - apiNow().getTime() + 1000));
