@@ -47,7 +47,8 @@ export function RejectPanel({ specimen: listed, why, setWhy, onShown, onPress, o
   setWhy: (why: ReasonPick<Rejection>) => void;
   /** The panel is shown: what came of a press on its work is seen here from now on. */
   onShown: () => void;
-  onPress: () => void;
+  /** A press is made on the specimen as shown: rejected, once it is, to take again. */
+  onPress: (specimen: Specimen) => void;
   onPressed: (outcome: "done" | "refused" | "no_answer") => void;
   onRejected: (specimen: Specimen) => void;
   /** Taken again: the new specimen, in the lab. */
@@ -108,7 +109,7 @@ export function RejectPanel({ specimen: listed, why, setWhy, onShown, onPress, o
       }
       body = codedReason({ ...why, code: why.code });
     }
-    onPress();
+    onPress(specimen);
     const ended = await reject.press(body);
     if (ended.kind === "done")
       onRejected(ended.result);
@@ -116,7 +117,7 @@ export function RejectPanel({ specimen: listed, why, setWhy, onShown, onPress, o
   }
 
   async function pressRetake() {
-    onPress();
+    onPress(specimen);
     const ended = await retake.press(null);
     if (ended.kind === "done")
       onRetaken(ended.result);

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Consultation } from "./consultation";
 
 import { ApiError } from "./api/refusal";
-import { actionNeeded, diagnosisWords, notNormal, phoneOf, resultedWhen, reviewBody, reviewOver, reviewProblem, visitWords } from "./reviews";
+import { actionNeeded, asRead, diagnosisWords, notNormal, phoneOf, resultedWhen, reviewAction, reviewBody, reviewOver, reviewProblem, visitWords } from "./reviews";
 
 const flags = (abnormal: boolean, hasCritical: boolean, visitOpen: boolean) => ({ abnormal, hasCritical, visitOpen });
 
@@ -19,6 +19,25 @@ describe("a result to review", () => {
     expect(actionNeeded(flags(false, true, false))).toBe(true);
     expect(actionNeeded(flags(true, true, true))).toBe(false);
     expect(actionNeeded(flags(false, false, false))).toBe(false);
+  });
+
+  it("is still here as the visit's read says, once it is read: the list may have been read before the visit closed", () => {
+    const listed = { ...flags(true, false, true), resultId: "r-1" };
+    expect(asRead(listed, undefined)).toBe(listed);
+    expect(asRead(listed, { encounter: { status: "closed" } })).toEqual({ ...listed, visitOpen: false });
+    expect(asRead({ ...listed, visitOpen: false }, { encounter: { status: "open" } }).visitOpen).toBe(true);
+    expect(actionNeeded(asRead(listed, { encounter: { status: "closed" } }))).toBe(true);
+  });
+
+  it("needs what was done once the API refused it without, the visit having closed since it was read", () => {
+    const refused = (code: string) => new ApiError({ kind: "refused", code, message: "", fields: {} }, 409);
+    expect(actionNeeded(flags(true, false, true), refused("action_needed"))).toBe(true);
+    expect(actionNeeded(flags(true, false, true), refused("already_reviewed"))).toBe(false);
+    expect(actionNeeded(flags(true, false, true), null)).toBe(false);
+  });
+
+  it("is marked read by one action, the result's own", () => {
+    expect(reviewAction("r-1")).toBe("review:r-1");
   });
 });
 

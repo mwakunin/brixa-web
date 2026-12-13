@@ -17,7 +17,7 @@ import { useAwaitedAmong } from "@/hooks/use-repeat-safe";
 import { apiNow } from "@/lib/api/clock";
 import { failureText } from "@/lib/api/refusal";
 import { businessDate, dayWithin } from "@/lib/dates";
-import { asListed, checkGroups, enteredByWords, rejectedWhy } from "@/lib/lab";
+import { asListed, checkGroups, chosenListed, enteredByWords, rejectedWhy } from "@/lib/lab";
 import { actedHere, emptyCheckDraft, emptyResultDraft } from "@/lib/lab-press";
 import { pressEnded, pressing, type PressedWork, pressSeen } from "@/lib/pressed-work";
 import { NO_REASON } from "@/lib/reasons";
@@ -107,10 +107,8 @@ export function LabDesk() {
     chosenNow.current = key;
   }, [key]);
 
-  // A specimen chosen is kept as the worklist last listed it: one to reject, in the lab or, once rejected, to take again.
-  const fresh = chosen?.kind === "specimen"
-    ? list?.inLab.find(specimen => specimen.id === chosen.specimen.id)
-    : chosen?.kind === "reject" ? [...list?.toRecollect ?? [], ...list?.inLab ?? []].find(specimen => specimen.id === chosen.specimen.id) : undefined;
+  // A specimen chosen is kept as the worklist last listed it.
+  const fresh = chosen?.kind === "specimen" || chosen?.kind === "reject" ? chosenListed(chosen, list) : undefined;
   if ((chosen?.kind === "specimen" || chosen?.kind === "reject") && fresh && fresh !== chosen.specimen)
     setChosen({ kind: chosen.kind, specimen: fresh });
   // The specimens the worklist has listed: one it no longer has was dropped, not one just collected that it has yet to list.
@@ -248,7 +246,7 @@ export function LabDesk() {
                     why={whys[chosen.specimen.id] ?? NO_REASON}
                     setWhy={why => setWhys(known => ({ ...known, [chosen.specimen.id]: why }))}
                     onShown={() => seen(rejectKey(chosen.specimen.id))}
-                    onPress={() => pressed(chosen)}
+                    onPress={specimen => pressed({ kind: "reject", specimen })}
                     onPressed={outcome => ending(rejectKey(chosen.specimen.id), outcome)}
                     onRejected={rejected}
                     onRetaken={specimen => retaken(chosen.specimen, specimen)}

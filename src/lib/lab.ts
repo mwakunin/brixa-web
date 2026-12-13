@@ -178,6 +178,18 @@ export interface CheckGroup {
 }
 
 /**
+ * The specimen chosen, as the worklist lists it now, if it does: one to give
+ * results, in the lab; one to reject, in the lab or, once rejected, to take
+ * again. One rejected here stays rejected while a list read before the
+ * rejection still has it in the lab: what a press on it keeps must say so.
+ */
+export function chosenListed(chosen: { kind: "specimen" | "reject"; specimen: Specimen }, list: Pick<Worklist, "inLab" | "toRecollect"> | undefined): Specimen | undefined {
+  const { id, status } = chosen.specimen;
+  const where = chosen.kind === "specimen" ? list?.inLab : [...list?.toRecollect ?? [], ...status === "rejected" ? [] : list?.inLab ?? []];
+  return where?.find(specimen => specimen.id === id);
+}
+
+/**
  * A specimen as the list now has it. The list drops one once every test on
  * it has a result, and one with a result is never rejected: so once dropped,
  * a result still listed to verify is as listed there, and any other is

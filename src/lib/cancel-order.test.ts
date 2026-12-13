@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import type { Progress } from "./consult-press";
-import type { Order } from "./consultation";
+import type { Consultation, Order } from "./consultation";
 
 import { ApiError } from "./api/refusal";
-import { afterCancelled, cancellablePrescription, cancellableTest, cancelledWords, cancelOver, cancelProblem, cancelReason, cancelReasons, sameTarget, takenByLab } from "./cancel-order";
+import { afterCancelled, cancellablePrescription, cancelledIn, cancellableTest, cancelledWords, cancelOver, cancelProblem, cancelReason, cancelReasons, sameTarget, takenByLab } from "./cancel-order";
 
 const item = (kind: "lab" | "service" | "medication", status: "ordered" | "done" | "cancelled", id = "i-1") => ({ id, kind, status }) as Order["items"][number];
 const test = { kind: "test", itemId: "i-1", name: "Urine test" } as const;
@@ -60,5 +60,14 @@ describe("cancelling a test or a prescription", () => {
     expect(afterCancelled(progress(null), prescription).prescribed).toBeNull();
     expect(afterCancelled(progress("RX-2026-000230"), prescription).prescribed).toEqual({ number: "RX-2026-000230" });
     expect(afterCancelled(progress("RX-2026-000231"), test).prescribed).toEqual({ number: "RX-2026-000231" });
+  });
+
+  it("tells from the visit read again whether what was refused as over was cancelled, or taken or given", () => {
+    const order = (voided: boolean, status: "ordered" | "done" | "cancelled") => ({ orders: [{ id: "o-1", prescription: { voided }, items: [item("lab", status)] }] }) as unknown as Pick<Consultation, "orders">;
+    expect(cancelledIn(order(true, "ordered"), prescription)).toBe(true);
+    expect(cancelledIn(order(false, "done"), prescription)).toBe(false);
+    expect(cancelledIn(order(false, "cancelled"), test)).toBe(true);
+    expect(cancelledIn(order(true, "done"), test)).toBe(false);
+    expect(cancelledIn({ orders: [] }, prescription)).toBe(false);
   });
 });

@@ -11,12 +11,13 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Row } from "@/components/work-list";
+import { useAwaitedAmong } from "@/hooks/use-repeat-safe";
 import { useResultsToReview } from "@/hooks/use-reviews";
 import { apiNow } from "@/lib/api/clock";
 import { failureText } from "@/lib/api/refusal";
 import { businessDate } from "@/lib/dates";
 import { NO_REASON } from "@/lib/reasons";
-import { resultedWhen } from "@/lib/reviews";
+import { resultedWhen, reviewAction } from "@/lib/reviews";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
@@ -36,7 +37,30 @@ export function ReviewDesk() {
   const list = useResultsToReview(whose);
   const [chosen, setChosen] = useState<ToReview | null>(null);
   const [picks, setPicks] = useState<Record<string, ReasonPick<ReviewAction>>>({});
+  // The results opened here, as last listed: one whose marking waits for its answer stays listed to try again, gone from the list or not.
+  const [opened, setOpened] = useState<Record<string, ToReview>>({});
+  const awaited = useAwaitedAmong(Object.keys(opened).map(reviewAction));
+  const rows = list.data?.results ?? [];
+  const unanswered = Object.values(opened).filter(row => awaited.includes(reviewAction(row.resultId)) && !rows.some(one => one.resultId === row.resultId));
+  // The one chosen, as the list says now: a read since may say more than when it was opened.
+  const shown = chosen && (rows.find(row => row.resultId === chosen.resultId) ?? chosen);
   const today = businessDate(apiNow());
+  const open = (row: ToReview) => {
+    setChosen(row);
+    setOpened(known => ({ ...known, [row.resultId]: row }));
+  };
+  const listed = (row: ToReview) => (
+    <Row
+      key={row.resultId}
+      chosen={chosen?.resultId === row.resultId}
+      name={row.patient.name}
+      line={[row.test.name, resultedWhen(row.resultedAt, today)].join(" · ")}
+      badges={<ReviewBadges row={row} />}
+      action={words.open}
+      actionLabel={words.openWho(row.test.name, row.patient.name)}
+      onChoose={() => open(row)}
+    />
+  );
   const tab = (to: Whose, label: string) => {
     const shown = whose === to;
     return (
@@ -62,23 +86,14 @@ export function ReviewDesk() {
         {list.data
           ? list.data.results.length === 0
             ? <p className="text-muted-foreground">{words.none}</p>
-            : (
-                <ul aria-label={whose === "all" ? words.everyone : words.yours} className="flex flex-col gap-2">
-                  {list.data.results.map(row => (
-                    <Row
-                      key={row.resultId}
-                      chosen={chosen?.resultId === row.resultId}
-                      name={row.patient.name}
-                      line={[row.test.name, resultedWhen(row.resultedAt, today)].join(" · ")}
-                      badges={<ReviewBadges row={row} />}
-                      action={words.open}
-                      actionLabel={words.openWho(row.test.name, row.patient.name)}
-                      onChoose={() => setChosen(row)}
-                    />
-                  ))}
-                </ul>
-              )
+            : <ul aria-label={whose === "all" ? words.everyone : words.yours} className="flex flex-col gap-2">{list.data.results.map(listed)}</ul>
           : !list.error && <p role="status" className="text-muted-foreground">{words.checking}</p>}
+        {unanswered.length > 0 && (
+          <>
+            <h2 className="text-sm font-semibold text-secondary-foreground">{words.noAnswerYet}</h2>
+            <ul aria-label={words.noAnswerYet} className="flex flex-col gap-2">{unanswered.map(listed)}</ul>
+          </>
+        )}
         {list.data && list.data.restricted > 0 && <p className="text-sm text-secondary-foreground">{words.restricted(list.data.restricted)}</p>}
         {list.error && (
           <Alert variant="problem">
@@ -87,13 +102,13 @@ export function ReviewDesk() {
           </Alert>
         )}
       </section>
-      {chosen
+      {shown
         ? (
             <ReviewPanel
-              key={chosen.resultId}
-              row={chosen}
-              pick={picks[chosen.resultId] ?? NO_REASON}
-              setPick={pick => setPicks(known => ({ ...known, [chosen.resultId]: pick }))}
+              key={shown.resultId}
+              row={shown}
+              pick={picks[shown.resultId] ?? NO_REASON}
+              setPick={pick => setPicks(known => ({ ...known, [shown.resultId]: pick }))}
               onAnswered={() => void list.refetch()}
             />
           )

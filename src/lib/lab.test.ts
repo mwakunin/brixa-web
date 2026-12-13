@@ -6,6 +6,7 @@ import { ApiError } from "./api/refusal";
 import {
   askedByWords,
   asListed,
+  chosenListed,
   callDay,
   callDayShown,
   checkGroups,
@@ -281,6 +282,18 @@ describe("a specimen as the list now has it", () => {
   it("is the list's, while the list has it", () => {
     const now = specimen({ ...fbc, result: { id: "r-fbc", status: "verified" } }, mrdt);
     expect(asListed(known, list([now], []), true, {})).toBe(now);
+  });
+
+  it("chosen to reject, is the list's in the lab or to take again; once rejected here, only rejected, though a list read before it still has it in the lab", () => {
+    const inLab = specimen(fbc);
+    const rejected = { ...specimen(fbc), status: "rejected" as const };
+    const listed = (lab: Specimen[], again: Specimen[]): Worklist => ({ ...list(lab, []), toRecollect: again });
+    expect(chosenListed({ kind: "specimen", specimen: known }, listed([inLab], []))).toBe(inLab);
+    expect(chosenListed({ kind: "reject", specimen: known }, listed([inLab], []))).toBe(inLab);
+    expect(chosenListed({ kind: "reject", specimen: known }, listed([], [rejected]))).toBe(rejected);
+    expect(chosenListed({ kind: "reject", specimen: { ...known, status: "rejected" } }, listed([inLab], []))).toBeUndefined();
+    expect(chosenListed({ kind: "reject", specimen: { ...known, status: "rejected" } }, listed([], [rejected]))).toBe(rejected);
+    expect(chosenListed({ kind: "specimen", specimen: known }, undefined)).toBeUndefined();
   });
 
   it("once dropped, has each result still to verify, and the rest verified, as every test on it has one", () => {

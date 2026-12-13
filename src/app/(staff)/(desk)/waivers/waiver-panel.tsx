@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
-import type { Adjustment } from "@/lib/waivers";
+import type { Adjustment, Deciding, Rejection } from "@/lib/waivers";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { showFirstProblem } from "@/components/desk-panel";
@@ -11,23 +11,18 @@ import { ReasonChoice } from "@/components/reason-choice";
 import { Button } from "@/components/ui/button";
 import { useBusinessDate } from "@/hooks/use-business-date";
 import { dueKey } from "@/hooks/use-cashier";
-import { useRepeatSafe } from "@/hooks/use-repeat-safe";
+import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { adjustmentsKey } from "@/hooks/use-waivers";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
 import { printedSince } from "@/lib/dates";
 import { formatKes } from "@/lib/money";
-import { codedReason, NO_REASON, type ReasonPick, reasonProblem } from "@/lib/reasons";
-import { waiverFor } from "@/lib/waivers";
+import { codedReason, type ReasonPick, reasonProblem } from "@/lib/reasons";
+import { sentWhy, waiverFor } from "@/lib/waivers";
 import { en } from "@/strings/en";
 
 const words = en.waivers;
-
-type Rejection = NonNullable<Adjustment["rejectionReason"]>;
-
-/** A decision, as sent: a rejection says why. */
-type Deciding = { decision: "approve" } | { decision: "reject"; why: { reason: Rejection; note?: string } };
 
 const REJECTIONS: readonly Rejection[] = ["not_justified", "wrong_amount_or_item", "talk_first", "other"];
 
@@ -55,12 +50,14 @@ export function WaiverPanel({ id, adjustment, listsRead, next, onChoose }: {
     setKnown(adjustment);
   const main = useRef<HTMLButtonElement>(null);
   const work = useRef<HTMLDivElement>(null);
-  const [why, setWhy] = useState<ReasonPick<Rejection>>(NO_REASON);
+  const action = `decide-waiver:${id}`;
+  // Shown again while a rejection waits or after it was refused: its reason as sent, to put right.
+  const [why, setWhy] = useState<ReasonPick<Rejection>>(() => sentWhy(sentBody<Deciding>(action)));
   const [problem, setProblem] = useState<ReturnType<typeof reasonProblem>>(null);
   // Counts the presses that found something to put right, to bring it into view each time.
   const [pointed, setPointed] = useState(0);
 
-  const decide = useRepeatSafe<Deciding, Adjustment>(`decide-waiver:${id}`, async ({ key, body }, signal) => {
+  const decide = useRepeatSafe<Deciding, Adjustment>(action, async ({ key, body }, signal) => {
     const request = { params: { path: { id } }, headers: { [IDEMPOTENCY_HEADER]: key }, signal };
     try {
       const decided = await unwrap(body.decision === "approve" ? api.POST("/adjustments/{id}/approve", request) : api.POST("/adjustments/{id}/reject", { ...request, body: body.why }));
@@ -108,8 +105,7 @@ export function WaiverPanel({ id, adjustment, listsRead, next, onChoose }: {
   const pending = shown.status === "pending" && !decided;
   const bill = shown.invoiceNumber ?? "";
   // While a rejection waits for its answer, its reason shows as it was sent.
-  const sentWhy = waiting?.body.decision === "reject" ? waiting.body.why : null;
-  const shownWhy: ReasonPick<Rejection> = sentWhy ? { code: sentWhy.reason, note: sentWhy.note ?? "" } : why;
+  const shownWhy = waiting?.body.decision === "reject" ? sentWhy(waiting.body) : why;
 
   function reject() {
     const found = reasonProblem(why, "other");

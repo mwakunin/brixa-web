@@ -997,39 +997,45 @@ describe("a refusal is said once", () => {
   const here = () => ({ step: "release" as const, test: "Haemoglobin", error });
 
   it("what a press here was refused, when it comes while the panel is open, for the action it came to", () => {
-    const opened = { states: [READY, READY], refused: null, unseen: [false, false] };
+    const opened = { states: [READY, READY], refused: null, unseen: [false, false], saidBefore: false };
     const now = here();
     expect(refusalSaid({ states: [READY, refusedState()], refused: now }, opened)).toEqual({ ...now, at: 1 });
   });
 
   it("what an earlier press was refused, when its answer comes while the panel is open", () => {
-    const opened = { states: [{ kind: "sending", action } as WriteState<unknown, unknown>], refused: null, unseen: [false] };
+    const opened = { states: [{ kind: "sending", action } as WriteState<unknown, unknown>], refused: null, unseen: [false], saidBefore: false };
     expect(refusalSaid({ states: [refusedState()], refused: null }, opened)).toEqual({ step: null, test: null, error, at: 0 });
   });
 
   it("one there when the panel opened, only if nobody had said it: refused while the lab was with another patient", () => {
     const [state, refused] = [refusedState(), here()];
-    expect(refusalSaid({ states: [state], refused }, { states: [state], refused, unseen: [true] })).toEqual({ ...refused, at: 0 });
-    expect(refusalSaid({ states: [state], refused }, { states: [state], refused, unseen: [false] })).toBeNull();
-    expect(refusalSaid({ states: [READY, state], refused: null }, { states: [READY, state], refused: null, unseen: [false, true] })).toEqual({ step: null, test: null, error, at: 1 });
-    expect(refusalSaid({ states: [READY, state], refused: null }, { states: [READY, state], refused: null, unseen: [false, false] })).toBeNull();
+    expect(refusalSaid({ states: [state], refused }, { states: [state], refused, unseen: [true], saidBefore: false })).toEqual({ ...refused, at: 0 });
+    expect(refusalSaid({ states: [state], refused }, { states: [state], refused, unseen: [false], saidBefore: false })).toBeNull();
+    expect(refusalSaid({ states: [READY, state], refused: null }, { states: [READY, state], refused: null, unseen: [false, true], saidBefore: false })).toEqual({ step: null, test: null, error, at: 1 });
+    expect(refusalSaid({ states: [READY, state], refused: null }, { states: [READY, state], refused: null, unseen: [false, false], saidBefore: false })).toBeNull();
   });
 
   it("not because another of the panel's actions came to something nobody saw", () => {
     const [state, refused] = [refusedState(), here()];
     const done: WriteState<unknown, unknown> = { kind: "done", result: null };
-    expect(refusalSaid({ states: [done, state], refused }, { states: [done, state], refused, unseen: [true, false] })).toBeNull();
-    expect(refusalSaid({ states: [done, state], refused: null }, { states: [done, state], refused: null, unseen: [true, false] })).toBeNull();
+    expect(refusalSaid({ states: [done, state], refused }, { states: [done, state], refused, unseen: [true, false], saidBefore: false })).toBeNull();
+    expect(refusalSaid({ states: [done, state], refused: null }, { states: [done, state], refused: null, unseen: [true, false], saidBefore: false })).toBeNull();
   });
 
-  it("a press here once its action has moved on, said for no action", () => {
+  it("a press here once its action has moved on, said for no action, unless a screen said it before", () => {
     const refused = here();
-    expect(refusalSaid({ states: [READY], refused }, { states: [READY], refused: null, unseen: [false] })).toEqual({ ...refused, at: -1 });
-    expect(refusalSaid({ states: [READY], refused }, { states: [READY], refused, unseen: [true] })).toBeNull();
+    expect(refusalSaid({ states: [READY], refused }, { states: [READY], refused: null, unseen: [false], saidBefore: false })).toEqual({ ...refused, at: -1 });
+    expect(refusalSaid({ states: [READY], refused }, { states: [READY], refused, unseen: [true], saidBefore: true })).toBeNull();
+  });
+
+  it("one refused while the lab was with another patient, though another test's answer came after it", () => {
+    const refused = here();
+    const done: WriteState<unknown, unknown> = { kind: "done", result: null };
+    expect(refusalSaid({ states: [done], refused }, { states: [done], refused, unseen: [true], saidBefore: false })).toEqual({ ...refused, at: -1 });
   });
 
   it("nothing once a press here was refused nothing, whatever an earlier press was", () => {
     const state = refusedState();
-    expect(refusalSaid({ states: [state], refused: "none" }, { states: [READY], refused: null, unseen: [true] })).toBeNull();
+    expect(refusalSaid({ states: [state], refused: "none" }, { states: [READY], refused: null, unseen: [true], saidBefore: false })).toBeNull();
   });
 });

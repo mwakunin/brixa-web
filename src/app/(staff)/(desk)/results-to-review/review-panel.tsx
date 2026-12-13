@@ -17,16 +17,13 @@ import { apiNow } from "@/lib/api/clock";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
 import { businessDate } from "@/lib/dates";
-import { actionNeeded, diagnosisWords, phoneOf, reviewBody, reviewOver, reviewProblem, visitWords } from "@/lib/reviews";
+import { actionNeeded, asRead, diagnosisWords, phoneOf, reviewAction, reviewBody, reviewOver, reviewProblem, visitWords } from "@/lib/reviews";
 import { en } from "@/strings/en";
 
 import { ResultCard } from "../consultation/results";
 import { ReviewBadges } from "./review";
 
 const words = en.reviews;
-
-/** The repeat-safe action of marking a result read. */
-export const reviewAction = (resultId: string) => `review:${resultId}`;
 
 /** What was done about a result, in the order the clinician is asked: as `en.reviews.actions` lists them. */
 const ACTIONS = Object.keys(words.actions) as ReviewAction[];
@@ -39,7 +36,8 @@ const ACTIONS = Object.keys(words.actions) as ReviewAction[];
  * (`POST /lab-results/{id}/reviewed`), with what was done: needed for a
  * result not normal of a patient gone home, which the API refuses without.
  */
-export function ReviewPanel({ row, pick, setPick, onAnswered }: {
+export function ReviewPanel({ row: listed, pick, setPick, onAnswered }: {
+  /** The result as the list last said. */
   row: ToReview;
   /** What was done, as chosen so far: kept by the desk, so turning to another loses nothing. */
   pick: ReasonPick<ReviewAction>;
@@ -53,7 +51,10 @@ export function ReviewPanel({ row, pick, setPick, onAnswered }: {
   const [problem, setProblem] = useState<ReasonProblem | null>(null);
   // Each press that finds something to put right points to it again.
   const [pointed, setPointed] = useState(0);
-  const consultation = useConsultation(row.encounterId);
+  const consultation = useConsultation(listed.encounterId);
+  const visit = consultation.data;
+  // Still here or gone home as the visit's read says: the list may have been read before the visit closed.
+  const row = asRead(listed, visit);
   const record = usePatient(row.patient.id);
   const review = useRepeatSafe<ReviewBody, Reviewed>(reviewAction(row.resultId), async ({ key, body }, signal) =>
     unwrap(api.POST("/lab-results/{id}/reviewed", { params: { path: { id: row.resultId } }, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
@@ -63,9 +64,9 @@ export function ReviewPanel({ row, pick, setPick, onAnswered }: {
   const done = state.kind === "done";
   // Marked read by someone else first: nothing is left to press.
   const over = state.kind === "refused" && reviewOver(state.error);
-  const needed = actionNeeded(row);
+  // Refused without what was done, the visit having closed since: it must be said now.
+  const needed = actionNeeded(row, state.kind === "refused" ? state.error : null);
   const today = businessDate(apiNow());
-  const visit = consultation.data;
   const result = visit?.results.find(one => one.id === row.resultId) ?? null;
   const name = row.patient.name;
 
@@ -170,7 +171,8 @@ export function ReviewPanel({ row, pick, setPick, onAnswered }: {
         )}
         {!done && !over && (
           <>
-            <Button ref={main} disabled={state.kind === "sending"} onClick={() => void press()}>
+            {/* Not marked read unseen: a new press waits for the result to be shown; Try again sends what was sent. */}
+            <Button ref={main} disabled={state.kind === "sending" || (sent === null && result === null)} onClick={() => void press()}>
               {state.kind === "sending" ? words.marking : sent ? words.tryAgainMark : words.markRead}
             </Button>
             <p className="text-sm text-muted-foreground">{words.underMark}</p>

@@ -23,8 +23,24 @@ export type Whose = "all" | "mine";
 /** Whether a result is not normal: a value outside its range, a choice marked abnormal, or a critical value. */
 export const notNormal = (row: Pick<ToReview, "abnormal" | "hasCritical">) => row.abnormal || row.hasCritical;
 
-/** Whether what was done must be said: a result not normal, of a patient gone home. One still here is seen about it. */
-export const actionNeeded = (row: Pick<ToReview, "abnormal" | "hasCritical" | "visitOpen">) => notNormal(row) && !row.visitOpen;
+/**
+ * Whether what was done must be said: a result not normal, of a patient gone
+ * home. One still here is seen about it. A refusal saying it must be
+ * (`action_needed`) is believed: the visit closed since it was read.
+ */
+export function actionNeeded(row: Pick<ToReview, "abnormal" | "hasCritical" | "visitOpen">, refused: unknown = null): boolean {
+  if (refused instanceof ApiError && refused.refusal.kind === "refused" && refused.refusal.code === "action_needed")
+    return true;
+  return notNormal(row) && !row.visitOpen;
+}
+
+/** A result as listed, still here or gone home as the visit's read says once it is read: the list may be older. */
+export function asRead<Row extends Pick<ToReview, "visitOpen">>(row: Row, visit: { encounter: { status: string } } | undefined): Row {
+  return visit ? { ...row, visitOpen: visit.encounter.status === "open" } : row;
+}
+
+/** The repeat-safe action of marking a result read. */
+export const reviewAction = (resultId: string) => `review:${resultId}`;
 
 /** What stops a result being marked read: what was done not said when it must be, or Something else with nothing typed. */
 export function reviewProblem(pick: ReasonPick<ReviewAction>, needed: boolean): ReasonProblem | null {

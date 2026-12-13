@@ -164,6 +164,9 @@ export function ToldForm({ told, problems, held, help, results, onChange }: {
   );
 }
 
+/** The refusals of presses here a panel has said, for one opened again to keep quiet once their action has moved on. */
+const saidRefusals = new WeakSet<object>();
+
 /** How a lab panel watches what it sends: a refusal is seen once `StepProblem` says it. */
 export const LAB_WATCH = { tellsRefusal: false };
 
@@ -182,13 +185,18 @@ export function StepProblem({ actions, refused, title, after }: {
 }) {
   const states = actions.map(action => action.state);
   // As things were when the panel opened, to tell a refusal seen before from one that comes now.
-  const [opened] = useState(() => ({ states, refused, unseen: actions.map(action => action.unseen) }));
+  const [opened] = useState(() => ({ states, refused, unseen: actions.map(action => action.unseen), saidBefore: typeof refused === "object" && refused !== null && saidRefusals.has(refused) }));
   const noAnswer = states.some(state => state.kind === "no_answer");
   const shown = noAnswer ? null : refusalSaid({ states, refused }, opened);
   const said = shown ? actions[shown.at]?.said : undefined;
+  const shownRefusal = shown && typeof refused === "object" && refused !== null ? refused : null;
   useEffect(() => {
     said?.();
   }, [said]);
+  useEffect(() => {
+    if (shownRefusal)
+      saidRefusals.add(shownRefusal);
+  }, [shownRefusal]);
   if (noAnswer) {
     return (
       <Alert variant="problem">

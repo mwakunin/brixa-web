@@ -2845,6 +2845,7 @@ const rejectFlow: Flow = {
       return (await said.innerText()).match(/L-\d{8}-\d{3}/)?.[0] ?? "";
     };
     let firstNumber = "";
+    let firstId = "";
     let againNumber = "";
 
     await step("the front desk registers two made-up patients, one with a phone number, and enters the tests they asked for themselves", async () => {
@@ -2933,6 +2934,7 @@ const rejectFlow: Flow = {
       await page.getByText(`The number ${firstNumber} is never used again.`, { exact: false }).waitFor({ state: "attached" });
       const kept = (await worklist(context.request)).toRecollect.find(specimen => specimen.accessionNumber === firstNumber);
       expect("why the API keeps it rejected", [kept?.rejectionReason, kept?.rejectionNote], ["clotted", "Flows: clotted in the tube"]);
+      firstId = kept?.id ?? "";
     });
 
     await step("taking it again gives the day's next number, large, to write on the tube, for the same tests, and it is no longer to take again", async () => {
@@ -2944,7 +2946,7 @@ const rejectFlow: Flow = {
       await page.getByLabel("Haemoglobin").waitFor();
       await work.getByRole("listitem").filter({ hasText: firstNumber }).waitFor({ state: "detached", ...nextRead });
       const again = (await worklist(context.request)).inLab.find(specimen => specimen.accessionNumber === againNumber);
-      expect("the same tests, on the new specimen", [again?.recollectionOf !== null, again?.tests.map(test => test.name).sort()], [true, ["Full blood count", "Malaria rapid test"]]);
+      expect("the same tests, on the new specimen, taken again for the one rejected", [firstId !== "" && again?.recollectionOf === firstId, again?.tests.map(test => test.name).sort()], [true, ["Full blood count", "Malaria rapid test"]]);
     });
 
     await step("a second patient's blood, rejected as haemolysed, waits under To take again with why, and is taken again from there", async () => {
@@ -2971,6 +2973,55 @@ const rejectFlow: Flow = {
       const again = await collected();
       expect("a new number", again !== number, true);
       await waiting.filter({ hasText: number }).waitFor({ state: "detached", ...nextRead });
+    });
+
+    await step("rejected and taken again at once, before the worklist is read again, through a lost answer: its work, opened again from No answer yet, offers Try again under one key", async () => {
+      // The worklist is not read again meanwhile: the desk still lists the specimen in the lab.
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const worklistCall = (url: URL) => url.pathname === "/lab/worklist";
+      await page.route(worklistCall, async (route) => {
+        await held;
+        await route.continue();
+      });
+      const recollectCall = (url: URL) => /^\/specimens\/[\w-]+\/recollect$/.test(url.pathname);
+      const retakeKeys: string[] = [];
+      let lost = false;
+      await page.route(recollectCall, async (route) => {
+        if (route.request().method() !== "POST")
+          return route.continue();
+        retakeKeys.push(route.request().headers()["idempotency-key"] ?? "");
+        if (lost)
+          return route.continue();
+        lost = true;
+        const answered = await route.fetch();
+        if (!answered.ok())
+          return route.fulfill({ response: answered });
+        await route.abort("connectionreset");
+      });
+      try {
+        await page.getByRole("button", { name: "Reject the specimen" }).click();
+        await page.getByRole("button", { name: "Haemolysed" }).click();
+        await page.getByRole("button", { name: /^Reject L-\d{8}-\d{3}$/ }).click();
+        await page.getByRole("status").filter({ hasText: /^Rejected: L-\d{8}-\d{3}\./ }).waitFor();
+        await page.getByRole("button", { name: "Take it again now" }).click();
+        await page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
+      }
+      finally {
+        release();
+        await page.unroute(worklistCall);
+      }
+      // Taken again, so no longer to take again: the work waits under No answer yet. The lab turns to other work and back.
+      await page.getByRole("button", { name: `Result for ${first}` }).click();
+      await heading(page).filter({ hasText: first }).waitFor();
+      await page.getByRole("button", { name: `Open the work with no answer yet for ${second}` }).click(nextRead);
+      await heading(page).filter({ hasText: second }).waitFor();
+      await page.getByRole("button", { name: "Try again: take it again" }).click();
+      const again = await collected();
+      await page.unroute(recollectCall);
+      expect("one key, sent twice, and a new number", [retakeKeys.length, retakeKeys[0] !== "" && retakeKeys[0] === retakeKeys[1], again !== ""], [2, true, true]);
     });
 
     await step("a specimen another desk gave a result meanwhile is refused rejection, in the API's words; back at its results, it offers rejection no more", async () => {
@@ -3669,7 +3720,7 @@ const reviewFlow: Flow = {
       expect("markings sent", keys.length, 0);
     });
 
-    await step("called back, through a lost answer under one key: held as sent, marked read once, and off everyone's list", async () => {
+    await step("called back, through a lost answer under one key: held as sent, still listed under No answer yet when another is marked read meanwhile with nothing said, then marked read once, and off everyone's list", async () => {
       await page.getByRole("button", { name: "Called back to the clinic" }).click();
       await page.getByLabel("Anything to add (needed for Something else)").fill("Flows: asked to come in tomorrow");
       const reviewCall = (url: URL) => /^\/lab-results\/[\w-]+\/reviewed$/.test(url.pathname);
@@ -3687,31 +3738,54 @@ const reviewFlow: Flow = {
       await page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
       const called = page.getByRole("button", { name: "Called back to the clinic" });
       expect("what was done, held as sent", [await called.getAttribute("aria-pressed"), await called.isDisabled()], ["true", true]);
-      await page.getByRole("button", { name: "Try again: mark it read" }).click();
-      await page.getByRole("status").filter({ hasText: "Marked read: Full blood count. It is off everyone's list." }).waitFor();
-      await page.unroute(reviewCall);
-      expect("one key, sent twice", [keys.length, keys[0] !== "" && keys[0] === keys[1]], [2, true]);
-      await row(low).waitFor({ state: "detached" });
-      expect("on the doctor's own list", (await toReview()).some(one => one.encounterId === visits[0]), false);
-    });
-
-    await step("a normal result of a patient gone home is marked read with nothing said", async () => {
+      // A normal result of a patient gone home is marked read meanwhile, with nothing said, and the list is read again without the first.
       await page.getByRole("button", { name: `Open Malaria rapid test for ${normal}` }).click();
       await heading(page).filter({ hasText: normal }).waitFor();
       await page.getByText("What was done, if anything", { exact: true }).waitFor();
       await markRead.click();
       await page.getByRole("status").filter({ hasText: "Marked read: Malaria rapid test." }).waitFor();
       await row(normal).waitFor({ state: "detached" });
+      await page.getByRole("list", { name: "No answer yet" }).getByRole("button", { name: `Open Full blood count for ${low}` }).click();
+      await heading(page).filter({ hasText: low }).waitFor();
+      expect("what was done, still held as sent", [await called.getAttribute("aria-pressed"), await called.isDisabled()], ["true", true]);
+      await page.getByRole("button", { name: "Try again: mark it read" }).click();
+      await page.getByRole("status").filter({ hasText: "Marked read: Full blood count. It is off everyone's list." }).waitFor();
+      await page.unroute(reviewCall);
+      expect("one key, sent twice, and one for the other", [keys.length, keys[0] !== "" && keys[0] === keys[2], keys[1] !== keys[0]], [3, true, true]);
+      await row(low).waitFor({ state: "detached" });
+      expect("on the doctor's own list", (await toReview()).some(one => one.encounterId === visits[0]), false);
     });
 
-    await step("Yours lists the tests the doctor ordered, counted; one not normal of a patient still here needs nothing said, and marked read elsewhere first, it is refused, said, leaves the list, and offers nothing more to press", async () => {
+    await step("Yours lists the tests the doctor ordered, counted; one not normal listed as still here is not marked read before its visit is read, needs what was done said once the visit's read says it closed, and marked read elsewhere first, it is refused, said, leaves the list, and offers nothing more to press", async () => {
       await page.getByRole("button", { name: "Yours", exact: true }).click();
       await row(here).getByText("Still here", { exact: true }).waitFor();
       const mine = await toReview();
       expect("the count, on the shown list", await page.getByRole("button", { name: `Yours ${mine.length}` }).getAttribute("aria-pressed"), "true");
+      // The visit cannot be read at first, nor on the read's one retry. Read again, it has closed since the list was read: its answer plays that.
+      let visitRead: "failing" | "closed" = "failing";
+      const visitCall = (url: URL) => /^\/encounters\/[\w-]+\/consultation$/.test(url.pathname);
+      await page.route(visitCall, async (route) => {
+        if (visitRead === "failing")
+          return route.abort("connectionreset");
+        const answered = await route.fetch();
+        const read = await answered.json() as { encounter: object };
+        return route.fulfill({ response: answered, json: { ...read, encounter: { ...read.encounter, status: "closed" } } });
+      });
       await page.getByRole("button", { name: `Open Malaria rapid test for ${here}` }).click();
       await heading(page).filter({ hasText: here }).waitFor();
-      await page.getByText("What was done, if anything", { exact: true }).waitFor();
+      const unread = page.getByRole("alert").filter({ hasText: "The visit could not be read" });
+      await unread.waitFor();
+      expect("marking it read, unseen", await markRead.isDisabled(), true);
+      visitRead = "closed";
+      await unread.getByRole("button", { name: "Try again" }).click();
+      await page.getByText("What was done (needed: this result is not normal, and the patient has gone home)", { exact: true }).waitFor();
+      await page.unroute(visitCall);
+      await page.getByRole("region", { name: "The patient" }).getByText("Gone home", { exact: true }).waitFor();
+      const sent = keys.length;
+      await markRead.click();
+      await page.getByText("Say what was done: this result is not normal, and the patient has gone home.", { exact: true }).waitFor();
+      expect("marked read with nothing said", keys.length, sent);
+      await page.getByRole("button", { name: "No action needed" }).click();
       const { resultId } = mine.find(one => one.encounterId === visits[2])!;
       await ok("marking it read at another computer", doctor.post(`${API_URL}/lab-results/${resultId}/reviewed`, { headers: as(), data: {} }), 201);
       await markRead.click();
@@ -4094,15 +4168,27 @@ const glassFlow: Flow = {
       await page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
       expect("why, held as sent", [await unconscious.getAttribute("aria-pressed"), await unconscious.isDisabled()], ["true", true]);
       expect("Do not open them, while only Try again goes on", await page.getByRole("button", { name: "Do not open them" }).count(), 0);
+      // The visit, read again once they are opened, fails, as does the read's one retry: it is said, and read again without opening them again.
+      const readCall = (url: URL) => /^\/encounters\/[\w-]+\/consultation$/.test(url.pathname);
+      let readFailing = true;
+      await page.route(readCall, async route => (readFailing ? route.abort("connectionreset") : route.continue()));
       await page.getByRole("button", { name: "Try again: open the private records" }).click();
       const [grant] = await grantsOf();
       const until = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Nairobi", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(grant?.expiresAt ?? 0));
       await page.getByRole("status").filter({ hasText: `Private records open to you until ${until}, or until this visit closes. Each one you read is recorded.` }).waitFor();
       await page.unroute(glassCall);
       expect("one key, sent twice", [keys.length, keys[0] !== "" && keys[0] === keys[1]], [2, true]);
+      const notRead = page.getByRole("alert").filter({ hasText: "Opened for you, but not read yet" });
+      await notRead.waitFor();
+      readFailing = false;
+      expect("opening them again, while they are open", await page.getByRole("button", { name: "Open them" }).count(), 0);
+      expect("the keyboard, back on the main button", /^BUTTON (?!Open|Do not|Try again: open|Read them)/.test(await focusedText()), true);
+      await notRead.getByRole("button", { name: "Read them again" }).click();
       await page.getByText(complaint).first().waitFor();
+      await page.unroute(readCall);
+      await notRead.waitFor({ state: "detached" });
       await box.waitFor({ state: "detached" });
-      expect("the keyboard, back on the main button", /^BUTTON (?!Open|Do not|Try again: open)/.test(await focusedText()), true);
+      expect("the keyboard, back on the main button once they are read", /^BUTTON (?!Open|Do not|Try again: open|Read them)/.test(await focusedText()), true);
       expect("the opening, as the API keeps it", [(await grantsOf()).length, grant?.reason, grant?.encounterId, grant?.patientLocked], [1, "Unconscious or cannot say: Flows: found collapsed, on what medicines?", visitId, true]);
     });
 

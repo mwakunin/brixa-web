@@ -1,5 +1,5 @@
 import type { Progress } from "@/lib/consult-press";
-import type { Order, Result } from "@/lib/consultation";
+import type { Consultation, Order, Result } from "@/lib/consultation";
 import type { ReasonPick, ReasonProblem } from "@/lib/reasons";
 
 import { ApiError } from "@/lib/api/refusal";
@@ -84,4 +84,15 @@ export function afterCancelled(progress: Progress, target: CancelTarget): Progre
   if (target.kind !== "prescription" || progress.prescribed === null)
     return progress;
   return progress.prescribed.number === null || progress.prescribed.number === target.number ? { ...progress, prescribed: null } : progress;
+}
+
+/**
+ * Whether the visit, read again after a refusal that said nothing is left to
+ * cancel, shows the target cancelled: at another computer, or by a press
+ * whose answer was lost. Not when it was taken or given instead.
+ */
+export function cancelledIn(visit: Pick<Consultation, "orders">, target: CancelTarget): boolean {
+  if (target.kind === "prescription")
+    return visit.orders.some(order => order.id === target.orderId && order.prescription?.voided === true);
+  return visit.orders.some(order => order.items.some(item => item.id === target.itemId && item.status === "cancelled"));
 }

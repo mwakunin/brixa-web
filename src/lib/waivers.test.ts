@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type Adjustment, decidedToday, waitingWaivers } from "./waivers";
+import { type Adjustment, decidedToday, sentWhy, waitingWaivers } from "./waivers";
 
 function adjustment(over: Partial<Adjustment>): Adjustment {
   return {
@@ -54,5 +54,14 @@ describe("the waivers decided today", () => {
   it("are waivers only", () => {
     const writeOff = adjustment({ kind: "write_off", status: "approved", decidedAt: "2026-11-24T06:12:00.000Z" });
     expect(decidedToday([writeOff], "2026-11-24")).toEqual([]);
+  });
+});
+
+describe("a rejection's reason, shown again", () => {
+  it("as it was sent, to put right after a refusal; nothing chosen for an approval or nothing sent", () => {
+    expect(sentWhy({ decision: "reject", why: { reason: "other", note: "Flows: ask the patient first" } })).toEqual({ code: "other", note: "Flows: ask the patient first" });
+    expect(sentWhy({ decision: "reject", why: { reason: "talk_first" } })).toEqual({ code: "talk_first", note: "" });
+    expect(sentWhy({ decision: "approve" })).toEqual({ code: null, note: "" });
+    expect(sentWhy(null)).toEqual({ code: null, note: "" });
   });
 });

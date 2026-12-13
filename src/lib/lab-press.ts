@@ -125,19 +125,22 @@ export type Refused = { step: "enter" | "release" | "verify"; test: string | nul
  * action it came to): refused while the lab was with another patient, or
  * after the lab was left. The pharmacy says a refusal once in the same way.
  * `at` is the action whose refusal is said, for the panel to mark it said
- * (-1 when its action has moved on): one kept quiet stays unseen, for the
- * other panel sending the same action to say.
+ * (-1 when its action has moved on, as when it answered another test's press
+ * since): one kept quiet stays unseen, for the other panel sending the same
+ * action to say. A press's refusal whose action has moved on is said unless a
+ * screen said it before (`saidBefore`).
  */
 export function refusalSaid(
   now: { states: WriteState<unknown, unknown>[]; refused: Refused },
-  opened: { states: WriteState<unknown, unknown>[]; refused: Refused; unseen: boolean[] },
+  opened: { states: WriteState<unknown, unknown>[]; refused: Refused; unseen: boolean[]; saidBefore: boolean },
 ): { step: "enter" | "release" | "verify" | null; test: string | null; error: unknown; at: number } | null {
   if (now.refused === "none")
     return null;
   if (now.refused !== null) {
     const { error } = now.refused;
     const at = now.states.findIndex(state => state.kind === "refused" && state.error === error);
-    return now.refused !== opened.refused || opened.unseen[at] === true ? { ...now.refused, at } : null;
+    const unseen = at === -1 ? !opened.saidBefore : opened.unseen[at] === true;
+    return now.refused !== opened.refused || unseen ? { ...now.refused, at } : null;
   }
   const at = now.states.findIndex((state, i) => state.kind === "refused" && (opened.unseen[i] === true || state !== opened.states[i]));
   const earlier = now.states[at];

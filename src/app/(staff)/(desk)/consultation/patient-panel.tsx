@@ -24,7 +24,7 @@ import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { apiNow } from "@/lib/api/clock";
 import { IDEMPOTENCY_HEADER, READY, sentIn, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
-import { afterCancelled, cancellableTest, cancelledWords, cancelOver, cancelProblem, cancelReason, sameTarget, takenByLab } from "@/lib/cancel-order";
+import { afterCancelled, cancellableTest, cancelledIn, cancelledWords, cancelOver, cancelProblem, cancelReason, sameTarget, takenByLab } from "@/lib/cancel-order";
 import { withCancelled, withDiagnosis, withMain, withNewDiagnosis, withOrder, withRecorded, withSigned } from "@/lib/consult-answers";
 import { finishShown, pressConsult, readShown, sentAgain, type SentTo, type Step } from "@/lib/consult-press";
 import {
@@ -213,6 +213,8 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
   const wasGlassing = useRef(glassing);
   const shut = withheld(consultation);
   const opened = stillOpen(draft.glassOpen, apiNow()) ? draft.glassOpen : null;
+  // The visit read again once they are opened: until it is, what is shown is the read from before.
+  const [glassRead, setGlassRead] = useState<{ kind: "reading" } | { kind: "failed"; why: string } | null>(null);
 
   // Cancelling a test or a prescription (board 11b): one at a time, with the foot's buttons while it is open.
   const cancel = useRepeatSafe<CancelSent, Order>(`cancel:${encounterId}`, async ({ key, body }, signal) => {
@@ -304,6 +306,21 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
     if (glassPointed > 0)
       showFirstProblem(work.current);
   }, [glassPointed]);
+  // Once the opening lapses, what it showed goes: this visit is read again, and other visits' reads are forgotten until shown.
+  const glassUntil = draft.glassOpen?.expiresAt ?? null;
+  useEffect(() => {
+    if (glassUntil === null)
+      return;
+    const lapse = () => {
+      setDraft(known => ({ ...known, glassOpen: null }));
+      const consultations = { predicate: (query: { queryKey: readonly unknown[] }) => query.queryKey[0] === "encounters" && query.queryKey[2] === "consultation" };
+      queryClient.removeQueries({ ...consultations, type: "inactive" });
+      void queryClient.invalidateQueries(consultations);
+    };
+    // A second after it lapses by the API's time, so the read again is not given them in its last moment.
+    const timer = setTimeout(lapse, Math.max(0, new Date(glassUntil).getTime() - apiNow().getTime() + 1000));
+    return () => clearTimeout(timer);
+  }, [glassUntil, queryClient, setDraft]);
 
   // What must be put right on a medicine is brought into view, and the keyboard taken to its field, as at triage.
   useEffect(() => {
@@ -350,8 +367,17 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
     const ended = await glass.press(body);
     if (ended.kind === "done") {
       setDraft(known => ({ ...known, glass: null, glassOpen: { expiresAt: ended.result.expiresAt, withVisit: ended.result.encounterId !== null } }));
-      void queryClient.invalidateQueries({ predicate: query => query.queryKey[0] === "encounters" && query.queryKey[2] === "consultation" });
+      // Other visits are read afresh when shown; this one now, and a failed read is said, to read again without opening again.
+      void queryClient.invalidateQueries({ predicate: query => query.queryKey[0] === "encounters" && query.queryKey[2] === "consultation" && query.queryKey[1] !== encounterId });
+      await readOpened();
     }
+  }
+
+  async function readOpened(): Promise<boolean> {
+    setGlassRead({ kind: "reading" });
+    const { isError, error } = await onReadAgain();
+    setGlassRead(isError ? { kind: "failed", why: failureText(error) } : null);
+    return !isError;
   }
 
   /** Cancels what is open, with why; once it is cancelled, the visit shows it so without another read. */
@@ -535,7 +561,26 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
             {triaged && <p className="text-sm text-muted-foreground">{words.takenAtTriage(clockTime(new Date("recordedAt" in triaged ? triaged.recordedAt : triaged.observedAt)), triaged.recordedBy.name)}</p>}
           </div>
           {opened && <p role="status" className="rounded-lg border border-border-strong px-4 py-3">{openWords(opened)}</p>}
-          {(shut.count > 0 || glassing) && (
+          {glassRead?.kind === "reading" && <p role="status" className="text-secondary-foreground">{words.privateRecords.reading}</p>}
+          {glassRead?.kind === "failed" && (
+            <Alert variant="problem">
+              <AlertTitle>{words.privateRecords.notRead}</AlertTitle>
+              <AlertDescription className="flex flex-col items-start gap-3">
+                <p>{glassRead.why}</p>
+                <Button
+                  variant="quiet"
+                  onClick={async () => {
+                    // The button goes once they are read: the main one takes the keyboard's place.
+                    if (await readOpened())
+                      main.current?.focus();
+                  }}
+                >
+                  {words.privateRecords.readAgain}
+                </Button>
+              </AlertDescription>
+            </Alert>
+          )}
+          {glassRead === null && (shut.count > 0 || glassing) && (
             <PrivateRecords
               count={shut.count}
               dates={datesWords(shut.dates, today)}
@@ -658,8 +703,14 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
                         <Button
                           ref={main}
                           onClick={() => {
+                            const target = cancelling;
                             setDraft(known => ({ ...known, cancel: null }));
-                            void readResults();
+                            void readResults().then((read) => {
+                              // Cancelled at another computer, or by a press whose answer was lost: the press no longer counts on it.
+                              const fresh = read ? queryClient.getQueryData<Consultation>(consultationKey(encounterId)) : undefined;
+                              if (fresh && cancelledIn(fresh, target))
+                                setDraft(known => ({ ...known, progress: afterCancelled(known.progress, target) }));
+                            });
                           }}
                         >
                           {words.cancelling.readAgain}
