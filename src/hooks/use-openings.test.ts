@@ -7,9 +7,9 @@ import { begunAt, endAbsent, endClosed, endLapsed, keepOpening, mayShow, opening
 type Query = { queryKey: readonly unknown[]; state: { data?: unknown } };
 
 /**
- * A query client that only says which reads it was told to forget: two of
- * the patient's visits, another patient's, one not read yet, the patient,
- * and any `more`.
+ * A query client that only says which reads it holds and which it was told
+ * to forget: two of the patient's visits, another patient's, one not read
+ * yet, the patient, and any `more`, or any added to `queries` later.
  */
 function client(patientId: string, more: Query[] = []) {
   const reset = vi.fn<(filters: { predicate: (query: Query) => boolean }) => Promise<void>>(async () => {});
@@ -21,8 +21,9 @@ function client(patientId: string, more: Query[] = []) {
     { queryKey: ["patients", patientId], state: { data: { id: patientId } } },
     ...more,
   ];
+  const held = (filters: { predicate: (query: Query) => boolean }) => queries.filter(query => filters.predicate(query)).map(query => [query.queryKey, query.state.data]);
   const forgotten = () => reset.mock.calls.map(([filters]) => queries.filter(query => filters.predicate(query)).map(query => query.queryKey[1]));
-  return { queryClient: { resetQueries: reset } as unknown as QueryClient, forgotten };
+  return { queryClient: { resetQueries: reset, getQueriesData: held } as unknown as QueryClient, forgotten, queries };
 }
 
 /** A read of the patient's visit, open, giving the opening it was read under, or saying there is none. */
@@ -223,5 +224,18 @@ describe("an opening kept for every screen", () => {
     readAnswered(queryClient, readOf("p-17", "e-5", ended), readBegins());
     vi.advanceTimersByTime(2000);
     expect([openingOf("p-17", new Date()), forgotten()]).toEqual([null, [["e-5"]]]);
+  });
+
+  it("reads that visit again when a later read gives the ended opening, if none held it a second after it ended, as when its answer was put aside", () => {
+    const ended = { encounterId: "e-7", expiresAt: "2026-12-10T07:59:59.500Z" };
+    const { queryClient, forgotten, queries } = client("p-18");
+    readAnswered(queryClient, readOf("p-18", "e-7", ended), readBegins());
+    vi.advanceTimersByTime(500);
+    expect(forgotten()).toEqual([]);
+
+    queries.push({ queryKey: ["encounters", "e-7", "consultation"], state: { data: readOf("p-18", "e-7", ended) } });
+    readAnswered(queryClient, readOf("p-18", "e-7", ended), readBegins());
+    vi.advanceTimersByTime(0);
+    expect(forgotten()).toEqual([["e-7"]]);
   });
 });
