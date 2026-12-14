@@ -30,7 +30,7 @@ import { en } from "@/strings/en";
 import { type Corrected, CorrectDetails, dropCorrection } from "./correct-details";
 import { leaveAction, type LeaveDone, LeaveVisit } from "./leave-visit";
 import { OutsideTests, sentOutsideTests, type WalkInOrder } from "./outside-tests";
-import { type Marked, SameAsNote, SamePerson } from "./same-person";
+import { type Marked, SameAsNote, SamePerson, useUndoSame } from "./same-person";
 import { WaitingNow } from "./waiting-now";
 
 interface Start {
@@ -150,7 +150,7 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
     setMode("record");
   }, []);
 
-  function openMode(next: "correct" | "same-person" | "leave", other: FoundPatient | null = null) {
+  function openMode(next: "outside-tests" | "correct" | "same-person" | "leave", other: FoundPatient | null = null) {
     setSaved(null);
     setUndone(null);
     setLeft(null);
@@ -177,11 +177,15 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
     void start.press({ patientId: id, kind: arrival.then });
   }, [arrival, id, start, onArrivalSent]);
 
-  // The button that pressed may be gone once an answer comes: the main one takes the keyboard's place.
+  // The button that pressed may be gone once an answer comes, and so is the form left for the record: the main one takes
+  // the keyboard's place.
+  const modeShown = useRef(mode);
   useEffect(() => {
-    if (state.kind === "done" || state.kind === "no_answer" || entered || saved || marked || left)
+    const back = mode === "record" && modeShown.current !== "record";
+    modeShown.current = mode;
+    if (back || state.kind === "done" || state.kind === "no_answer" || entered || saved || marked || left || undone)
       main.current?.focus();
-  }, [state.kind, entered, saved, marked, left]);
+  }, [mode, state.kind, entered, saved, marked, left, undone]);
 
   // The record once read, as it may have been corrected since the search found it.
   const name = record.data ? fullName(record.data) : found ? fullName(found) : null;
@@ -193,6 +197,16 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
   const sameAs = markedHere
     ? { marked: markedHere.marked, kept: markedHere.kept, justNow: true }
     : record.data?.sameAs ? { marked: { id, opNumber }, kept: record.data.sameAs, justNow: false } : null;
+  // Undoing the mark shown, or this record's own when none is: an undo answered while the clerk was on another patient is
+  // said once they are back, and never taken for the answer to an undo of a mark made since.
+  const undo = useUndoSame(sameAs?.marked.id ?? id);
+  const undoSaid = useRef<unknown>(null);
+  useEffect(() => {
+    if (undo.state.kind !== "done" || undoSaid.current === undo.state)
+      return;
+    undoSaid.current = undo.state;
+    undoneNow(undo.state.result);
+  }, [undo.state, undoneNow]);
   const visit: Fact = visits.data
     ? visitFact(visits.data, today)
     : { label: en.visits.lastHere, value: visits.isError ? en.visits.notChecked : en.visits.checking };
@@ -326,7 +340,7 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
                     <Button variant="link" className="self-start" onClick={() => onOpenMarked(foundAs)}>{en.samePerson.openMarked(foundAs.opNumber)}</Button>
                   </Alert>
                 )}
-                {sameAs && <SameAsNote marked={sameAs.marked} kept={sameAs.kept} justNow={sameAs.justNow} onUndone={undoneNow} />}
+                {sameAs && <SameAsNote marked={sameAs.marked} kept={sameAs.kept} justNow={sameAs.justNow} undo={undo} />}
                 {entered && (
                   <Alert variant="done">
                     <AlertTitle>{en.walkIn.entered(name ?? en.frontDesk.patient, entered.items.length)}</AlertTitle>
@@ -406,7 +420,7 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
         {/* While a visit waits for its answer, the only way on is Try again. */}
         {state.kind !== "sending" && state.kind !== "no_answer" && (
           <div className="flex flex-wrap gap-x-6 border-t border-secondary pt-2">
-            <Button variant="link" onClick={() => setMode("outside-tests")}>{en.frontDesk.outsideTests}</Button>
+            <Button variant="link" onClick={() => openMode("outside-tests")}>{en.frontDesk.outsideTests}</Button>
             {record.data && <Button variant="link" onClick={() => openMode("correct")}>{en.correct.link}</Button>}
             {record.data && !record.data.sameAs && <Button variant="link" onClick={() => openMode("same-person")}>{en.samePerson.link}</Button>}
             {here && <Button variant="link" onClick={() => openMode("leave")}>{en.leftUnseen.link}</Button>}

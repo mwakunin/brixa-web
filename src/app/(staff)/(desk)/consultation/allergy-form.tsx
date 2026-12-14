@@ -47,7 +47,7 @@ export function AllergyForm({ patientId, encounterId, allergy, onChange, onDone,
   saveRef: Ref<HTMLButtonElement>;
   /** Whether the main button is sending the patient on: it checked this form as it started, so nothing changes in it meanwhile. */
   running: boolean;
-  /** Why the patient was not sent on: this allergy is to be saved first. */
+  /** Why the patient was not sent on, or not marked as gone: this allergy is to be saved first. */
   first: string | null;
 }) {
   const queryClient = useQueryClient();

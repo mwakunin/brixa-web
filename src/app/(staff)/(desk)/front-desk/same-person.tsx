@@ -14,6 +14,7 @@ import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, unwrapReplayed } from "@/lib/api/repeat-safe";
+import { dropDraft, keepDraft, keptDraft } from "@/lib/kept-drafts";
 import { type FoundPatient, fullName, type PatientRecord } from "@/lib/patients";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
@@ -222,20 +223,18 @@ export function SamePerson({ record, chosen: first, onMarked, onBack }: {
 }
 
 /**
- * A record marked as the same person as another: just now, as Done, or as
- * found on opening it. The mark is undone here, with why, for two people
- * who are not one after all; the panel's main button opens the one kept.
+ * Undoing a mark (`POST /patients/{id}/same-person/undo`), with why: the
+ * record marked is one of its own again. Watched by the patient panel, not
+ * by the note that offers it, so an answer that came while the clerk was on
+ * another patient is said once on coming back, and never taken for the
+ * answer to an undo of a mark made since.
  */
-export function SameAsNote({ marked, kept, justNow, onUndone }: {
-  marked: RecordRef;
-  kept: RecordRef;
-  justNow: boolean;
-  onUndone: (record: PatientRecord) => void;
-}) {
+export function useUndoSame(markedId: string) {
   const queryClient = useQueryClient();
-  const main = useRef<HTMLButtonElement>(null);
-  const undo = useRepeatSafe<Undoing, PatientRecord>(undoAction(marked.id), async ({ key, body }, signal) => {
+  return useRepeatSafe<Undoing, PatientRecord>(undoAction(markedId), async ({ key, body }, signal) => {
     const { data: record, replayed } = await unwrapReplayed(api.POST("/patients/{id}/same-person/undo", { params: { path: { id: body.markedId } }, body: { reason: body.reason }, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
+    // The reason is sent, and done with: the form is not kept to open again.
+    dropDraft(undoAction(body.markedId));
     // The record as it is now, kept at once, then read again: one read while the answer was awaited may know more than it
     // does (marked again elsewhere). A read of it begun before the answer would bring the mark back, so it is stopped
     // first. One given again may be older than a read made since: it is not kept.
@@ -248,18 +247,38 @@ export function SameAsNote({ marked, kept, justNow, onUndone }: {
     void queryClient.invalidateQueries({ queryKey: searchesKey });
     return record;
   });
+}
+
+/**
+ * A record marked as the same person as another: just now, as Done, or as
+ * found on opening it. The mark is undone here, with why, for two people
+ * who are not one after all (`undo`, from `useUndoSame`: the panel watches
+ * it, and says its Done); the panel's main button opens the one kept. A
+ * reason typed and not sent is kept for the record while the clerk is taken
+ * to another; Keep the mark drops it.
+ */
+export function SameAsNote({ marked, kept, justNow, undo }: {
+  marked: RecordRef;
+  kept: RecordRef;
+  justNow: boolean;
+  undo: ReturnType<typeof useUndoSame>;
+}) {
+  const main = useRef<HTMLButtonElement>(null);
   const { state } = undo;
   const held = state.kind === "sending" || state.kind === "no_answer";
   const sent = sentBody<Undoing>(undoAction(marked.id));
-  const [asking, setAsking] = useState(sent !== null);
-  const [reason, setReason] = useState(sent?.reason ?? "");
+  const [left] = useState(() => keptDraft<string>(undoAction(marked.id)));
+  const [asking, setAsking] = useState(sent !== null || left !== null);
+  const [reason, setReason] = useState(sent?.reason ?? left ?? "");
   const [problem, setProblem] = useState<string | null>(null);
 
-  // Undone: the panel keeps the record as it is now, whichever press sent it.
+  // A reason typed and not sent is kept, for the form to open as it was left; put away, it is dropped.
   useEffect(() => {
-    if (state.kind === "done")
-      onUndone(state.result);
-  }, [state, onUndone]);
+    if (asking && reason !== "")
+      keepDraft(undoAction(marked.id), reason);
+    else
+      dropDraft(undoAction(marked.id));
+  }, [asking, reason, marked.id]);
 
   useEffect(() => {
     if (state.kind === "no_answer")

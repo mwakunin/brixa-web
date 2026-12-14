@@ -43,6 +43,7 @@ import {
   orderables,
   prescriptionBody,
   refusedMedicineFields,
+  sameNote,
   searchedNow,
   sendFor,
   sendLabel,
@@ -189,7 +190,8 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
   // An allergy typed, or sent and not answered yet, is saved before the patient goes: medicines are checked against those on record.
   const allergyAwaited = useAwaited(`allergy:${entry.patient.id}`);
   const allergySave = useRef<HTMLButtonElement>(null);
-  const [allergyFirst, setAllergyFirst] = useState(false);
+  // Asked to save the allergy first: before the patient is sent on, or before they are marked as gone.
+  const [allergyFirst, setAllergyFirst] = useState<"send" | "gone" | null>(null);
 
   const order = useRepeatSafe<OrderBody, Order>(`order:${encounterId}`, async ({ key, body }, signal) =>
     unwrap(api.POST("/encounters/{id}/orders", { params: { path: { id: encounterId } }, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Order>);
@@ -207,7 +209,8 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
   const sending = running || steps.some(state => state.kind === "sending");
   // While a step waits for its answer, what it sent is held as sent: the note, the tests and the medicines cannot change.
   // So while the patient is marked as gone: what was typed meanwhile would be lost with the visit.
-  const held = running || steps.some(state => waitingIn(state) !== null) || waitingIn(gone.state) !== null;
+  const goneWaiting = waitingIn(gone.state) !== null;
+  const held = running || steps.some(state => waitingIn(state) !== null) || goneWaiting;
   const problem = stepProblem(steps);
 
   // Opening the private records (board 11c): with why, from the foot while it is asked.
@@ -297,7 +300,29 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
   // The Done said already, so the press and the effect below say it once between them.
   const goneSaid = useRef<unknown>(null);
 
+  /** Asks for the allergy typed, or sent with no answer yet, to be saved first: medicines are checked against those on record. */
+  function allergyBefore(why: "send" | "gone"): boolean {
+    if (!draft.allergy || (!allergyAwaited && draft.allergy.allergen.trim().length === 0))
+      return false;
+    setAllergyFirst(why);
+    allergySave.current?.scrollIntoView({ block: "center" });
+    allergySave.current?.focus({ preventScroll: true });
+    return true;
+  }
+
   async function pressGone() {
+    // Once the visit is closed, neither an allergy nor a note's first save is taken on it: both are saved first. A mark
+    // waiting for its answer is sent again as it was, with nothing asked first.
+    if (!goneWaiting) {
+      if (allergyBefore("gone"))
+        return;
+      setAllergyFirst(null);
+      // Words typed are the API's to weigh: kept, they may say the patient was seen, and the mark is refused. Not saved,
+      // the gone foot says why, and nothing is marked. The note as it started from the complaint is not the doctor's.
+      const typed = mine ? !sameNote(note, draftFrom(mine, null)) : !sameNote(note, start) && hasWords(note);
+      if (typed && !progress.signed && (await saving.flush()) === null)
+        return;
+    }
     const ended = await gone.press({ encounterId });
     // Said from here too: the queue read since may drop the patient as the answer comes, and this panel with them.
     if (ended.kind === "done" && goneSaid.current !== ended) {
@@ -469,13 +494,9 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
   /** Sends the patient on, one step after another; a step done is shown as done and not done again. */
   async function press() {
     setCancelledNow(null);
-    if (draft.allergy && (allergyAwaited || draft.allergy.allergen.trim().length > 0)) {
-      setAllergyFirst(true);
-      allergySave.current?.scrollIntoView({ block: "center" });
-      allergySave.current?.focus({ preventScroll: true });
+    if (allergyBefore("send"))
       return;
-    }
-    setAllergyFirst(false);
+    setAllergyFirst(null);
     setMedicineProblems({});
     // A medicine the patient is allergic to asks for a reason before it is sent again.
     const lines = draft.medicines.map(line => (needsReason.has(line.drug.code) && line.allergyOverride === null ? { ...line, allergyOverride: "" } : line));
@@ -556,7 +577,7 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
   );
   const notePart = <NoteSection name={name} note={note} saving={saving.status} signedNow={progress.signed} held={held} signed={consultation.notes.filter(written => written.status === "signed" && written.kind === "consultation" && !written.enteredInError)} onChange={changeNote} />;
   // Keyed, so what is typed in their search boxes stays as the first result out moves them.
-  const diagnosesPart = <Diagnoses key="diagnoses" encounterId={encounterId} diagnoses={consultation.diagnoses} />;
+  const diagnosesPart = <Diagnoses key="diagnoses" encounterId={encounterId} diagnoses={consultation.diagnoses} held={goneWaiting} />;
   const testsPart = (
     <Tests
       key="tests"
@@ -621,7 +642,7 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
               {lastVisit ? <span>{lastVisit}</span> : <span className="text-secondary-foreground">{words.firstVisit}</span>}
               {/* Not while a cancel or an opening is asked: its foot, with any refusal, would be out of sight. */}
               <Button variant="quiet" disabled={running || cancelling !== null || glassing} onClick={() => setEarlier(true)}>{words.earlier.link}</Button>
-              {!draft.allergy && <Button variant="quiet" disabled={running} onClick={() => setDraft(known => ({ ...known, allergy: emptyAllergy }))}>{words.recordAllergy}</Button>}
+              {!draft.allergy && <Button variant="quiet" disabled={running || goneWaiting} onClick={() => setDraft(known => ({ ...known, allergy: emptyAllergy }))}>{words.recordAllergy}</Button>}
             </div>
             {triaged && <p className="text-sm text-muted-foreground">{words.takenAtTriage(clockTime(new Date("recordedAt" in triaged ? triaged.recordedAt : triaged.observedAt)), triaged.recordedBy.name)}</p>}
           </div>
@@ -673,11 +694,11 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
               onChange={update => setDraft(known => ({ ...known, allergy: known.allergy && { ...known.allergy, ...update } }))}
               onDone={() => {
                 setDraft(known => ({ ...known, allergy: null }));
-                setAllergyFirst(false);
+                setAllergyFirst(null);
               }}
               saveRef={allergySave}
-              running={running}
-              first={allergyFirst ? (allergyAwaited ? words.allergyTryFirst(name) : words.allergyFirst(name)) : null}
+              running={running || goneWaiting}
+              first={allergyFirst === "gone" ? (allergyAwaited ? words.allergyTryFirstGone(name) : words.allergyFirstGone(name)) : allergyFirst ? (allergyAwaited ? words.allergyTryFirst(name) : words.allergyFirst(name)) : null}
             />
           )}
           {back
@@ -805,7 +826,16 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
               </>
             )
           : asking
-          ? <GoneFoot name={name} gone={gone} onPress={() => void pressGone()} onBack={() => setAsking(false)} mainRef={main} />
+          ? (
+              <GoneFoot
+                name={name}
+                gone={gone}
+                onPress={() => void pressGone()}
+                onBack={() => setAsking(false)}
+                mainRef={main}
+                first={saving.status.kind === "unsaved" ? { title: words.noteNotSaved, why: saving.status.why } : null}
+              />
+            )
           : (
               <>
                 {cancelledNow && (
@@ -917,8 +947,10 @@ function NotePart({ label, value, disabled, onChange }: { label: string; value: 
  * The diagnoses, found by name with no codes shown (`GET /icd-codes?q=`).
  * One is recorded as soon as it is picked, as not confirmed yet; the first
  * is the main one. Each can then be confirmed, ruled out, or made the main one.
+ * Nothing is changed while `held`: the patient is being marked as gone, and
+ * the visit may be closed by the time a change lands.
  */
-function Diagnoses({ encounterId, diagnoses }: { encounterId: string; diagnoses: Diagnosis[] }) {
+function Diagnoses({ encounterId, diagnoses, held }: { encounterId: string; diagnoses: Diagnosis[]; held: boolean }) {
   const queryClient = useQueryClient();
   const [find, setFind] = useState("");
   const typed = useDebounced(find, 300);
@@ -967,7 +999,7 @@ function Diagnoses({ encounterId, diagnoses }: { encounterId: string; diagnoses:
         autoComplete="off"
         placeholder={words.findDiagnosisHint}
         value={find}
-        disabled={waiting !== null}
+        disabled={waiting !== null || held}
         onChange={event => setFind(event.target.value)}
         inputClassName="h-[52px]"
       />
@@ -977,21 +1009,22 @@ function Diagnoses({ encounterId, diagnoses }: { encounterId: string; diagnoses:
         <ul aria-label={words.diagnosesFound} className="flex flex-col gap-1">
           {shown.map(code => (
             <li key={code.code}>
-              <button type="button" disabled={add.state.kind === "sending" || (waiting !== null && waiting.body.code !== code.code)} onClick={() => void pick(code.code)} className="flex min-h-11 w-full items-center rounded-lg border border-border px-3.5 text-left hover:bg-muted disabled:opacity-60">
+              <button type="button" disabled={held || add.state.kind === "sending" || (waiting !== null && waiting.body.code !== code.code)} onClick={() => void pick(code.code)} className="flex min-h-11 w-full items-center rounded-lg border border-border px-3.5 text-left hover:bg-muted disabled:opacity-60">
                 {code.title}
               </button>
             </li>
           ))}
         </ul>
       )}
-      <WriteProblem state={add.state} tryAgain={waiting ? () => void pick(waiting.body.code) : null} />
-      {mainRowGone && <WriteProblem state={principal.state} tryAgain={changing ? () => void makeMain(changing.body.diagnosisId) : null} />}
+      <WriteProblem state={add.state} tryAgain={waiting && !held ? () => void pick(waiting.body.code) : null} />
+      {mainRowGone && <WriteProblem state={principal.state} tryAgain={changing && !held ? () => void makeMain(changing.body.diagnosisId) : null} />}
       {standing.map(diagnosis => (
         <DiagnosisRow
           key={diagnosis.id}
           diagnosis={diagnosis}
           main={mainFor === diagnosis.id ? principal.state : READY}
           mainHeld={principal.state.kind === "sending" || (changing !== null && changing.body.diagnosisId !== diagnosis.id)}
+          held={held}
           onMakeMain={() => void makeMain(diagnosis.id)}
           onChanged={changed => put(known => withDiagnosis(known, changed))}
         />
@@ -1001,12 +1034,14 @@ function Diagnoses({ encounterId, diagnoses }: { encounterId: string; diagnoses:
   );
 }
 
-function DiagnosisRow({ diagnosis, main, mainHeld, onMakeMain, onChanged }: {
+function DiagnosisRow({ diagnosis, main, mainHeld, held, onMakeMain, onChanged }: {
   diagnosis: Diagnosis;
   /** Where making this one the main one stands. */
   main: WriteState<unknown, unknown>;
   /** Whether a main change is being sent, or another row's waits for its answer. */
   mainHeld: boolean;
+  /** Whether every change waits: the patient is being marked as gone. */
+  held: boolean;
   onMakeMain: () => void;
   /** Shows the API's answer to a confirmation or a ruling out. */
   onChanged: (diagnosis: Diagnosis) => void;
@@ -1016,7 +1051,7 @@ function DiagnosisRow({ diagnosis, main, mainHeld, onMakeMain, onChanged }: {
     unwrap(api.POST("/diagnoses/{id}/confirm", { params: { path: { id } }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Diagnosis>);
   const end = useRepeatSafe<null, Diagnosis>(`rule-out:${id}`, async ({ key }, signal) =>
     unwrap(api.POST("/diagnoses/{id}/end", { params: { path: { id } }, body: { reason: "ruled_out" }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })) as Promise<Diagnosis>);
-  const busy = [confirm.state, end.state].some(state => state.kind === "sending");
+  const busy = held || [confirm.state, end.state].some(state => state.kind === "sending");
   // While making this one the main one waits for its answer, it is neither confirmed nor ruled out: its Try again stays
   // on the screen, and the answer, when it comes, is the diagnosis as the screen shows it.
   const mainWaits = waitingIn(main) !== null;

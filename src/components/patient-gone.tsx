@@ -40,14 +40,16 @@ export function useMarkGone(encounterId: string, entryId: string) {
 /**
  * The panel's foot while asking whether the patient has gone: call once
  * more, then mark them, or go back to them. While the mark waits for its
- * answer, the only way on is Try again.
+ * answer, the only way on is Try again. `first` is what the desk must save
+ * before the visit closes and could not, said with why.
  */
-export function GoneFoot({ name, gone, onPress, onBack, mainRef }: {
+export function GoneFoot({ name, gone, onPress, onBack, mainRef, first = null }: {
   name: string;
   gone: ReturnType<typeof useMarkGone>;
   onPress: () => void;
   onBack: () => void;
   mainRef: React.Ref<HTMLButtonElement>;
+  first?: { title: string; why: string } | null;
 }) {
   const { state } = gone;
   const waiting = state.kind === "sending" || state.kind === "no_answer";
@@ -63,6 +65,12 @@ export function GoneFoot({ name, gone, onPress, onBack, mainRef }: {
         <Alert variant="problem">
           <AlertTitle>{en.writes.noAnswerTitle}</AlertTitle>
           <AlertDescription>{en.writes.noAnswer}</AlertDescription>
+        </Alert>
+      )}
+      {first && (
+        <Alert variant="problem">
+          <AlertTitle>{first.title}</AlertTitle>
+          <AlertDescription>{first.why}</AlertDescription>
         </Alert>
       )}
       {state.kind === "refused" && (
