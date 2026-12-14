@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { mayBeThousands, tooManyDigits } from "./typed-number";
+import { asTyped, mayBeThousands, tooManyDigits } from "./typed-number";
 
 describe("a comma in a number as typed", () => {
   it("may be a thousand's before exactly three digits, whatever comes before it", () => {
@@ -20,5 +20,24 @@ describe("the digits of a number as typed", () => {
       expect([typed, tooManyDigits(typed)]).toEqual([typed, true]);
     for (const typed of ["123456789012345", "12345678.1234567", "-1,5", "0", ""])
       expect([typed, tooManyDigits(typed)]).toEqual([typed, false]);
+  });
+});
+
+describe("a number written as it would be typed", () => {
+  it("is in full, never an exponent, and reads back as the same number", () => {
+    const written = [1e-7, 1.5e-7, -2.25e-8, 1e21, 1.234e21, 0.1, 12.5, -3, 0].map(value => [value, asTyped(value)]);
+    expect(written).toEqual([
+      [1e-7, "0.0000001"],
+      [1.5e-7, "0.00000015"],
+      [-2.25e-8, "-0.0000000225"],
+      [1e21, "1000000000000000000000"],
+      [1.234e21, "1234000000000000000000"],
+      [0.1, "0.1"],
+      [12.5, "12.5"],
+      [-3, "-3"],
+      [0, "0"],
+    ]);
+    for (const [value, text] of written)
+      expect(Number(text)).toBe(value);
   });
 });

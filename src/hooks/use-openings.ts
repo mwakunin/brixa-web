@@ -1,6 +1,6 @@
 "use client";
 
-import type { QueryClient } from "@tanstack/react-query";
+import type { Query, QueryClient } from "@tanstack/react-query";
 
 import { useSyncExternalStore } from "react";
 
@@ -32,6 +32,8 @@ const absentFrom = new Map<string, number>();
 const begun = new WeakMap<object, number>();
 /** The visits read again for an opening their read came after, by visit and opening: each once. */
 const readAgainFor = new Set<string>();
+/** Of those, the ones whose second after the end is still to come. */
+const readAgainSoon = new Set<string>();
 
 /**
  * When `open` ends, by the API's time at `now`: when the API said, or sooner
@@ -216,20 +218,25 @@ export function readAnswered(queryClient: QueryClient, read: Answer, since: numb
  * A read of the visit came after the opening it gave had ended, so it is not
  * shown: a second after the end, when the API has ended it too, the visit is
  * forgotten while it holds that read, and read again if a screen shows it.
- * Once for each opening; one kept ends as any kept does.
+ * Once for each opening, used up only by a read forgotten: when none holds
+ * it by then (its answer was put aside), the next that gives the opening is
+ * read again in its turn. One kept ends as any kept does.
  */
 function readAgain(encounterId: string, open: GlassOpen) {
   const once = `${encounterId} ${open.expiresAt}`;
-  if (readAgainFor.has(once))
+  if (readAgainFor.has(once) || readAgainSoon.has(once))
     return;
-  readAgainFor.add(once);
+  readAgainSoon.add(once);
   const now = apiNow();
   const at = nextLapse([open], now) ?? now.getTime();
+  const holds = (query: Query) => query.queryKey[0] === "encounters" && query.queryKey[1] === encounterId && query.queryKey[2] === "consultation"
+    && (query.state.data as Read | undefined)?.breakGlass?.expiresAt === open.expiresAt;
   setTimeout(() => {
-    void client?.resetQueries({
-      predicate: query => query.queryKey[0] === "encounters" && query.queryKey[1] === encounterId && query.queryKey[2] === "consultation"
-        && (query.state.data as Read | undefined)?.breakGlass?.expiresAt === open.expiresAt,
-    });
+    readAgainSoon.delete(once);
+    if (!client || client.getQueriesData({ predicate: holds }).length === 0)
+      return;
+    readAgainFor.add(once);
+    void client.resetQueries({ predicate: holds });
   }, Math.max(0, at - now.getTime()));
 }
 

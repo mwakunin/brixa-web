@@ -1,9 +1,12 @@
 import type { paths } from "@/lib/api/schema";
 import type { EnterBody, LabResult, Specimen, SpecimenTest, Typed } from "@/lib/lab";
+import type { ResultDraft } from "@/lib/lab-press";
 import type { ReasonPick, ReasonProblem } from "@/lib/reasons";
 
 import { valuesBody } from "@/lib/lab";
-import { reasonLine, reasonProblem } from "@/lib/reasons";
+import { emptyResultDraft, RANK } from "@/lib/lab-press";
+import { NO_REASON, reasonLine, reasonProblem } from "@/lib/reasons";
+import { asTyped } from "@/lib/typed-number";
 import { en } from "@/strings/en";
 
 const words = en.lab.correction;
@@ -55,9 +58,53 @@ export function correctable(specimen: Opened): { test: SpecimenTest; result: Lab
   });
 }
 
-/** A result's values as typed, to correct from: the form starts as it was sent. */
+/** A result's values as typed, to correct from: the form starts as it was sent, each number in full. */
 export const asSent = (result: LabResult): Typed =>
-  Object.fromEntries(result.values.map(value => [value.analyteId, String(value.value)]));
+  Object.fromEntries(result.values.map(value => [value.analyteId, typeof value.value === "number" ? asTyped(value.value) : value.value]));
+
+/** What is chosen and typed to correct one specimen's results, kept by the desk while the lab works on others. */
+export interface CorrectDraft {
+  /** The test being corrected, by order item: one at a time. None until one is chosen. */
+  test: string | null;
+  why: ReasonPick<CorrectionReason>;
+  /** The values typed, the release's reason and who was told, as for a first result (`lib/lab-press.ts`). */
+  result: ResultDraft;
+  /** The result as read when the draft began: one read further on overtakes it, until this desk enters one of its own. */
+  from: Pick<LabResult, "version" | "status"> | null;
+}
+
+export const emptyCorrectDraft: CorrectDraft = { test: null, why: NO_REASON, result: emptyResultDraft, from: null };
+
+/** The draft for a test chosen: its values as sent, to correct from. */
+export const begun = (test: SpecimenTest, result: LabResult): CorrectDraft => ({
+  test: test.orderItemId,
+  why: NO_REASON,
+  result: { ...emptyResultDraft, typed: asSent(result) },
+  from: { version: result.version, status: result.status },
+});
+
+/**
+ * The draft to correct the chosen test from, as the specimen is read now:
+ * begun from its result when the draft was for another test, and begun
+ * again when the result it began from, or what this desk entered for it
+ * since, has been overtaken: corrected again or verified by someone else,
+ * so it is never shown as it was. A read from before what this desk entered overtakes nothing, and a
+ * press waiting for its answer keeps its draft. Begun again, it keeps what the last press here was
+ * refused: one a later press put away stays away, and one said stays said.
+ */
+export function draftFor(draft: CorrectDraft, chosen: { test: SpecimenTest; result: LabResult } | null, waits: boolean): CorrectDraft {
+  if (!chosen)
+    return draft;
+  if (draft.test !== chosen.test.orderItemId)
+    return begun(chosen.test, chosen.result);
+  const known = draft.result.results[chosen.test.orderItemId] ?? draft.from;
+  const read = chosen.result;
+  const overtaken = known !== undefined && (read.version > known.version || (read.version === known.version && RANK[read.status] > RANK[known.status]));
+  if (!overtaken || waits || draft.result.pressing)
+    return draft;
+  const again = begun(chosen.test, read);
+  return { ...again, result: { ...again.result, refused: draft.result.refused } };
+}
 
 /**
  * The specimen as the result's press sees it (`lib/lab-press.ts`): the one

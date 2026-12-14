@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { type FoundPatient, foundLine, fullName, opNumberOf, type PatientRecord, recordFacts } from "./patients";
+import { ApiError } from "./api/refusal";
+import { type FoundPatient, foundLine, fullName, keptRecordOf, opNumberOf, type PatientRecord, recordFacts } from "./patients";
 
 const today = "2026-11-22";
 
@@ -62,6 +63,10 @@ describe("a found patient's line", () => {
     expect(foundLine({ ...found, opNumber: null, sex: null, dateOfBirth: "2026-03-10", phone: null, idDocument: null }, today)).toEqual(["Sex not known", "8 months", "no phone", "no ID"]);
   });
 
+  it("says an age worked out from an estimate is about that", () => {
+    expect(foundLine({ ...found, dobIsEstimated: true }, today)).toContain("about 29 years");
+  });
+
   it("names a document other than a national ID", () => {
     expect(foundLine({ ...found, idDocument: { type: "birth_certificate", value: "BC-2201" } }, today)).toContain("Birth certificate BC-2201");
   });
@@ -88,6 +93,19 @@ describe("a record's facts", () => {
     expect(facts).toContainEqual({ label: "Text reminders", value: "Not asked yet" });
   });
 
+  it("say the age is about that when the birth date is estimated, and where they live when they said", () => {
+    const facts = recordFacts({ ...record, dobIsEstimated: true, residence: "Mlimani village, near the church" }, today, lastHere);
+
+    expect(facts.slice(0, 2)).toEqual([
+      { label: "Sex and age", value: "Female, about 29 years" },
+      { label: "Born", value: "Not known: the age was given" },
+    ]);
+    expect(facts.slice(3, 5)).toEqual([
+      { label: "National ID", value: "31204567" },
+      { label: "Lives in", value: "Mlimani village, near the church" },
+    ]);
+  });
+
   it("list every document held", () => {
     const facts = recordFacts({ ...record, identifiers: [...record.identifiers, { type: "sha_number", value: "SHA-77", addedAt: record.registeredAt }] }, today, lastHere);
 
@@ -95,6 +113,20 @@ describe("a record's facts", () => {
       { label: "National ID", value: "31204567" },
       { label: "SHA number", value: "SHA-77" },
     ]);
+  });
+});
+
+describe("the record kept, when a record marked as the same person was used", () => {
+  const refused = (code: string, fields: Record<string, unknown>) => new ApiError({ kind: "refused", code, message: "This record is marked as the same person as OP-000412: use that record", fields }, 409);
+
+  it("is named by the refusal", () => {
+    expect(keptRecordOf(refused("same_person", { keptPatient: { id: "p-9", opNumber: "OP-000412" } }))).toEqual({ id: "p-9", opNumber: "OP-000412" });
+  });
+
+  it("is none for any other refusal or failure", () => {
+    expect(keptRecordOf(refused("visit_open", { keptPatient: { id: "p-9", opNumber: null } }))).toBeNull();
+    expect(keptRecordOf(refused("same_person", {}))).toBeNull();
+    expect(keptRecordOf(new TypeError("Failed to fetch"))).toBeNull();
   });
 });
 

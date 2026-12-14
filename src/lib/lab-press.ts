@@ -22,6 +22,7 @@ import { apiNow, apiTime } from "@/lib/api/clock";
 import { ApiError } from "@/lib/api/refusal";
 import { clockTime } from "@/lib/dates";
 import { type Acted, type CheckGroup, emptyTold, type EnterBody, type LabResult, type Reason, reasonText, type Specimen, type SpecimenTest, testsTyped, type Told, toldBody, type ToldDraft, type ToldField, type Typed, valuesBody, withDay } from "@/lib/lab";
+import { asTyped } from "@/lib/typed-number";
 import { en } from "@/strings/en";
 
 const words = en.lab;
@@ -197,7 +198,8 @@ export const emptyResultDraft: ResultDraft = {
 /** The steps of a specimen's results sent and not answered yet. */
 export interface ResultWaiting { enter: EnterSent | null; release: ReleaseSent | null }
 
-const RANK = { entered: 0, released: 1, verified: 2, superseded: 3 } as const;
+/** How far a result has gone: entered, then released, then verified; superseded by a correction last. */
+export const RANK = { entered: 0, released: 1, verified: 2, superseded: 3 } as const;
 
 /** Where a specimen's results stand: what is open, typed, to release, asked about, waiting and finished. */
 export function resultWork(specimen: Specimen, draft: ResultDraft, waiting: ResultWaiting) {
@@ -236,7 +238,7 @@ export function resultWork(specimen: Specimen, draft: ResultDraft, waiting: Resu
 
 /** The values to show for a test sent with no answer yet: as they were sent, whatever else is typed. */
 export function typedAsSent(body: EnterBody): Typed {
-  return Object.fromEntries(body.values.map(value => [value.analyteId, String(value.value)]));
+  return Object.fromEntries(body.values.map(value => [value.analyteId, typeof value.value === "number" ? asTyped(value.value) : value.value]));
 }
 
 export function resultProblems(work: ReturnType<typeof resultWork>, draft: ResultDraft, intent: "release" | "save"): Problems {

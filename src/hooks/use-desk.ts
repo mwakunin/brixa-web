@@ -13,9 +13,11 @@ import { unwrap } from "@/lib/api/refusal";
  */
 
 type Appointment = paths["/appointments"]["get"]["responses"][200]["content"]["application/json"]["appointments"][number];
+type OpenVisit = paths["/encounters/open"]["get"]["responses"][200]["content"]["application/json"]["visits"][number];
 
 export const servicePointsKey = ["service-points"] as const;
 export const appointmentsKey = (date: string) => ["appointments", date] as const;
+export const openVisitsKey = ["encounters", "open"] as const;
 
 /** Triage and the clinics, each with how many are waiting there now (`GET /service-points`). */
 export function useServicePoints() {
@@ -43,6 +45,32 @@ export function useAppointments(date: string) {
           return all;
       }
     },
+  });
+}
+
+/** How many open visits the API lists at once. */
+const OPEN_VISITS_PAGE = 200;
+
+/**
+ * The visits still open, from any day, oldest first (`GET /encounters/open`):
+ * the front desk's list at closing (board 12d). Audited, as a list of
+ * patients is, so read when the list is opened and after it is acted on,
+ * never because the window was looked at. Read page by page until all are in.
+ */
+export function useOpenVisits() {
+  return useQuery({
+    queryKey: openVisitsKey,
+    queryFn: async () => {
+      const all: OpenVisit[] = [];
+      for (;;) {
+        const page = await unwrap(api.GET("/encounters/open", { params: { query: { offset: all.length } } }));
+        all.push(...page.visits);
+        if (page.visits.length < OPEN_VISITS_PAGE)
+          return all;
+      }
+    },
+    refetchOnMount: "always",
+    refetchOnWindowFocus: false,
   });
 }
 

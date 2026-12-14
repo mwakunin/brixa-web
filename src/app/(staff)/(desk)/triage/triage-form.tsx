@@ -5,11 +5,12 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import type { paths } from "@/lib/api/schema";
 
+import { type Gone, goneAction, GoneFoot, useMarkGone } from "@/components/patient-gone";
 import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useBusinessDate } from "@/hooks/use-business-date";
-import { useRepeatSafe } from "@/hooks/use-repeat-safe";
+import { hasAction, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { useAllergies } from "@/hooks/use-triage";
 import { api } from "@/lib/api/client";
 import { ApiError, failureText, unwrap } from "@/lib/api/refusal";
@@ -68,14 +69,18 @@ export interface Sent {
  * Repeat-safe: with no answer, what was sent is held and the only way on is
  * Try again. A refusal is shown in the API's words beside the button, and
  * one that names a field shows there, in ours; what was typed is kept.
+ *
+ * A patient called in who does not come is marked as having left from the
+ * foot ("Patient has gone"), after one more call (board 12c).
  */
-export function TriageForm({ entry, clinics, clinicsRead, draft, setDraft, onSent }: {
+export function TriageForm({ entry, clinics, clinicsRead, draft, setDraft, onSent, onGone }: {
   entry: QueueEntry;
   clinics: ServicePoint[];
   clinicsRead: boolean;
   draft: TriageDraft;
   setDraft: (update: (known: TriageDraft) => TriageDraft) => void;
   onSent: (sent: Sent) => void;
+  onGone: (gone: Gone) => void;
 }) {
   const name = entry.patient.name;
   const allergies = useAllergies(entry.patient.id);
@@ -87,6 +92,12 @@ export function TriageForm({ entry, clinics, clinicsRead, draft, setDraft, onSen
     unwrap(api.POST("/queue-entries/{id}/triage", { params: { path: { id: entry.entryId } }, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
   const { state } = triage;
   const waiting = waitingIn(state);
+  const gone = useMarkGone(entry.encounterId, entry.entryId);
+  // The form is held while either press waits for its answer: what is typed meanwhile would go unsent, and once the
+  // patient is marked as gone, be lost with the form.
+  const held = waiting !== null || waitingIn(gone.state) !== null;
+  // Asking whether the patient has gone; asked already, and waiting for its answer, when shown again.
+  const [asking, setAsking] = useState(() => hasAction(goneAction(entry.encounterId, entry.entryId)));
   // A refusal shows at its fields whichever form pressed: it may have come while the nurse was with another patient, before
   // this form was shown again (the first state), or after, while it was being sent (a later one).
   const [problems, setProblems] = useState<TriageProblems>(() => refusedFields(state));
@@ -97,11 +108,17 @@ export function TriageForm({ entry, clinics, clinicsRead, draft, setDraft, onSen
       setProblems(refusedFields(state));
   }
 
-  // The button that pressed may be gone once an answer comes: the main one takes the keyboard's place.
+  // The button that pressed may be gone once an answer comes, or the foot changed: the main one takes the keyboard's place.
   useEffect(() => {
     if (state.kind === "no_answer")
       main.current?.focus();
   }, [state.kind]);
+  const askedOnce = useRef(asking);
+  useEffect(() => {
+    if (asking !== askedOnce.current)
+      main.current?.focus();
+    askedOnce.current = asking;
+  }, [asking]);
 
   // What must be put right is brought into view, and the keyboard taken there, so a screen reader reads the first problem with
   // its field: an input, or the first choice of a group, each of which says it.
@@ -138,6 +155,27 @@ export function TriageForm({ entry, clinics, clinicsRead, draft, setDraft, onSen
     }
   }
 
+  // The Done said already, so the press and the effect below say it once between them.
+  const goneSaid = useRef<unknown>(null);
+
+  async function pressGone() {
+    const ended = await gone.press({ encounterId: entry.encounterId });
+    // Said from here too: the queue read since may drop the patient as the answer comes, and this form with them.
+    if (ended.kind === "done" && goneSaid.current !== ended) {
+      goneSaid.current = ended;
+      onGone({ entryId: entry.entryId, name, left: ended.result });
+    }
+  }
+
+  // The mark's Done, whichever press sent it: one answered while another patient was shown is said once this one is shown
+  // again, never offered as a mark to make.
+  useEffect(() => {
+    if (gone.state.kind !== "done" || goneSaid.current === gone.state)
+      return;
+    goneSaid.current = gone.state;
+    onGone({ entryId: entry.entryId, name, left: gone.state.result });
+  }, [gone.state, entry.entryId, name, onGone]);
+
   const mainLabel = state.kind === "sending"
     ? words.saving
     : state.kind === "no_answer"
@@ -153,7 +191,7 @@ export function TriageForm({ entry, clinics, clinicsRead, draft, setDraft, onSen
         </span>
       </div>
       <div ref={form} className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-5">
-        <fieldset disabled={waiting !== null} className="flex min-w-0 max-w-[1100px] flex-col gap-6">
+        <fieldset disabled={held} className="flex min-w-0 max-w-[1100px] flex-col gap-6">
           <TextField
             label={words.complaint(name)}
             hint={words.complaintHint}
@@ -235,7 +273,11 @@ export function TriageForm({ entry, clinics, clinicsRead, draft, setDraft, onSen
         </fieldset>
       </div>
       <div className="flex flex-none flex-col gap-2 border-t border-border bg-card px-6 py-3.5 shadow-[0_-6px_16px_rgba(15,23,42,0.06)]">
-        {state.kind === "no_answer" && (
+        {asking
+          ? <GoneFoot name={name} gone={gone} onPress={() => void pressGone()} onBack={() => setAsking(false)} mainRef={main} />
+          : (
+              <>
+                {state.kind === "no_answer" && (
           <Alert variant="problem">
             <AlertTitle>{en.writes.noAnswerTitle}</AlertTitle>
             <AlertDescription>{en.writes.noAnswer}</AlertDescription>
@@ -247,12 +289,18 @@ export function TriageForm({ entry, clinics, clinicsRead, draft, setDraft, onSen
             <AlertDescription>{failureText(state.error)}</AlertDescription>
           </Alert>
         )}
-        <Button ref={main} disabled={state.kind === "sending"} onClick={() => void press()}>{mainLabel}</Button>
+        <div className="flex flex-wrap gap-3">
+          <Button ref={main} className="flex-[999_1_300px]" disabled={state.kind === "sending"} onClick={() => void press()}>{mainLabel}</Button>
+          {/* While the triage waits for its answer, the only way on is Try again. */}
+          {waiting === null && <Button variant="quiet" className="min-h-14 flex-[1_1_200px]" onClick={() => setAsking(true)}>{en.leftUnseen.gone}</Button>}
+        </div>
         <p className="text-sm text-muted-foreground">
           {state.kind === "refused"
             ? words.kept
             : chosenClinic && draft.priority ? words.joins(name, chosenClinic.name, words.priorityAs[draft.priority]) : null}
         </p>
+              </>
+            )}
       </div>
     </section>
   );

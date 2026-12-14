@@ -2,10 +2,9 @@
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
-import type { CorrectionProblems, CorrectionReason, Found, Opened } from "@/lib/correction";
+import type { CorrectDraft, CorrectionProblems, Found, Opened } from "@/lib/correction";
 import type { Acted, AnalyteToGive, LabResult, SpecimenTest } from "@/lib/lab";
 import type { EnterSent, LabDone, Problems, ReleaseSent, ResultDraft } from "@/lib/lab-press";
-import type { ReasonPick } from "@/lib/reasons";
 
 import { Foot, HowItWorks, PatientHead, Pressed, Shell, showFirstProblem, Work } from "@/components/desk-panel";
 import { ResultValues } from "@/components/lab-result";
@@ -17,10 +16,9 @@ import { useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
-import { asSent, CORRECTION_NOTE_MAX, correctable, correcting, correctionLine, correctionProblems, correctionReasons, reviewWords, tellWords } from "@/lib/correction";
+import { begun, CORRECTION_NOTE_MAX, correctable, correcting, correctionLine, correctionProblems, correctionReasons, draftFor, emptyCorrectDraft, reviewWords, tellWords } from "@/lib/correction";
 import { rangeWords } from "@/lib/lab";
-import { emptyResultDraft, pressOutcome, pressResults, resultProblems, resultWork, typedAsSent } from "@/lib/lab-press";
-import { NO_REASON } from "@/lib/reasons";
+import { pressOutcome, pressResults, resultProblems, resultWork, typedAsSent } from "@/lib/lab-press";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
@@ -33,20 +31,6 @@ const said = en.lab.correction;
 /** The repeat-safe actions of a specimen's correction: kept apart from its results' first entry and release. */
 export const correctAction = (specimenId: string) => `correct:${specimenId}`;
 export const correctReleaseAction = (specimenId: string) => `correct-release:${specimenId}`;
-
-/** What is chosen and typed to correct one specimen's results, kept by the desk while the lab works on others. */
-export interface CorrectDraft {
-  /** The test being corrected, by order item: one at a time. None until one is chosen. */
-  test: string | null;
-  why: ReasonPick<CorrectionReason>;
-  /** The values typed, the release's reason and who was told, as for a first result (`lib/lab-press.ts`). */
-  result: ResultDraft;
-}
-
-export const emptyCorrectDraft: CorrectDraft = { test: null, why: NO_REASON, result: emptyResultDraft };
-
-/** The draft for a test chosen: its values as sent, to correct from. */
-const begun = (test: SpecimenTest, result: LabResult): CorrectDraft => ({ test: test.orderItemId, why: NO_REASON, result: { ...emptyResultDraft, typed: asSent(result) } });
 
 /**
  * A finished result corrected (board 10): the specimen found is opened
@@ -126,9 +110,9 @@ function Correcting({ specimen, reading, failure, draft, setDraft, did, onPress,
   // One test opens straight; of several, the one chosen, or the one sent with no answer yet.
   const item = waiting.enter?.body.orderItemId ?? draft.test ?? (tests.length === 1 ? tests[0].test.orderItemId : null);
   const chosen = tests.find(({ test }) => test.orderItemId === item) ?? null;
-  const now = chosen && draft.test !== chosen.test.orderItemId ? begun(chosen.test, chosen.result) : draft;
-  const change = (update: (known: CorrectDraft) => CorrectDraft) =>
-    setDraft(known => update(chosen && known.test !== chosen.test.orderItemId ? begun(chosen.test, chosen.result) : known));
+  const waits = waiting.enter !== null || waiting.release !== null;
+  const now = draftFor(draft, chosen, waits);
+  const change = (update: (known: CorrectDraft) => CorrectDraft) => setDraft(known => update(draftFor(known, chosen, waits)));
   const changeResult = (update: (known: ResultDraft) => ResultDraft) => change(known => ({ ...known, result: update(known.result) }));
   const view = chosen && correcting(specimen, chosen.test);
   const state = view && resultWork(view, now.result, waiting);

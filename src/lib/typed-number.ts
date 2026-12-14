@@ -19,3 +19,23 @@ const DIGITS_KEPT = 15;
 export function tooManyDigits(typed: string): boolean {
   return typed.replace(/\D/g, "").length > DIGITS_KEPT;
 }
+
+/**
+ * A number as it would be typed: in full, never as an exponent ("1e-7" is
+ * "0.0000001"), so a value sent before can be typed again from it. One with
+ * more digits than are kept is still asked for again when sent.
+ */
+export function asTyped(value: number): string {
+  const text = String(value);
+  const exponent = /^(-?)(\d)(?:\.(\d+))?e([+-]\d+)$/.exec(text);
+  if (!exponent)
+    return text;
+  const [, sign, lead, rest = "", power] = exponent;
+  const digits = lead + rest;
+  const point = 1 + Number(power);
+  if (point <= 0)
+    return `${sign}0.${"0".repeat(-point)}${digits}`;
+  if (point >= digits.length)
+    return `${sign}${digits}${"0".repeat(point - digits.length)}`;
+  return `${sign}${digits.slice(0, point)}.${digits.slice(point)}`;
+}

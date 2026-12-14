@@ -99,6 +99,8 @@ function fieldsOf(change: Partial<RegistrationDraft>): Field[] {
     idType: ["idNumber"],
     idNumber: ["idNumber"],
     noId: ["idNumber"],
+    residence: ["residence"],
+    paperNumber: ["paperNumber"],
     guardians: [],
   };
   return (Object.keys(change) as (keyof RegistrationDraft)[]).flatMap(key => touched[key]);
@@ -127,6 +129,7 @@ export function RegisterPatient({ draft, onDraft, onBack, onRegistered, onOpen }
   const [refused, setRefused] = useState<string | null>(null);
   const [told, setDuplicate] = useState<DuplicateCheck | null>(null);
   const [otherId, setOtherId] = useState(draft.idType !== "national_id");
+  const [onPaper, setOnPaper] = useState(draft.paperNumber !== "");
   // Bumped each time problems are found, to bring the first into view: some fields sit below the fold.
   const [checked, setChecked] = useState(0);
   const body = useRef<HTMLFieldSetElement>(null);
@@ -182,6 +185,13 @@ export function RegisterPatient({ draft, onDraft, onBack, onRegistered, onOpen }
       return;
     }
     const refusal = ended.error instanceof ApiError ? ended.error.refusal : null;
+    // Another patient was registered with this PO number: said at the number, in the API's words.
+    if (refusal?.kind === "refused" && refusal.code === "paper_number_taken") {
+      setProblems({ paperNumber: refusal.message });
+      setRefused(words.checkFields);
+      setChecked(times => times + 1);
+      return;
+    }
     if (refusal?.kind === "invalid") {
       const found = refusal.issues.map(issue => fieldProblem(issue.path, draft)).filter(found => found !== null);
       setProblems(Object.fromEntries(found.map(({ field, problem }) => [field, problem])));
@@ -254,6 +264,32 @@ export function RegisterPatient({ draft, onDraft, onBack, onRegistered, onOpen }
     );
   }
 
+  // A number from the paper series, given in a blackout, stays with the patient, named or not.
+  const paper = onPaper
+    ? (
+        <TextField
+          label={words.paperNumber}
+          hint={words.onPaperHelp}
+          autoComplete="off"
+          autoFocus={draft.paperNumber === ""}
+          maxLength={LIMITS.paperNumber}
+          value={draft.paperNumber}
+          onChange={event => change({ paperNumber: event.target.value })}
+          problem={problems.paperNumber}
+          inputClassName="w-[280px]"
+        />
+      )
+    : (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg bg-muted px-3.5 py-1">
+          <span>
+            <strong>{words.onPaper}</strong>
+            {" "}
+            {words.onPaperHelp}
+          </span>
+          <Button variant="link" onClick={() => setOnPaper(true)}>{words.enterPaperNumber}</Button>
+        </div>
+      );
+
   return (
     <main className="flex min-h-0 w-full flex-1 gap-5 px-6 py-4">
       <section aria-labelledby="register-title" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
@@ -269,6 +305,7 @@ export function RegisterPatient({ draft, onDraft, onBack, onRegistered, onOpen }
                   <p className="text-secondary-foreground">{words.unidentifiedHelp}</p>
                   <SexChoice value={draft.sex} notKnown onChange={sex => change({ sex })} problem={problems.sex} />
                   <TextField label={words.ageUnidentified} inputMode="numeric" value={draft.age} onChange={event => change({ age: event.target.value })} problem={problems.age} className="w-[200px]" />
+                  {paper}
                 </>
               )
             : (
@@ -315,7 +352,23 @@ export function RegisterPatient({ draft, onDraft, onBack, onRegistered, onOpen }
                       </div>
                     </div>
                   </div>
+                  <TextField
+                    label={(
+                      <>
+                        {words.residence}
+                        {" "}
+                        <span className="font-normal text-muted-foreground">{words.ifTheySay}</span>
+                      </>
+                    )}
+                    hint={words.residenceHint}
+                    autoComplete="off"
+                    maxLength={LIMITS.residence}
+                    value={draft.residence}
+                    onChange={event => change({ residence: event.target.value })}
+                    problem={problems.residence}
+                  />
                   <Guardians guardians={draft.guardians} problems={problems} change={change} changeGuardian={changeGuardian} />
+                  {paper}
                 </>
               )}
         </fieldset>
@@ -358,7 +411,7 @@ export function RegisterPatient({ draft, onDraft, onBack, onRegistered, onOpen }
 }
 
 /** A choice pressed like a button: Female, Male, Intersex, and for an unidentified patient, Not known. */
-function SexChoice({ value, notKnown = false, onChange, problem }: { value: RegistrationDraft["sex"]; notKnown?: boolean; onChange: (sex: RegistrationDraft["sex"]) => void; problem?: string }) {
+export function SexChoice({ value, notKnown = false, onChange, problem }: { value: RegistrationDraft["sex"]; notKnown?: boolean; onChange: (sex: RegistrationDraft["sex"]) => void; problem?: string }) {
   const id = useId();
   const options: { sex: RegistrationDraft["sex"]; label: string }[] = [
     ...SEXES.map(sex => ({ sex, label: en.patients.sex[sex] })),
@@ -395,7 +448,9 @@ function SexChoice({ value, notKnown = false, onChange, problem }: { value: Regi
  * inputs line up along their bottoms, so their problems are said below them
  * both.
  */
-function BirthAndAge({ draft, change, problems }: { draft: RegistrationDraft; change: (patch: Partial<RegistrationDraft>) => void; problems: Problems }) {
+type BirthParts = Pick<RegistrationDraft, "day" | "month" | "year" | "age">;
+
+export function BirthAndAge({ draft, change, problems }: { draft: BirthParts; change: (patch: Partial<BirthParts>) => void; problems: { dateOfBirth?: string; age?: string } }) {
   const id = useId();
   const small = (label: string) => <span className="text-sm font-normal text-secondary-foreground">{label}</span>;
   // No length limit on the date's parts or the age: a number cut short is another number, and a valid one.
@@ -468,7 +523,7 @@ function Guardians({ guardians, problems, change, changeGuardian }: {
   );
 }
 
-function Tick({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
+export function Tick({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
   return (
     <label className="flex min-h-11 items-center gap-2.5">
       <input type="checkbox" checked={checked} onChange={event => onChange(event.target.checked)} className="size-[22px] accent-selected" />

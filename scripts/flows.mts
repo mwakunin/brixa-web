@@ -36,7 +36,7 @@
  *
  * Exits 1 if any step of any flow fails, naming the flow and the step.
  */
-import type { APIRequestContext, APIResponse, Browser, BrowserContext, Locator, Page, Request as PageRequest, Route } from "playwright-core";
+import type { APIRequestContext, APIResponse, Browser, BrowserContext, Locator, Page, Request as PageRequest, Response as PageResponse, Route } from "playwright-core";
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
@@ -166,6 +166,54 @@ async function within<T>(what: string, waited: Promise<T>, ms = 30_000): Promise
   finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * The next GET from `on` that `call` matches is answered as the API has it now, but held back from the page until
+ * `give` is called: a read under way while the page writes, bringing what was true before the write. `answered` waits
+ * until the API has answered the read, for the write to come after it; `give` gives the answer to the page, waits until
+ * the page has had it, and stops holding.
+ */
+async function holdRead(on: Page, call: (url: URL) => boolean): Promise<{ answered: () => Promise<void>; give: () => Promise<void> }> {
+  let give!: () => void;
+  const given = new Promise<void>((resolve) => {
+    give = resolve;
+  });
+  let fetched!: () => void;
+  const answered = new Promise<void>((resolve) => {
+    fetched = resolve;
+  });
+  let ended: Promise<void> | null = null;
+  await on.route(call, async (route) => {
+    if (ended || route.request().method() !== "GET")
+      return route.fallback();
+    const held = route.request();
+    ended = new Promise<void>((resolve) => {
+      const done = (request: PageRequest) => {
+        if (request === held)
+          resolve();
+      };
+      on.on("requestfinished", done);
+      on.on("requestfailed", done);
+    });
+    const answer = await route.fetch();
+    fetched();
+    await given;
+    // The page may have stopped waiting for it.
+    await route.fulfill({ response: answer }).catch(() => undefined);
+  });
+  return {
+    answered: () => within("the read held, answered by the API", answered),
+    give: async () => {
+      if (!ended)
+        throw new Error("the read to hold was never sent");
+      give();
+      await within("the read held, given to the page", ended);
+      await on.unroute(call);
+      // Long enough for the page to act on what it was given.
+      await on.waitForTimeout(300);
+    },
+  };
 }
 
 /** The newest link to `linkPath` emailed to `to` since `since`, from the development API's mail folder. */
@@ -684,7 +732,7 @@ const resetFlow: Flow = {
 
 const frontDeskFlow: Flow = {
   name: "front-desk",
-  about: "the clerk finds a patient, starts their visit through a dropped answer, sends them on as an emergency, enters an outside request's tests, and checks in a booking",
+  about: "the clerk finds a patient, starts their visit through a dropped answer, sends them on as an emergency, keeps an outside request typed while another patient is open, enters an outside request's tests, checks in a booking, and is led from a record registered twice to the one kept, whether it was read before the mark or after",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -697,6 +745,7 @@ const frontDeskFlow: Flow = {
     let facilityId = "";
     let patientId = "";
     let bookedId = "";
+    let markedBookingId = "";
     let readsBeforeRetry = 0;
 
     const visitsOf = async (id: string) => (await (await context.request.get(`${API_URL}/encounters?patientId=${id}`, { headers: { "x-facility-id": facilityId } })).json() as { encounters: { id: string; kind: string; status: string }[] }).encounters;
@@ -857,6 +906,18 @@ const frontDeskFlow: Flow = {
       expect("writes sent meanwhile", writes.slice(sent), []);
     });
 
+    await step("an outside request typed and not sent is kept while another patient is open, and opens again as it was left", async () => {
+      await page.getByLabel("Doctor's name").fill("Dr Flows");
+      await page.getByRole("checkbox", { name: /^Malaria rapid test/ }).check();
+      await search.fill("Amina Njeri");
+      await page.getByRole("button", { name: /^Amina Njeri/ }).click();
+      await heading(page).filter({ hasText: "Amina Njeri" }).waitFor();
+      await search.fill(familyName);
+      await match.click();
+      await page.getByRole("button", { name: "Tests only, from an outside doctor's request" }).click();
+      expect("the request, as the clerk left it", [await page.getByLabel("Doctor's name").inputValue(), await page.getByRole("checkbox", { name: /^Malaria rapid test/ }).isChecked()], ["Dr Flows", true]);
+    });
+
     await step("a lost answer is tried again under the one key, and the patient goes to the lab in no queue", async () => {
       await page.getByLabel("Doctor's name").fill("Dr Flows");
       await page.getByLabel("Their hospital or clinic").fill("Riverside Clinic");
@@ -965,6 +1026,10 @@ const frontDeskFlow: Flow = {
       await match.click();
       await page.getByRole("status").filter({ hasText: `${name} can go to the lab: 1 test is entered.` }).waitFor();
       expect("the form, to send a second time", await page.getByRole("heading", { name: "Tests from an outside request" }).count(), 0);
+      // The request entered is not kept as one still to send.
+      await page.getByRole("button", { name: "Tests only, from an outside doctor's request" }).click();
+      expect("the next request's form, empty", [await page.getByLabel("Doctor's name").inputValue(), await page.getByRole("checkbox", { name: /^Malaria rapid test/ }).isChecked()], ["", false]);
+      await page.getByRole("button", { name: "Back to the record" }).click();
     });
 
     await step("a booking for today is checked in with one press, and says so", async () => {
@@ -989,6 +1054,58 @@ const frontDeskFlow: Flow = {
       expect("the booking, checked in with a visit", [checked?.status, Boolean(checked?.encounterId)], ["checked_in", true]);
     });
 
+    await step("a record marked as the same person leads to the one kept: a visit or a check-in on it is refused with that record to open, and its search row opens it", async () => {
+      const as = { "x-facility-id": facilityId, "origin": APP_URL };
+      // The same patient registered again, later, booked for today before anyone noticed.
+      const twice = await context.request.post(`${API_URL}/patients`, { headers: as, data: { givenName: "Amani", middleNames: "Wema", familyName, sex: "female", dateOfBirth: "1990-04-21", noPhoneReason: "no_phone", noIdReason: "not_carried" } });
+      expect("registering the patient again", twice.status(), 201);
+      const marked = await twice.json() as { id: string; numbers: { number: string }[] };
+      const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi" }).format(new Date());
+      const { servicePoints } = await (await context.request.get(`${API_URL}/service-points`, { headers: { "x-facility-id": facilityId } })).json() as { servicePoints: { id: string; kind: string }[] };
+      const booked = await context.request.post(`${API_URL}/appointments`, { headers: as, data: { patientId: marked.id, servicePointId: servicePoints.find(point => point.kind === "consultation")?.id, date: today, time: "23:58" } });
+      expect("booking the second record for today", booked.status(), 201);
+      markedBookingId = (await booked.json() as { id: string }).id;
+      const kept = (await (await context.request.get(`${API_URL}/patients/${patientId}`, { headers: { "x-facility-id": facilityId } })).json() as { numbers: { kind: string; number: string }[] }).numbers.find(number => number.kind === "outpatient")?.number ?? "";
+      const twiceName = `Amani Wema ${familyName}`;
+      // Its record open at the desk, as the clerk works, when another desk marks it.
+      await page.goto(`${APP_URL}/front-desk?patient=${marked.id}`);
+      await heading(page).filter({ hasText: twiceName }).waitFor();
+      const marking = await context.request.post(`${API_URL}/patients/${marked.id}/same-person`, { headers: as, data: { otherPatientId: patientId } });
+      expect("marking the later record as the same person", marking.status(), 200);
+      const said = `This record is marked as the same person as ${kept}: use that record`;
+      // Its visit, started from the record as read before the mark.
+      await page.getByRole("button", { name: "Start today's visit" }).click();
+      await alert(page, "Not done").filter({ hasText: said }).waitFor();
+      await page.getByRole("button", { name: `Open ${kept}` }).click();
+      await heading(page).filter({ hasText: name }).waitFor();
+      expect("the record opened from the visit refused", new URL(page.url()).search, `?patient=${patientId}`);
+      // Its booking, checked in.
+      const row = page.getByRole("listitem").filter({ hasText: twiceName });
+      await row.getByRole("button", { name: "Check in" }).click();
+      await row.getByRole("alert").filter({ hasText: said }).waitFor();
+      await row.getByRole("button", { name: `Open ${kept}` }).click();
+      await heading(page).filter({ hasText: name }).waitFor();
+      expect("the record opened from the booking", new URL(page.url()).search, `?patient=${patientId}`);
+      // Opened again, the record says it is marked, and offers only the one kept: nothing starts on it.
+      await page.goto(`${APP_URL}/front-desk?patient=${marked.id}`);
+      await heading(page).filter({ hasText: twiceName }).waitFor();
+      await page.getByText(`Marked as the same person as ${kept}`).waitFor();
+      expect("the buttons that start a visit", await page.getByRole("button", { name: /^(Start today's visit|Emergency)$/ }).count(), 0);
+      await page.getByRole("button", { name: `Open ${kept}` }).click();
+      await heading(page).filter({ hasText: name }).waitFor();
+      expect("the record opened from the one marked", new URL(page.url()).search, `?patient=${patientId}`);
+      // Found by a search, the record marked says which is kept, and opens it.
+      await page.goto(`${APP_URL}/front-desk`);
+      await search.fill(familyName);
+      const marks = page.getByRole("button", { name: new RegExp(`^${twiceName}`) });
+      await marks.waitFor();
+      expect("the row of the record marked", (await marks.innerText()).split("\n"), [`${twiceName} ${marked.numbers[0]?.number}`, `Same person as ${kept}: opens that record`]);
+      await marks.click();
+      await heading(page).filter({ hasText: name }).waitFor();
+      expect("the record opened from the search", new URL(page.url()).search, `?patient=${patientId}`);
+      expect("the row of the record kept, marked chosen", await match.getAttribute("aria-pressed"), "true");
+    });
+
     await step("the tests and the visits opened are cancelled, so no list keeps a made-up patient", async () => {
       for (const item of testItems) {
         const cancelled = await context.request.post(`${API_URL}/order-items/${item}/cancel`, { headers: { "x-facility-id": facilityId, "origin": APP_URL }, data: { reason: "Entered by pnpm flows" } });
@@ -996,6 +1113,10 @@ const frontDeskFlow: Flow = {
       }
       await cancelOpenVisits(patientId);
       await cancelOpenVisits(bookedId);
+      if (markedBookingId) {
+        const cancelled = await context.request.post(`${API_URL}/appointments/${markedBookingId}/cancel`, { headers: { "x-facility-id": facilityId, "origin": APP_URL }, data: { reason: "Booked by pnpm flows" } });
+        expect("cancelling the booking", cancelled.status(), 200);
+      }
     }, { always: true });
 
     await context.close();
@@ -1004,13 +1125,14 @@ const frontDeskFlow: Flow = {
 
 const registerFlow: Flow = {
   name: "register",
-  about: "the clerk registers a child with a guardian through a lost answer, meets a likely duplicate, and registers an unidentified patient as an emergency",
+  about: "the clerk registers a child with a guardian through a lost answer, meets a likely duplicate, registers an unidentified patient as an emergency, and one registered on paper during a blackout with their PO number",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
     const search = page.getByRole("searchbox", { name: "Find a patient" });
-    // A made-up child, found by a family name no one else has: letters only, as a search for a name is.
-    const familyName = `Flows${RUN.replace(/\d/g, digit => "abcdefghij"[Number(digit)])}`;
+    // A made-up child, found by a family name no one else has: letters only, as a search for a name is. The R keeps it
+    // from being the front desk flow's, whose run has no digits about a quarter of the time.
+    const familyName = `FlowsR${RUN.replace(/\d/g, digit => "abcdefghij"[Number(digit)])}`;
     const name = `Baraka ${familyName}`;
     const born = String(new Date().getFullYear() - 4);
     let facilityId = "";
@@ -1161,6 +1283,75 @@ const registerFlow: Flow = {
       await done.waitFor();
     });
 
+    // A number from the paper series no other run has used: nine digits from the time.
+    const paper = `PO${Date.now() % 900_000_000 + 100_000_000}`;
+
+    /** Fills in an adult registered on paper during a blackout, by age, with where they live and the PO number typed as it may be. */
+    async function fillOnPaper(givenName: string, sex: "Female" | "Male", age: string): Promise<void> {
+      await page.getByLabel("First name").fill(givenName);
+      await page.getByLabel("Family name").fill(familyName);
+      await page.getByRole("button", { name: sex, exact: true }).click();
+      await page.getByLabel("Or about how old, in years").fill(age);
+      await page.getByLabel("Has no phone").check();
+      await page.getByLabel("Not carrying it today").check();
+      await page.getByLabel(/^Where they live/).fill("Flows estate, near the water tank");
+      await page.getByRole("button", { name: "Enter a PO number" }).click();
+      await page.getByLabel("PO number").fill(`po ${paper.slice(2)}`);
+    }
+
+    await step("a patient registered on paper during a blackout keeps the PO number, and search shows where they live and that the age is about that", async () => {
+      await page.getByRole("button", { name: "Find the next patient" }).click();
+      await register.click();
+      await fillOnPaper("Juma", "Male", "30");
+      await page.getByRole("button", { name: "Register only" }).click();
+      await page.getByRole("status").filter({ hasText: `Juma ${familyName} is registered, as ${paper}.` }).waitFor();
+      const fact = (label: string) => page.locator("dt", { hasText: label }).locator("xpath=following-sibling::dd").innerText();
+      expect("the record's facts", [await fact("Sex and age"), await fact("Lives in")], ["Male, about 30 years", "Flows estate, near the water tank"]);
+      await search.fill(familyName);
+      const row = page.getByRole("button", { name: new RegExp(`^Juma ${familyName}`) });
+      await row.waitFor();
+      expect("the search's row", (await row.innerText()).split("\n"), [`Juma ${familyName}`, `${paper} · Male · about 30 years · no phone · no ID`, "Flows estate, near the water tank"]);
+    });
+
+    await step("a PO number another patient has is refused at its field, in the API's words, and nobody is registered", async () => {
+      const before = (await found()).length;
+      await register.click();
+      await fillOnPaper("Zuri", "Female", "25");
+      const [answered] = await Promise.all([
+        page.waitForResponse(response => response.url() === `${API_URL}/patients` && response.request().method() === "POST"),
+        page.getByRole("button", { name: "Register only" }).click(),
+      ]);
+      expect("the answer", answered.status(), 409);
+      await page.getByText(`${paper} is already another patient's number`, { exact: true }).waitFor();
+      expect("the PO number, marked", await page.getByLabel("PO number").getAttribute("aria-invalid"), "true");
+      await alert(page, "see the marked fields").waitFor();
+      expect("patients registered", (await found()).length, before);
+      await page.getByRole("button", { name: "Back to search" }).click();
+    });
+
+    await step("someone who cannot say who they are, registered on paper during a blackout, keeps the PO number too", async () => {
+      const unknownPaper = `PO${(Number(paper.slice(2)) - 99_999_999) % 900_000_000 + 100_000_000}`;
+      await register.click();
+      await page.getByRole("button", { name: "Register an unidentified patient" }).click();
+      await heading(page).filter({ hasText: "Unidentified patient" }).waitFor();
+      await page.getByRole("button", { name: "Female", exact: true }).click();
+      await page.getByLabel("About how old, in years").fill("40");
+      // The form opens as it was left, with the number refused just now: on the unidentified form too, it is shown, as it
+      // would be sent. Typed afresh otherwise.
+      const po = page.getByLabel("PO number");
+      if (!(await po.isVisible()))
+        await page.getByRole("button", { name: "Enter a PO number" }).click();
+      await po.fill(unknownPaper);
+      await page.getByRole("button", { name: "Register only" }).click();
+      // An earlier run's "Unknown Female" of the same age is a likely duplicate: this is someone else.
+      const done = page.getByRole("status").filter({ hasText: `Unknown Female is registered, as ${unknownPaper}.` });
+      const same = page.getByRole("button", { name: "No, this is someone else" });
+      await Promise.race([done.waitFor(), same.waitFor()]);
+      if (await same.isVisible())
+        await same.click();
+      await done.waitFor();
+    });
+
     await step("the visits opened are cancelled, so no queue keeps a made-up patient", async () => {
       // Signing in failed: nothing was made.
       if (!facilityId)
@@ -1173,6 +1364,375 @@ const registerFlow: Flow = {
           expect("cancelling a visit", cancelled.status(), 200);
         }
       }
+    }, { always: true });
+
+    await context.close();
+  },
+};
+
+const detailsFlow: Flow = {
+  name: "details",
+  about: "the clerk corrects a made-up patient's middle name, phone and where they live through a lost answer under one key, sending only what changed, and keeps the record as read since, not as the answer given again; is stopped from taking a phone off; changes the middle name and a next of kin and adds two, one refused at their phone, and the next press, after a blank row is removed, adds only that one; adds a passport another record has and marks the two as one person from there; finds the record marked through the one kept, undoes the mark there with why through a read under way, and adds the number anyway; keeps a correction made at another desk meanwhile; and marks the two again from the newer record through a read under way; someone added while another record is open is said Done on coming back, and not added again; and the searches shown take a mark or an undo from its answer",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    const search = page.getByRole("searchbox", { name: "Find a patient" });
+    // Two made-up records of one family name no one else has: the patient, and someone registered with a passport.
+    const familyName = `FlowsC${RUN}`;
+    const name = `Asha ${familyName}`;
+    const otherName = `Asha Mwende ${familyName}`;
+    const kinName = `Juma ${familyName}`;
+    const passport = `P${RUN}`.toUpperCase();
+    const match = page.getByRole("button", { name: new RegExp(`^${name}`) });
+    // The patient once their middle name is corrected, and the other record.
+    const asha = page.getByRole("button", { name: new RegExp(`^Asha (Wanjiku )?(Amani )?${familyName}`) });
+    const otherRow = page.getByRole("button", { name: new RegExp(`^${otherName}`) });
+    let facilityId = "";
+    let patientId = "";
+    let otherId = "";
+    let otherVisitId = "";
+    let opNumber = "";
+    let otherOp = "";
+
+    interface Patient { phone: string | null; residence: string | null; middleNames: string | null; sameAs: { id: string } | null; identifiers: { type: string; value: string }[]; contacts: { id: string; name: string; phone: string | null; relationship: string | null }[]; numbers: { kind: string; number: string }[] }
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    const recordOf = async (id: string) => await (await context.request.get(`${API_URL}/patients/${id}`, { headers: { "x-facility-id": facilityId } })).json() as Patient;
+    /** A record's read, held back while the page writes (`holdRead`). */
+    const holdRecord = (id: string) => holdRead(page, url => url.pathname === `/patients/${id}`);
+    /** A correction made at another desk, through the API. */
+    const elsewhere = async (what: string, data: Record<string, unknown>) =>
+      expect(what, (await context.request.patch(`${API_URL}/patients/${patientId}`, { headers: as(), data })).status(), 200);
+    // Every change the page sends to the API, with what it sends.
+    const sent: { method: string; path: string; body: unknown; key: string }[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.origin !== new URL(API_URL).origin || !["POST", "PATCH"].includes(request.method()) || url.pathname.startsWith("/api/auth/"))
+        return;
+      sent.push({ method: request.method(), path: url.pathname, body: request.postDataJSON(), key: request.headers()["idempotency-key"] ?? "" });
+    });
+    const save = page.getByRole("button", { name: "Save the changes" });
+    const correct = page.getByRole("button", { name: "Correct the details" });
+
+    await step("the clerk signs in, and two made-up patients are registered through the API, in the clerk's session", async () => {
+      await authRoom(1);
+      await signInAs(page, seeded("frontdesk"), SEED_PASSWORD);
+      await atFrontDesk(page);
+      const { facilities } = await (await context.request.get(`${API_URL}/me/facilities`)).json() as { facilities: { id: string; name: string }[] };
+      facilityId = facilities.find(facility => facility.name === "Sample Hospital")?.id ?? "";
+      const registered = await context.request.post(`${API_URL}/patients`, {
+        headers: as(),
+        data: { givenName: "Asha", familyName, sex: "female", dateOfBirth: "1992-03-02", phone: "0700 000 001", identifiers: [{ type: "national_id", value: String(Date.now()).slice(-8) }], contacts: [{ name: kinName, relationship: "Brother", phone: "0700 000 002" }] },
+      });
+      expect("registering the patient", registered.status(), 201);
+      const record = await registered.json() as Patient & { id: string };
+      patientId = record.id;
+      opNumber = record.numbers.find(number => number.kind === "outpatient")?.number ?? "";
+      const other = await context.request.post(`${API_URL}/patients`, {
+        headers: as(),
+        data: { givenName: "Asha", middleNames: "Mwende", familyName, sex: "female", dateOfBirth: "1992-09-30", noPhoneReason: "no_phone", identifiers: [{ type: "passport", value: passport }] },
+      });
+      expect("registering the other patient", other.status(), 201);
+      const otherRecord = await other.json() as Patient & { id: string };
+      otherId = otherRecord.id;
+      otherOp = otherRecord.numbers.find(number => number.kind === "outpatient")?.number ?? "";
+      // Here today before any mark: their visit carries on once they are marked.
+      const visit = await context.request.post(`${API_URL}/encounters`, { headers: as(), data: { patientId: otherId, kind: "opd" } });
+      expect("opening the other patient's visit", visit.status(), 201);
+      otherVisitId = (await visit.json() as { id: string }).id;
+    });
+
+    await step("Correct the details shows the record as a form, the phone as printed and the next of kin in a table, with nothing changed yet", async () => {
+      await search.fill(familyName);
+      await match.click();
+      await heading(page).filter({ hasText: name }).waitFor();
+      await correct.click();
+      expect("the first name", await page.getByLabel("First name").inputValue(), "Asha");
+      expect("the phone", await page.getByLabel("Phone", { exact: true }).inputValue(), "0700 000 001");
+      await page.getByRole("group", { name: "ID numbers" }).getByText("National ID").waitFor();
+      await page.getByRole("row").filter({ hasText: kinName }).getByText("Brother").waitFor();
+      await page.getByText("Nothing changed yet.").waitFor();
+    });
+
+    await step("a phone taken off is said at its field, and nothing is sent; the form is kept as typed while another record is opened, and Leave as it was keeps the record as it was", async () => {
+      const phone = page.getByLabel("Phone", { exact: true });
+      await phone.fill("");
+      await save.click();
+      expect("the phone, said kept", await readOut(phone), "Type the right number: a phone number cannot be taken off.");
+      expect("changes sent", sent, []);
+      await otherRow.click();
+      await heading(page).filter({ hasText: otherName }).waitFor();
+      await match.click();
+      await heading(page).filter({ hasText: name }).waitFor();
+      await correct.click();
+      expect("the phone, as the clerk left it", await phone.inputValue(), "");
+      await page.getByRole("button", { name: "Leave as it was" }).click();
+      await page.getByRole("definition").filter({ hasText: "0700 000 001" }).waitFor();
+      await correct.click();
+      expect("the phone, as the record has it once the form was left", await phone.inputValue(), "0700 000 001");
+      await page.getByRole("button", { name: "Leave as it was" }).click();
+    });
+
+    await step("the middle name, the phone and where they live are saved through a lost answer: Try again resends the one key, only what changed is sent, and the record shows as read since, not as the answer given again", async () => {
+      await correct.click();
+      await page.getByLabel(/^Middle names/).fill("Wanjiku");
+      await page.getByLabel("Phone", { exact: true }).fill("0700 000 009");
+      await page.getByLabel(/^Where they live/).fill(" Mlimani village ");
+      await page.getByText("Changed: the middle names, the phone number and where they live.").waitFor();
+      const keys: string[] = [];
+      let answerLost = false;
+      await page.route(`${API_URL}/patients/${patientId}`, async (route) => {
+        if (route.request().method() !== "PATCH")
+          return route.continue();
+        keys.push(route.request().headers()["idempotency-key"] ?? "");
+        if (answerLost)
+          return route.continue();
+        answerLost = true;
+        // Saved, but its answer never reaches the page.
+        await route.fetch();
+        await route.abort("connectionreset");
+      });
+      await save.click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("the form, held as sent", await page.getByLabel("Phone", { exact: true }).isDisabled(), true);
+      // Corrected at another desk meanwhile, and read here on coming back to the patient: newer than the answer given again.
+      await elsewhere("the date of birth, corrected elsewhere", { dateOfBirth: "1992-03-03" });
+      await otherRow.click();
+      await heading(page).filter({ hasText: otherName }).waitFor();
+      await asha.click();
+      await heading(page).filter({ hasText: /^Asha Wanjiku / }).waitFor();
+      const replayed = page.waitForResponse(response => response.url() === `${API_URL}/patients/${patientId}` && response.request().method() === "PATCH");
+      await page.getByRole("button", { name: "Try again: save the changes" }).click();
+      expect("the answer, replayed", (await replayed).headers()["idempotent-replayed"], "true");
+      expect("one key, sent twice", keys.length === 2 && keys[0] === keys[1] && keys[0].endsWith(".details"), true);
+      await page.getByRole("status").filter({ hasText: "Saved: the middle names, the phone number and where they live." }).waitFor();
+      await page.unroute(`${API_URL}/patients/${patientId}`);
+      expect("what was sent", sent.map(change => [change.method, change.body]), [["PATCH", { middleNames: "Wanjiku", phone: "0700 000 009", residence: "Mlimani village" }], ["PATCH", { middleNames: "Wanjiku", phone: "0700 000 009", residence: "Mlimani village" }]]);
+      await heading(page).filter({ hasText: `Asha Wanjiku ${familyName}` }).waitFor();
+      await page.locator("dl > div").filter({ has: page.getByText("Born", { exact: true }) }).getByText("3 March 1992", { exact: true }).waitFor({ timeout: 10_000 });
+      const record = await recordOf(patientId);
+      expect("the record", [record.middleNames, record.phone, record.residence], ["Wanjiku", "+254700000009", "Mlimani village"]);
+    });
+
+    await step("the middle name and a next of kin changed and two added: one refused at their phone is said there, the name saved shows in the search, and the next press, once a blank row is removed, adds only them", async () => {
+      sent.length = 0;
+      await correct.click();
+      await page.getByLabel(/^Middle names/).fill("Wanjiku Amani");
+      await page.getByRole("button", { name: `Change ${kinName}'s details` }).click();
+      // Typed as dialled, without spaces: saved, it is printed with them, and is not sent again.
+      await page.getByRole("group", { name: `Change ${kinName}'s details` }).getByLabel("Phone").fill("0700000003");
+      for (let row = 0; row < 3; row++)
+        await page.getByRole("button", { name: "Add another person" }).click();
+      const added = page.getByRole("group", { name: "Someone new" });
+      // The first row added is left blank, and sends nothing.
+      await added.nth(1).getByLabel("Name").fill(`Grace ${familyName}`);
+      await added.nth(1).getByLabel(/^Who they are/).fill("Sister");
+      await added.nth(2).getByLabel("Name").fill(`Peter ${familyName}`);
+      await added.nth(2).getByLabel("Phone").fill("0712");
+      await page.getByText(`Changed: the middle names, ${kinName}'s details and 2 new next of kin.`).waitFor();
+      await save.click();
+      await alert(page, "Not done").filter({ hasText: "Some details are missing or need checking" }).waitFor();
+      // Grace was added before Peter was refused: on file now, a row of the table.
+      await page.getByRole("row").filter({ hasText: `Grace ${familyName}` }).getByRole("button", { name: `Change Grace ${familyName}'s details` }).waitFor();
+      expect("people still to add", await added.count(), 2);
+      expect("the next of kin's phone, as saved", await page.getByRole("group", { name: `Change ${kinName}'s details` }).getByLabel("Phone").inputValue(), "0700 000 003");
+      await page.getByRole("button", { name: new RegExp(`^Asha Wanjiku Amani ${familyName}`) }).waitFor();
+      const peterPhone = added.nth(1).getByLabel("Phone");
+      expect("Peter's phone, said not accepted", await readOut(peterPhone), "Not a phone number we recognise. A number from outside Kenya needs its country code, starting with +.");
+      expect("what was sent", sent.map(change => [change.method, change.path.replace(patientId, "…").replace(/contacts\/[\w-]+/, "contacts/…")]), [["PATCH", "/patients/…"], ["PATCH", "/patients/…/contacts/…"], ["POST", "/patients/…/contacts"], ["POST", "/patients/…/contacts"]]);
+      sent.length = 0;
+      // Taken to another record and back, the form opens as it was left; what was saved part way is still said as changed
+      // once the rest is saved.
+      await otherRow.click();
+      await heading(page).filter({ hasText: otherName }).waitFor();
+      await asha.click();
+      await correct.click();
+      await added.nth(1).waitFor();
+      expect("people still to add, the form opened again", await added.count(), 2);
+      // The blank row taken off: those after it move up.
+      await added.nth(0).getByRole("button", { name: "Remove" }).click();
+      expect("people still to add", await added.count(), 1);
+      await added.getByLabel("Phone").fill("0700 000 004");
+      await save.click();
+      await page.getByRole("status").filter({ hasText: `Saved: the middle names, ${kinName}'s details and 2 new next of kin.` }).waitFor();
+      expect("what was sent again", sent.map(change => [change.method, change.body]), [["POST", { name: `Peter ${familyName}`, phone: "0700 000 004" }]]);
+      const { contacts } = await recordOf(patientId);
+      expect("the next of kin", contacts.map(contact => [contact.name, contact.phone]).sort(), [[`Grace ${familyName}`, null], [kinName, "+254700000003"], [`Peter ${familyName}`, "+254700000004"]]);
+    });
+
+    await step("someone added, answered while another record is open, is said Done on coming back, and the next correction adds nobody again", async () => {
+      sent.length = 0;
+      await correct.click();
+      await page.getByRole("button", { name: "Add another person" }).click();
+      await page.getByRole("group", { name: "Someone new" }).getByLabel("Name").fill(`Mosi ${familyName}`);
+      // The answer is held back until the clerk is on the other record, then let through while they are away.
+      const contactsCall = `${API_URL}/patients/${patientId}/contacts`;
+      let release = () => {};
+      const held = new Promise<void>(resolve => (release = resolve));
+      await page.route(contactsCall, async (route) => {
+        if (route.request().method() !== "POST")
+          return route.fallback();
+        const answered = await route.fetch();
+        await held;
+        await route.fulfill({ response: answered });
+      });
+      const answered = page.waitForResponse(response => response.url() === contactsCall && response.request().method() === "POST");
+      try {
+        await save.click();
+        await otherRow.click();
+        await heading(page).filter({ hasText: otherName }).waitFor();
+      }
+      finally {
+        release();
+      }
+      await answered;
+      await page.unroute(contactsCall);
+      await asha.click();
+      await page.getByRole("status").filter({ hasText: "Saved: a new next of kin." }).waitFor();
+      await correct.click();
+      await page.getByRole("row").filter({ hasText: `Mosi ${familyName}` }).waitFor();
+      expect("people still to add", await page.getByRole("group", { name: "Someone new" }).count(), 0);
+      await page.getByRole("button", { name: "Leave as it was" }).click();
+      expect("what was sent", sent.map(change => [change.method, change.body]), [["POST", { name: `Mosi ${familyName}` }]]);
+      expect("Mosi, on file once", (await recordOf(patientId)).contacts.filter(contact => contact.name === `Mosi ${familyName}`).length, 1);
+    });
+
+    await step("a passport another record has is said, with that record; marking the two is left and the form is as it was, then they are marked as one person from there, the older kept", async () => {
+      await correct.click();
+      await page.getByRole("button", { name: "Add another number" }).click();
+      await page.getByLabel("Kind of ID").selectOption("passport");
+      await page.getByLabel("The new number").fill(passport);
+      // Someone added is sent after the number, so not while it is refused.
+      await page.getByRole("button", { name: "Add another person" }).click();
+      const added = page.getByRole("group", { name: "Someone new" });
+      await added.getByLabel("Name").fill(`Neema ${familyName}`);
+      await save.click();
+      const caution = page.getByRole("alert").filter({ hasText: "Another patient has this number" });
+      await caution.getByText(otherName).waitFor();
+      const sameInstead = caution.getByRole("button", { name: "This is the same person: mark the two" });
+      await sameInstead.click();
+      await page.getByRole("heading", { name: "Registered twice" }).waitFor();
+      await page.getByRole("button", { name: "Leave as it was" }).click();
+      await correct.click();
+      expect("the form, as the clerk left it", [await page.getByLabel("The new number").inputValue(), await added.getByLabel("Name").inputValue()], [passport, `Neema ${familyName}`]);
+      await save.click();
+      await sameInstead.click();
+      await page.getByRole("heading", { name: "Registered twice" }).waitFor();
+      expect("the other record, chosen", await page.getByRole("list", { name: "Other records found" }).getByRole("button", { name: new RegExp(`^${otherName}`) }).getAttribute("aria-pressed"), "true");
+      await page.getByRole("button", { name: `Mark as the same person as ${otherOp}` }).click();
+      await page.getByRole("status").filter({ hasText: `${otherOp} is marked as the same person as ${opNumber}` }).waitFor();
+      expect("the record marked", (await recordOf(otherId)).sameAs?.id, patientId);
+      expect("the record kept", (await recordOf(patientId)).sameAs, null);
+    });
+
+    const foundAs = page.getByText(`Opened from ${otherOp}, marked as the same person as this one`, { exact: true });
+    const openMarked = page.getByRole("button", { name: `Open ${otherOp}`, exact: true });
+    const openKept = page.getByRole("button", { name: `Open ${opNumber}`, exact: true });
+
+    await step("the record marked, chosen in a search, opens the one kept, which says so and opens it after all; with its visit open, it offers Next and the one kept", async () => {
+      await search.fill(otherOp);
+      await otherRow.click();
+      await heading(page).filter({ hasText: /^Asha Wanjiku / }).waitFor();
+      await foundAs.waitFor();
+      await openMarked.click();
+      await heading(page).filter({ hasText: otherName }).waitFor();
+      await page.getByText(`Marked as the same person as ${opNumber}`, { exact: true }).waitFor();
+      await page.getByRole("button", { name: "Find the next patient" }).waitFor();
+      await openKept.click();
+      await heading(page).filter({ hasText: /^Asha Wanjiku / }).waitFor();
+      expect("the note, once the record kept is opened from the one marked", await foundAs.count(), 0);
+    });
+
+    await step("the mark is undone with why there, too short said at its field, and a read of the record under way does not bring the mark back", async () => {
+      await search.fill(otherOp);
+      await otherRow.click();
+      await foundAs.waitFor();
+      const held = await holdRecord(otherId);
+      await openMarked.click();
+      await page.getByRole("button", { name: "Not the same person: undo" }).click();
+      const why = page.getByLabel("Why they are not the same person");
+      await why.fill("no");
+      await page.getByRole("button", { name: "Undo the mark" }).click();
+      expect("the reason, said too short", await readOut(why), "Say why, in 3 to 500 characters.");
+      await why.fill("Different mothers, checked with the patient");
+      // The read held has the record as it was before the undo.
+      await held.answered();
+      // The search asked again after the undo is held too: the row shown says it from the answer.
+      const rows = await holdRead(page, url => url.pathname === "/patients" && url.searchParams.has("q"));
+      await page.getByRole("button", { name: "Undo the mark" }).click();
+      await page.getByRole("status").filter({ hasText: `${otherOp} is a record of its own again` }).waitFor();
+      expect("the row found, leading to the record kept", await otherRow.getByText("Same person as", { exact: false }).count(), 0);
+      await rows.give();
+      await held.give();
+      expect("the mark, shown again", await page.getByText(`Marked as the same person as ${opNumber}`, { exact: true }).count(), 0);
+      await page.getByRole("button", { name: "Registered twice" }).waitFor();
+      expect("the record marked before", (await recordOf(otherId)).sameAs, null);
+    });
+
+    await step("the passport is added anyway, as someone else's number too", async () => {
+      sent.length = 0;
+      await search.fill(familyName);
+      await asha.click();
+      await heading(page).filter({ hasText: /^Asha Wanjiku / }).waitFor();
+      await correct.click();
+      await page.getByRole("button", { name: "Add another number" }).click();
+      await page.getByLabel("Kind of ID").selectOption("passport");
+      await page.getByLabel("The new number").fill(passport);
+      await save.click();
+      const caution = page.getByRole("alert").filter({ hasText: "Another patient has this number" });
+      await caution.getByRole("button", { name: "Add it anyway: this is someone else" }).click();
+      await page.getByRole("status").filter({ hasText: "Saved: a new ID number." }).waitFor();
+      expect("what was sent", sent.map(change => change.body), [{ type: "passport", value: passport }, { type: "passport", value: passport, confirmNotDuplicate: true }]);
+      expect("the ID numbers", (await recordOf(patientId)).identifiers.map(identifier => identifier.type).sort(), ["national_id", "passport"]);
+    });
+
+    await step("a correction made at another desk, read once the form is open, shows in it and is kept: only what this clerk changed is sent", async () => {
+      sent.length = 0;
+      await elsewhere("where they live, corrected elsewhere", { residence: "Soko ya Pili" });
+      // Opened again from the search: the record read before shows at once, and the form opens from it.
+      const held = await holdRecord(patientId);
+      await asha.click();
+      await correct.click();
+      const residence = page.getByLabel(/^Where they live/);
+      expect("where they live, as read before", await residence.inputValue(), "Mlimani village");
+      await page.getByLabel("Phone", { exact: true }).fill("0700 000 011");
+      await held.give();
+      expect("where they live, as read since", await residence.inputValue(), "Soko ya Pili");
+      await save.click();
+      await page.getByRole("status").filter({ hasText: "Saved: the phone number." }).waitFor();
+      expect("what was sent", sent.map(change => change.body), [{ phone: "0700 000 011" }]);
+      const record = await recordOf(patientId);
+      expect("the record", [record.phone, record.residence], ["+254700000011", "Soko ya Pili"]);
+    });
+
+    await step("marked again from the newer record while its read is under way: the read does not undo the mark on screen", async () => {
+      sent.length = 0;
+      await search.fill(otherName);
+      const held = await holdRecord(otherId);
+      await otherRow.click();
+      await heading(page).filter({ hasText: otherName }).waitFor();
+      await page.getByRole("button", { name: "Registered twice" }).click();
+      await page.getByRole("searchbox", { name: "Find the other record" }).fill(familyName);
+      await page.getByRole("list", { name: "Other records found" }).getByRole("button", { name: /^Asha Wanjiku / }).click();
+      // The read held has the record as it was before the mark.
+      await held.answered();
+      const rows = await holdRead(page, url => url.pathname === "/patients" && url.searchParams.get("q") === otherName);
+      await page.getByRole("button", { name: `Mark as the same person as ${opNumber}` }).click();
+      await page.getByRole("status").filter({ hasText: `${otherOp} is marked as the same person as ${opNumber}` }).waitFor();
+      expect("the row found, leading to the record kept", await otherRow.getByText(`Same person as ${opNumber}`, { exact: false }).count(), 1);
+      await rows.give();
+      await held.give();
+      // With their visit open: Next, and the record kept a press away.
+      await openKept.waitFor();
+      expect("the record marked", (await recordOf(otherId)).sameAs?.id, patientId);
+    });
+
+    await step("the mark is undone, and the other patient's visit closed, through the API", async () => {
+      if (!facilityId || !otherId)
+        return;
+      if ((await recordOf(otherId)).sameAs)
+        expect("undoing the mark", (await context.request.post(`${API_URL}/patients/${otherId}/same-person/undo`, { headers: as(), data: { reason: "Flows: put back as it was" } })).status(), 200);
+      if (otherVisitId)
+        expect("the other patient's visit, closed", (await context.request.post(`${API_URL}/encounters/${otherVisitId}/left-unseen`, { headers: as() })).status(), 200);
     }, { always: true });
 
     await context.close();
@@ -5633,7 +6193,467 @@ const pharmacyFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, waiversFlow];
+const leftFlow: Flow = {
+  name: "left",
+  about: "the clerk sees when a waiting patient came and where they wait, marks one who left through a lost answer, held as sent while another is chosen, takes one out of a queue joined by mistake while the visits are read again, cancels a visit opened by mistake with why, keeps a reason typed while another patient is open, puts right why a patient has no ID with one press, and is refused for a patient called in meanwhile; at closing the visits still open are grouped, and those never called in are closed in one press through a lost answer, each under a key of its own and each given its own time to answer, saying the one called in meanwhile; triage and the doctor mark a patient called in who had gone, after one more call, refused once something was recorded; and a visit cancelled while the clerk is on another patient is said Done on coming back, the next visit's form opening afresh",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    const familyName = `FlowsL${RUN}`;
+    const named = (given: string) => `${given} ${familyName}`;
+    const search = page.getByRole("searchbox", { name: "Find a patient" });
+    const link = page.getByRole("button", { name: "Left, or here by mistake" });
+    const clinic = "General OPD";
+    let facilityId = "";
+    // Each made-up patient's visit, by their given name.
+    const visitIds = new Map<string, string>();
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    // The clerk's own session, once signed in at the front desk; the nurse's, at another computer.
+    const clerk = context.request;
+    let nurse: APIRequestContext | undefined;
+    let nurseContext: BrowserContext | undefined;
+    let doctorContext: BrowserContext | undefined;
+    const ok = async (what: string, sent: Promise<APIResponse>, status = 200) => {
+      const answered = await sent;
+      expect(what, answered.status(), status);
+      return answered.json();
+    };
+    interface Kept { status: string; closedHow: string | null; cancelReason: string | null; queue: { entryId: string; servicePointName: string; status: string } | null }
+    const visitOf = async (given: string) => await ok(`reading ${given}'s visit`, clerk.get(`${API_URL}/encounters/${visitIds.get(given)}`, { headers: as() })) as Kept;
+    const callIn = async (given: string) => {
+      const entryId = (await visitOf(given)).queue?.entryId ?? "";
+      await ok(`calling ${given} in`, (nurse as APIRequestContext).post(`${API_URL}/queue-entries/${entryId}/serve`, { headers: as() }));
+    };
+    // Every mark of a patient as having left, from any of the pages, with its key.
+    const marks: { encounterId: string; key: string }[] = [];
+    const markCall = (url: URL) => /^\/encounters\/[\w-]+\/left-unseen$/.test(url.pathname);
+    const noteMark = (made: PageRequest) => {
+      const url = new URL(made.url());
+      if (made.method() === "POST" && markCall(url))
+        marks.push({ encounterId: url.pathname.split("/")[2], key: made.headers()["idempotency-key"] ?? "" });
+    };
+    page.on("request", noteMark);
+    const keysOf = (given: string) => marks.filter(mark => mark.encounterId === visitIds.get(given)).map(mark => mark.key);
+    /** The next mark of this patient from `on` is made, but its answer never reaches the page. */
+    const loseMark = async (on: Page, given: string) => {
+      const call = (url: URL) => url.pathname === `/encounters/${visitIds.get(given)}/left-unseen`;
+      let lost = false;
+      await on.route(call, async (route) => {
+        if (lost || route.request().method() !== "POST")
+          return route.continue();
+        lost = true;
+        const answered = await route.fetch();
+        if (!answered.ok())
+          return route.fulfill({ response: answered });
+        await route.abort("connectionreset");
+      });
+      return call;
+    };
+    /** Whether the API answered this patient's mark, sent again by `press`, with its first answer. */
+    const replayed = async (on: Page, given: string, press: Locator) => {
+      const [answered] = await Promise.all([
+        on.waitForResponse(response => new URL(response.url()).pathname === `/encounters/${visitIds.get(given)}/left-unseen` && response.request().method() === "POST"),
+        press.click(),
+      ]);
+      return answered.headers()["idempotent-replayed"];
+    };
+    const choose = async (given: string) => {
+      await search.fill(familyName);
+      await page.getByRole("button", { name: new RegExp(`^${named(given)}`) }).click();
+      await heading(page).filter({ hasText: named(given) }).waitFor();
+    };
+    /** What the visit's facts say under `term`. */
+    const fact = (term: string) => page.locator("dl > div").filter({ has: page.getByText(term, { exact: true }) }).locator("dd").innerText();
+
+    await step("made-up patients' visits are started: eight wait for triage, and one, triaged, for the doctor", async () => {
+      await authRoom(1);
+      await signInAs(page, seeded("frontdesk"), SEED_PASSWORD);
+      await atFrontDesk(page);
+      const { facilities } = await ok("the clerk's facilities", clerk.get(`${API_URL}/me/facilities`)) as { facilities: { id: string; name: string }[] };
+      facilityId = facilities.find(facility => facility.name === "Sample Hospital")?.id ?? "";
+      nurse = await elsewhereAs("triage");
+      const { servicePoints } = await ok("the service points", nurse.get(`${API_URL}/service-points`, { headers: as() })) as { servicePoints: { id: string; name: string }[] };
+      const clinicId = servicePoints.find(point => point.name === clinic)?.id ?? "";
+      for (const [given, sex] of [["Kamau", "male"], ["Wairimu", "female"], ["Odhiambo", "male"], ["Mutiso", "male"], ["Nafula", "female"], ["Wekesa", "male"], ["Kipchoge", "male"], ["Zuri", "female"], ["Atieno", "female"]] as const) {
+        const { id } = await ok(`registering ${given}`, clerk.post(`${API_URL}/patients`, { headers: as(), data: { givenName: given, familyName, sex, dateOfBirth: "1988-06-21", noPhoneReason: "no_phone", noIdReason: "not_carried" } }), 201) as { id: string };
+        visitIds.set(given, (await ok(`opening ${given}'s visit`, clerk.post(`${API_URL}/encounters`, { headers: as(), data: { patientId: id, kind: "opd" } }), 201) as { id: string }).id);
+      }
+      await callIn("Atieno");
+      const entryId = (await visitOf("Atieno")).queue?.entryId ?? "";
+      await ok("Atieno's triage", nurse.post(`${API_URL}/queue-entries/${entryId}/triage`, { headers: as(), data: { allergies: [{ noKnownAllergies: true }], priority: "routine", complaint: "Flows: a headache since yesterday", nextServicePointId: clinicId } }));
+    });
+
+    await step("a waiting patient's visit says when they came and where they wait, offers three things that may have happened, and asks to look for them first", async () => {
+      await choose("Kamau");
+      await link.click();
+      expect("when Kamau came", /^Today at \d\d:\d\d, outpatient visit$/.test(await fact("Came")), true);
+      expect("where Kamau is", await fact("Where"), "Waiting for Triage");
+      const choices = page.getByRole("group", { name: "What happened?" }).getByRole("button");
+      expect("what may have happened", await choices.allInnerTexts(), ["Left without being seen", "Queued by mistake", "Visit opened by mistake"]);
+      expect("the first, chosen", await choices.first().getAttribute("aria-pressed"), "true");
+      await page.getByText(`Look for ${named("Kamau")} first.`, { exact: true }).waitFor();
+    });
+
+    await step("marked as having left through a lost answer: held as sent while another patient is chosen, then Try again under the same key closes the visit", async () => {
+      const press = `Take ${named("Kamau")} out of the queue and close the visit`;
+      const call = await loseMark(page, "Kamau");
+      await page.getByRole("button", { name: press }).click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      const again = page.getByRole("button", { name: `Try again: take ${named("Kamau")} out of the queue and close the visit` });
+      expect("the keyboard, at Try again", await focused(again), true);
+      await choose("Wairimu");
+      await choose("Kamau");
+      const left = page.getByRole("group", { name: "What happened?" }).getByRole("button", { name: "Left without being seen" });
+      expect("what happened, held as sent", [await left.getAttribute("aria-pressed"), await left.isDisabled()], ["true", true]);
+      expect("Leave the visit as it is, while only Try again goes on", await page.getByRole("button", { name: "Leave the visit as it is" }).count(), 0);
+      expect("the answer, replayed", await replayed(page, "Kamau", again), "true");
+      await page.unroute(call);
+      const keys = keysOf("Kamau");
+      expect("one key, sent twice", [keys.length, keys[0] === keys[1]], [2, true]);
+      await page.getByRole("status").filter({ hasText: `${named("Kamau")} left without being seen.` }).filter({ hasText: "The visit is closed, and stays on the record." }).waitFor();
+      await page.getByRole("button", { name: "Find the next patient" }).waitFor();
+      // The answer given again is not kept as the visits: they are read again, and the link goes once they are.
+      await link.waitFor({ state: "detached" });
+      const visit = await visitOf("Kamau");
+      expect("the visit, as the API keeps it", [visit.status, visit.closedHow, visit.queue], ["closed", "left_unseen", null]);
+    });
+
+    await step("one queued by mistake is taken out of the Triage queue while the visits are read again, and the visit stays open in no queue, where only a visit opened by mistake is offered", async () => {
+      // Read before: the visits show at once while they are read again, and that read brings them as they were.
+      const held = await holdRead(page, url => url.pathname === "/encounters" && url.searchParams.has("patientId"));
+      await choose("Wairimu");
+      await link.click();
+      await page.getByRole("button", { name: "Queued by mistake" }).click();
+      // The read held has the visit as it was, queued.
+      await held.answered();
+      await page.getByRole("button", { name: `Take ${named("Wairimu")} out of the Triage queue` }).click();
+      await page.getByRole("status").filter({ hasText: `${named("Wairimu")} is out of the Triage queue. The visit stays open.` }).waitFor();
+      await held.give();
+      const visit = await visitOf("Wairimu");
+      expect("the visit, as the API keeps it", [visit.status, visit.queue], ["open", null]);
+      await link.click();
+      expect("where Wairimu is", await fact("Where"), "In no queue");
+      await page.getByText(`${named("Wairimu")} is in no queue, so there is no queue to take them out of.`, { exact: false }).waitFor();
+      expect("what may have happened", await page.getByRole("group", { name: "What happened?" }).getByRole("button").allInnerTexts(), ["Visit opened by mistake"]);
+      // A reason typed for the one choice offered, never pressed itself, is kept while another patient is open.
+      const other = page.getByRole("button", { name: "Other", exact: true });
+      const note = page.getByLabel("Anything to add", { exact: true });
+      await other.click();
+      await note.fill("Flows: kept while away");
+      await choose("Kamau");
+      await choose("Wairimu");
+      await link.click();
+      expect("the reason, as the clerk left it", [await other.getAttribute("aria-pressed"), await note.inputValue()], ["true", "Flows: kept while away"]);
+      await page.getByRole("button", { name: "Leave the visit as it is" }).click();
+      await link.waitFor();
+    });
+
+    await step("a patient with no ID says why at Correct the details: the reason is put right with one press, and never taken off", async () => {
+      await choose("Mutiso");
+      await page.getByRole("button", { name: "Correct the details" }).click();
+      const why = page.getByRole("group", { name: "Why there is none" });
+      const notCarried = why.getByRole("button", { name: "Not carrying it today" });
+      const noneHeld = why.getByRole("button", { name: "Has none, such as a young child" });
+      expect("the reason, as on the record", await notCarried.getAttribute("aria-pressed"), "true");
+      await notCarried.click();
+      expect("the reason, pressed again", [await notCarried.getAttribute("aria-pressed"), await page.getByText(/^Changed: /).count()], ["true", 0]);
+      await noneHeld.click();
+      await page.getByText("Changed: why there is no ID.", { exact: true }).waitFor();
+      expect("the reasons", [await notCarried.getAttribute("aria-pressed"), await noneHeld.getAttribute("aria-pressed")], ["false", "true"]);
+      await page.getByRole("button", { name: "Leave as it was" }).click();
+      await page.getByRole("button", { name: "Correct the details" }).waitFor();
+    });
+
+    await step("a visit opened by mistake asks why, then words for Other, each at its field, and is cancelled with the reason kept", async () => {
+      await choose("Odhiambo");
+      await link.click();
+      await page.getByRole("button", { name: "Visit opened by mistake" }).click();
+      const cancel = page.getByRole("button", { name: `Cancel ${named("Odhiambo")}'s visit` });
+      await cancel.click();
+      await page.getByText("Choose why the visit was opened by mistake.", { exact: true }).waitFor();
+      expect("the keyboard, at the first reason", await focused(page.getByRole("button", { name: "Opened for the wrong patient" })), true);
+      await page.getByRole("button", { name: "Other", exact: true }).click();
+      const note = page.getByLabel("Anything to add", { exact: true });
+      await note.fill("ab");
+      await cancel.click();
+      await page.getByText("Say why, in a few words.", { exact: true }).waitFor();
+      expect("the keyboard, at the line", await focused(note), true);
+      await page.getByRole("button", { name: "Opened for the wrong patient" }).click();
+      await note.fill("");
+      // Put in at once, the answer is then read again: a read of the visits made while it was awaited may know more.
+      let answered = false;
+      let readAgain = () => {};
+      const read = new Promise<void>(resolve => (readAgain = resolve));
+      const onAnswer = (answer: PageResponse) => {
+        if (answer.request().method() === "POST" && new URL(answer.url()).pathname === `/encounters/${visitIds.get("Odhiambo")}/cancel`)
+          answered = true;
+      };
+      const onRead = (made: PageRequest) => {
+        if (answered && made.method() === "GET" && new URL(made.url()).pathname === "/encounters")
+          readAgain();
+      };
+      page.on("response", onAnswer);
+      page.on("request", onRead);
+      try {
+        await cancel.click();
+        await page.getByRole("status").filter({ hasText: `${named("Odhiambo")}'s visit is cancelled.` }).waitFor();
+        await within("the visits, read again after the answer", read, 5_000);
+      }
+      finally {
+        page.off("response", onAnswer);
+        page.off("request", onRead);
+      }
+      const visit = await visitOf("Odhiambo");
+      expect("the visit, as the API keeps it", [visit.status, visit.cancelReason, visit.queue], ["cancelled", "Opened for the wrong patient", null]);
+    });
+
+    await step("one called in at triage while the clerk's form is open is refused: being seen, they are the clinician's", async () => {
+      await choose("Mutiso");
+      await link.click();
+      const press = page.getByRole("button", { name: `Take ${named("Mutiso")} out of the queue and close the visit` });
+      await press.waitFor();
+      await callIn("Mutiso");
+      await press.click();
+      await alert(page, "The patient is being seen; the clinician finishes with them first").waitFor();
+      expect("the keyboard, at the main button", await focused(press), true);
+      expect("the visit, as the API keeps it", (await visitOf("Mutiso")).status, "open");
+      await page.getByRole("button", { name: "Leave the visit as it is" }).click();
+    });
+
+    const list = page.getByRole("region", { name: "Still open at closing" });
+    const row = (group: RegExp, given: string) => list.getByRole("list", { name: group }).getByRole("listitem").filter({ hasText: named(given) });
+
+    await step("at closing, the visits still open are grouped, never called in, work not finished, nothing left, each saying where it stands", async () => {
+      await page.getByRole("button", { name: "Visits still open" }).click();
+      expect("the address", new URL(page.url()).search, "?closing");
+      for (const given of ["Nafula", "Wekesa", "Kipchoge", "Zuri"])
+        await row(/^Never called in \d+$/, given).getByText(/^Waiting for Triage since \d\d:\d\d$/).waitFor();
+      await row(/^Never called in \d+$/, "Atieno").getByText(/^Waiting for General OPD since \d\d:\d\d$/).waitFor();
+      const mutiso = row(/^Work not finished \d+$/, "Mutiso");
+      await mutiso.getByText(/^With Triage since \d\d:\d\d$/).waitFor();
+      await mutiso.getByText("Not finished", { exact: true }).waitFor();
+      await row(/^Nothing left to do \d+$/, "Wairimu").getByText(/^Came at \d\d:\d\d · closes by itself at \d\d:\d\d tomorrow$/).waitFor();
+      expect("the visits closed or cancelled, listed", await list.getByText(new RegExp(`^(Kamau|Odhiambo) ${familyName}$`)).count(), 0);
+    });
+
+    await step("those ticked are closed in one press through a lost answer, each under a key of its own from the press's and given its own time to answer; one called in meanwhile is said, not closed, nor sent again, and those unticked stay so", async () => {
+      const box = page.getByRole("group", { name: "Nobody called these patients in. Tick those who have gone." });
+      // Each never called in is ticked: all but Nafula and Wekesa are unticked, as another's, or a later step's.
+      for (const tick of await box.getByRole("checkbox").all()) {
+        const label = await tick.evaluate(element => element.closest("label")?.textContent ?? "");
+        if (!label.startsWith(`${named("Nafula")},`) && !label.startsWith(`${named("Wekesa")},`))
+          await tick.uncheck();
+      }
+      const press = page.getByRole("button", { name: "Close 2 visits: left without being seen" });
+      await press.waitFor();
+      // Called in after the list was read: refused, first, before the answer lost.
+      await callIn("Nafula");
+      const call = await loseMark(page, "Wekesa");
+      // A slow connection: each answer takes 16 s, longer together than one write waits, but not each.
+      const slow = (url: URL) => markCall(url);
+      await page.route(slow, async (route) => {
+        await new Promise(resolve => setTimeout(resolve, 16_000));
+        await route.fallback();
+      });
+      // Wekesa's mark is lost on its way back, not given up by the page waiting too long.
+      const failed: string[] = [];
+      const noteFailed = (made: PageRequest) => {
+        if (made.method() === "POST" && new URL(made.url()).pathname === `/encounters/${visitIds.get("Wekesa")}/left-unseen`)
+          failed.push(made.failure()?.errorText ?? "");
+      };
+      page.on("requestfailed", noteFailed);
+      await press.click();
+      await alert(page, "No answer: the connection dropped").waitFor({ timeout: 45_000 });
+      page.off("requestfailed", noteFailed);
+      await page.unroute(slow);
+      expect("Wekesa's mark, how it failed", failed, ["net::ERR_CONNECTION_RESET"]);
+      expect("the ticks, held as sent", await box.getByRole("checkbox").first().isDisabled(), true);
+      const [answered] = await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname === `/encounters/${visitIds.get("Wekesa")}/left-unseen` && response.request().method() === "POST"),
+        page.getByRole("button", { name: "Try again: close 2 visits" }).click(),
+      ]);
+      expect("the answer, replayed", answered.headers()["idempotent-replayed"], "true");
+      await page.unroute(call);
+      const done = page.getByRole("status").filter({ hasText: "1 visit closed: left without being seen." });
+      await done.getByText(`${named("Nafula")}: not closed. The patient is being seen; the clinician finishes with them first`).waitFor();
+      const nafula = keysOf("Nafula");
+      const wekesa = keysOf("Wekesa");
+      const pressKey = (key: string, given: string) => key.endsWith(`.${visitIds.get(given)}`) ? key.slice(0, key.lastIndexOf(".")) : `not of ${given}: ${key}`;
+      expect("Nafula's key, sent once: its answer is kept through Try again", nafula.length, 1);
+      expect("Wekesa's key, sent twice", [wekesa.length, wekesa[0] === wekesa[1]], [2, true]);
+      expect("the press's key, under each", [...new Set([...nafula.map(key => pressKey(key, "Nafula")), ...wekesa.map(key => pressKey(key, "Wekesa"))])].length, 1);
+      const closed = await visitOf("Wekesa");
+      expect("Wekesa's visit, as the API keeps it", [closed.status, closed.closedHow], ["closed", "left_unseen"]);
+      expect("Nafula's visit, as the API keeps it", (await visitOf("Nafula")).status, "open");
+      await row(/^Never called in \d+$/, "Wekesa").waitFor({ state: "detached" });
+      expect("those ticked, after those unticked stayed so", (await Promise.all((await box.getByRole("checkbox").all()).map(tick => tick.isChecked()))).filter(Boolean).length, 0);
+      await page.getByRole("button", { name: "Back to the front desk" }).click();
+      await search.waitFor();
+      expect("the address", new URL(page.url()).search, "");
+    });
+
+    let nursePage: Page | undefined;
+    await step("triage: a patient called in who has not come is called once more before the mark, and Is here goes back to them", async () => {
+      nurseContext = (await freshContext(browser)).context;
+      nursePage = await nurseContext.newPage();
+      nursePage.on("request", noteMark);
+      await authRoom(1);
+      await signInAs(nursePage, seeded("triage"), SEED_PASSWORD);
+      await nursePage.waitForURL("**/triage");
+      await nursePage.getByRole("button", { name: `Call in ${named("Kipchoge")}` }).click();
+      await heading(nursePage).filter({ hasText: named("Kipchoge") }).waitFor();
+      await nursePage.getByRole("button", { name: "Patient has gone" }).click();
+      await nursePage.getByText(`Call ${named("Kipchoge")} once more first,`, { exact: true }).waitFor();
+      expect("the keyboard, at the mark", await focused(nursePage.getByRole("button", { name: `Mark ${named("Kipchoge")} as left without being seen` })), true);
+      await nursePage.getByRole("button", { name: `${named("Kipchoge")} is here` }).click();
+      const save = nursePage.getByRole("button", { name: "Save and send", exact: true });
+      await save.waitFor();
+      expect("the keyboard, back on the main button", await focused(save), true);
+      expect("marks sent", keysOf("Kipchoge").length, 0);
+    });
+
+    await step("triage: once a reading is recorded for the patient since the call, the mark is refused, as they were seen", async () => {
+      const on = nursePage as Page;
+      await ok("a temperature for Kipchoge, from another computer", (nurse as APIRequestContext).post(`${API_URL}/encounters/${visitIds.get("Kipchoge")}/observations`, { headers: as(), data: { readings: [{ code: "temperature", value: 37 }] } }), 201);
+      await on.getByRole("button", { name: "Patient has gone" }).click();
+      await on.getByRole("button", { name: `Mark ${named("Kipchoge")} as left without being seen` }).click();
+      await alert(on, "Not marked").filter({ hasText: "Something was recorded for the patient since they were called in, so they were seen" }).waitFor();
+      expect("the visit, as the API keeps it", (await visitOf("Kipchoge")).status, "open");
+    });
+
+    await step("triage: a patient who had gone is marked through a lost answer, then Try again under the same key closes the visit", async () => {
+      const on = nursePage as Page;
+      await on.getByRole("button", { name: `Call in ${named("Zuri")}` }).click();
+      await heading(on).filter({ hasText: named("Zuri") }).waitFor();
+      await on.getByRole("button", { name: "Patient has gone" }).click();
+      const call = await loseMark(on, "Zuri");
+      await on.getByRole("button", { name: `Mark ${named("Zuri")} as left without being seen` }).click();
+      await alert(on, "No answer: the connection dropped").waitFor();
+      expect("Is here, while only Try again goes on", await on.getByRole("button", { name: `${named("Zuri")} is here` }).count(), 0);
+      // What is typed meanwhile would be lost with the visit: the form is held until the mark is answered.
+      expect("the complaint, held", await on.getByLabel(`What brings ${named("Zuri")} in today`).isDisabled(), true);
+      expect("the answer, replayed", await replayed(on, "Zuri", on.getByRole("button", { name: `Try again: mark ${named("Zuri")} as left` })), "true");
+      await on.unroute(call);
+      const keys = keysOf("Zuri");
+      expect("one key, sent twice", [keys.length, keys[0] === keys[1]], [2, true]);
+      await on.getByRole("status").filter({ hasText: `${named("Zuri")} left without being seen.` }).filter({ hasText: "The visit is closed, and stays on the record." }).waitFor();
+      const visit = await visitOf("Zuri");
+      expect("the visit, as the API keeps it", [visit.status, visit.closedHow], ["closed", "left_unseen"]);
+    });
+
+    await step("the doctor marks a patient called in who had gone: the clinic's fee is cancelled, and the visit closed", async () => {
+      doctorContext = (await freshContext(browser)).context;
+      const on = await doctorContext.newPage();
+      on.on("request", noteMark);
+      await authRoom(1);
+      await signInAs(on, seeded("doctor"), SEED_PASSWORD);
+      await on.waitForURL("**/consultation**");
+      await on.getByRole("button", { name: new RegExp(`^${clinic}`) }).click();
+      await on.getByRole("button", { name: `Call in ${named("Atieno")}` }).click();
+      await heading(on).filter({ hasText: named("Atieno") }).waitFor();
+      await on.getByRole("button", { name: "Patient has gone" }).click();
+      await on.getByRole("button", { name: `Mark ${named("Atieno")} as left without being seen` }).click();
+      await on.getByRole("status").filter({ hasText: `${named("Atieno")} left without being seen.` }).filter({ hasText: "The visit is closed, and stays on the record." }).waitFor();
+      // Closed only once nothing is owed: the clinic's fee, charged at triage, went with the mark.
+      const visit = await visitOf("Atieno");
+      expect("the visit, as the API keeps it", [visit.status, visit.closedHow], ["closed", "left_unseen"]);
+    });
+
+    await step("a visit opened by mistake, cancelled while the clerk is on another patient, is said Done on coming back, and the next visit's form opens afresh", async () => {
+      const { patientId } = await ok("Odhiambo's visit", clerk.get(`${API_URL}/encounters/${visitIds.get("Odhiambo")}`, { headers: as() })) as { patientId: string };
+      const reopen = async () => visitIds.set("Odhiambo", (await ok("opening Odhiambo's visit again", clerk.post(`${API_URL}/encounters`, { headers: as(), data: { patientId, kind: "opd" } }), 201) as { id: string }).id);
+      await reopen();
+      await choose("Odhiambo");
+      await link.click();
+      await page.getByRole("button", { name: "Visit opened by mistake" }).click();
+      await page.getByRole("button", { name: "Opened for the wrong patient" }).click();
+      // The answer is held back until the clerk is on another patient, then let through while they are away.
+      const cancelCall = `${API_URL}/encounters/${visitIds.get("Odhiambo")}/cancel`;
+      let release = () => {};
+      const held = new Promise<void>(resolve => (release = resolve));
+      await page.route(cancelCall, async (route) => {
+        const answered = await route.fetch();
+        await held;
+        await route.fulfill({ response: answered });
+      });
+      const answered = page.waitForResponse(response => response.url() === cancelCall);
+      try {
+        await page.getByRole("button", { name: `Cancel ${named("Odhiambo")}'s visit` }).click();
+        await choose("Mutiso");
+      }
+      finally {
+        release();
+      }
+      await answered;
+      await page.unroute(cancelCall);
+      await choose("Odhiambo");
+      await page.getByRole("status").filter({ hasText: `${named("Odhiambo")}'s visit is cancelled.` }).waitFor();
+      expect("the visit, as the API keeps it", (await visitOf("Odhiambo")).status, "cancelled");
+      // Opened once more, and read again: its form is a new one.
+      await reopen();
+      await choose("Mutiso");
+      await choose("Odhiambo");
+      await link.click();
+      const choices = page.getByRole("group", { name: "What happened?" }).getByRole("button");
+      expect("the first, chosen, as for any visit", [await choices.first().getAttribute("aria-pressed"), await page.getByRole("button", { name: "Opened for the wrong patient" }).count()], ["true", 0]);
+      await page.getByRole("button", { name: "Leave the visit as it is" }).click();
+    });
+
+    await step("a visit started here and cancelled is no longer said to be in its queue once the clerk has corrected the details and come back", async () => {
+      await ok("cancelling Odhiambo's visit", clerk.post(`${API_URL}/encounters/${visitIds.get("Odhiambo")}/cancel`, { headers: as(), data: { reason: "Opened for the wrong patient" } }));
+      await choose("Mutiso");
+      await choose("Odhiambo");
+      const [started] = await Promise.all([
+        page.waitForResponse(response => response.url() === `${API_URL}/encounters` && response.request().method() === "POST"),
+        page.getByRole("button", { name: "Start today's visit" }).click(),
+      ]);
+      visitIds.set("Odhiambo", (await started.json() as { id: string }).id);
+      const inQueue = page.getByRole("status").filter({ hasText: `${named("Odhiambo")} is in the Triage queue.` });
+      await inQueue.waitFor();
+      await link.click();
+      await page.getByRole("button", { name: "Visit opened by mistake" }).click();
+      await page.getByRole("button", { name: "Opened for the wrong patient" }).click();
+      await page.getByRole("button", { name: `Cancel ${named("Odhiambo")}'s visit` }).click();
+      await page.getByRole("status").filter({ hasText: `${named("Odhiambo")}'s visit is cancelled.` }).waitFor();
+      await page.getByRole("button", { name: "Correct the details" }).click();
+      await page.getByRole("button", { name: "Leave as it was" }).click();
+      await page.getByRole("button", { name: "Correct the details" }).waitFor();
+      expect("said to be in the Triage queue", await inQueue.count(), 0);
+      expect("the visit, as the API keeps it", (await visitOf("Odhiambo")).status, "cancelled");
+    });
+
+    await step("every visit still open is marked, or its triage ended, and closed, so no list keeps a made-up patient", async () => {
+      if (!facilityId)
+        return;
+      const still: string[] = [];
+      for (const given of visitIds.keys()) {
+        const id = visitIds.get(given);
+        let visit = await visitOf(given);
+        if (visit.status !== "open")
+          continue;
+        // The nurse may mark a patient called in; the clinic's fee goes with the mark.
+        if (visit.queue && nurse)
+          await nurse.post(`${API_URL}/encounters/${id}/left-unseen`, { headers: as() });
+        visit = await visitOf(given);
+        // Seen at triage: it ends with no clinic named, which joins no queue.
+        if (visit.status === "open" && visit.queue?.status === "serving")
+          await endTriage(visit.queue.entryId, as());
+        if ((await visitOf(given)).status === "open")
+          await clerk.post(`${API_URL}/encounters/${id}/close`, { headers: as() });
+        if ((await visitOf(given)).status === "open")
+          still.push(given);
+      }
+      expect("visits left open", still, []);
+    }, { always: true });
+
+    await nurse?.dispose();
+    await nurseContext?.close();
+    await doctorContext?.close();
+    await context.close();
+  },
+};
+
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, waiversFlow, leftFlow];
 
 // ---------------------------------------------------------------------------
 // The run

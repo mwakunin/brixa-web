@@ -9,6 +9,7 @@ import type { QueueEntry } from "@/lib/triage";
 
 import { CallIn, CallInNext } from "@/components/call-in";
 import { useWorking } from "@/components/facility-gate";
+import { type Gone, goneAction } from "@/components/patient-gone";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,6 +19,7 @@ import { queueKey, useQueue } from "@/hooks/use-triage";
 import { failureText } from "@/lib/api/refusal";
 import { type ConsultDraft, emptyConsult } from "@/lib/consult-press";
 import { clinicToWorkIn, rememberClinic, rememberedClinicId } from "@/lib/clinic";
+import { leftWords } from "@/lib/left-unseen";
 import { idParam } from "@/lib/navigation";
 import { ageWords, waitingWords } from "@/lib/triage";
 import { cn } from "@/lib/utils";
@@ -94,15 +96,17 @@ export function ConsultationDesk() {
   // already have dropped them, so Try again is still there.
   // Kept with the clinic they were seen in: another clinic chosen meanwhile shows its own patients.
   const [shown, setShown] = useState<{ entry: QueueEntry; clinicId: string } | null>(null);
-  const shownAwaited = useAwaited(`finish:${shown?.entry.entryId ?? ""}`);
+  const finishAwaited = useAwaited(`finish:${shown?.entry.entryId ?? ""}`);
+  const goneAwaited = useAwaited(goneAction(shown?.entry.encounterId ?? "", shown?.entry.entryId ?? ""));
+  const shownAwaited = finishAwaited || goneAwaited;
   const chosen = mine.find(entry => entry.entryId === chosenId) ?? null;
   const kept = shown && shownAwaited && shown.clinicId === clinicId ? shown.entry : null;
   const withYou = chosen ?? kept ?? mine[0] ?? null;
   if (withYou && clinicId && withYou !== shown?.entry)
     setShown({ entry: withYou, clinicId });
   const [drafts, setDrafts] = useState<Record<string, ConsultDraft>>({});
-  // The patient last sent on from here: their Done shows until the doctor chooses or calls in another.
-  const [sent, setSent] = useState<Sent | null>(null);
+  // The patient last sent on from here, or marked as gone: their Done shows until the doctor chooses or calls in another.
+  const [sent, setSent] = useState<Sent | Gone | null>(null);
 
   function address(entryId: string | null) {
     const query = [clinicId ? `clinic=${clinicId}` : null, entryId ? `entry=${entryId}` : null].filter(Boolean).join("&");
@@ -132,7 +136,7 @@ export function ConsultationDesk() {
     address(entryId);
   }
 
-  function sentOn(done: Sent) {
+  function sentOn(done: Sent | Gone) {
     setDrafts(known => Object.fromEntries(Object.entries(known).filter(([entryId]) => entryId !== done.entryId)));
     if (clinicId)
       void queryClient.invalidateQueries({ queryKey: queueKey(clinicId) });
@@ -216,6 +220,7 @@ export function ConsultationDesk() {
                 draft={drafts[withYou.entryId] ?? emptyConsult}
                 setDraft={update => setDrafts(known => ({ ...known, [withYou.entryId]: update(known[withYou.entryId] ?? emptyConsult) }))}
                 onSent={sentOn}
+                onGone={sentOn}
               />
             )
           : (
@@ -327,8 +332,14 @@ function QueueList({ clinic, onChangeClinic, mine, others, waiting, withYouId, r
   );
 }
 
-/** After a patient is sent on: their Done, and the next patient waiting, to call in with the one dark button. */
-function SentPanel({ sent, next, onCalled }: { sent: Sent; next: QueueEntry | null; onCalled: (entryId: string) => void }) {
+/** After a patient is sent on, or marked as gone: their Done, and the next patient waiting, to call in with the one dark button. */
+function SentPanel({ sent, next, onCalled }: { sent: Sent | Gone; next: QueueEntry | null; onCalled: (entryId: string) => void }) {
+  const done = "left" in sent
+    ? leftWords(sent.name, sent.left)
+    : {
+        title: words.sent[sent.kind](sent.name),
+        detail: [sent.comesBack ? words.comesBack(sent.name) : null, sent.prescription ? words.prescriptionNumber(sent.prescription) : null, en.triage.savedAt(sent.savedAt)].filter(Boolean).join(" "),
+      };
   return (
     <section aria-label={words.patient} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
       <div className="flex flex-none flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-secondary px-6 py-3.5">
@@ -337,8 +348,8 @@ function SentPanel({ sent, next, onCalled }: { sent: Sent; next: QueueEntry | nu
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
         <Alert variant="done">
-          <AlertTitle>{words.sent[sent.kind](sent.name)}</AlertTitle>
-          <AlertDescription>{[sent.comesBack ? words.comesBack(sent.name) : null, sent.prescription ? words.prescriptionNumber(sent.prescription) : null, en.triage.savedAt(sent.savedAt)].filter(Boolean).join(" ")}</AlertDescription>
+          <AlertTitle>{done.title}</AlertTitle>
+          <AlertDescription>{done.detail}</AlertDescription>
         </Alert>
         <p className="text-secondary-foreground">{next ? en.triage.nextHelp(next.patient.name) : words.nobodyNext}</p>
       </div>

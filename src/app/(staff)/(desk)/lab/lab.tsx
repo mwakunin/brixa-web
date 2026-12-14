@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Check } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
-import type { Found } from "@/lib/correction";
+import type { CorrectDraft, Found } from "@/lib/correction";
 import type { CheckGroup, Rejection, Specimen, ToCollect, Worklist } from "@/lib/lab";
 import type { CheckDraft, LabDone, ResultDraft } from "@/lib/lab-press";
 import type { ReasonPick } from "@/lib/reasons";
@@ -20,7 +20,7 @@ import { FIND_MAX_LENGTH, FIND_MIN_LENGTH, FOUND_MOST, labWorklistKey, useFoundS
 import { hasAction, useAwaitedAmong } from "@/hooks/use-repeat-safe";
 import { apiNow } from "@/lib/api/clock";
 import { failureText } from "@/lib/api/refusal";
-import { foundStatus } from "@/lib/correction";
+import { emptyCorrectDraft, foundStatus } from "@/lib/correction";
 import { businessDate, clockTime, dayWithin } from "@/lib/dates";
 import { asListed, checkGroups, chosenListed, enteredByWords, rejectedWhy, retakeListed } from "@/lib/lab";
 import { actedHere, emptyCheckDraft, emptyResultDraft } from "@/lib/lab-press";
@@ -32,7 +32,7 @@ import { en } from "@/strings/en";
 
 import { checkAction, CheckPanel } from "./check-panel";
 import { collectAction, CollectPanel } from "./collect-panel";
-import { correctAction, type CorrectDraft, CorrectPanel, correctReleaseAction, emptyCorrectDraft } from "./correct-panel";
+import { correctAction, CorrectPanel, correctReleaseAction } from "./correct-panel";
 import { WorkBadges } from "./parts";
 import { rejectAction, RejectPanel, retakeAction } from "./reject-panel";
 import { enterAction, releaseAction, ResultPanel } from "./result-panel";

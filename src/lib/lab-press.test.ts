@@ -1056,3 +1056,10 @@ describe("a refusal is said once", () => {
     expect(refusalSaid({ states: [state], refused: "none" }, { states: [READY], refused: null, unseen: [true], saidBefore: false })).toBeNull();
   });
 });
+
+describe("a result sent with no answer yet", () => {
+  it("shows its values as they were sent, each number in full, never as an exponent", () => {
+    expect(typedAsSent({ orderItemId: "item-1", values: [{ analyteId: "a", value: 1e-7 }, { analyteId: "b", value: "Seen" }] }))
+      .toEqual({ a: "0.0000001", b: "Seen" });
+  });
+});

@@ -92,7 +92,7 @@ export function showFirstProblem(container: HTMLElement | null): void {
 }
 
 /** The explanation staff read once, closed by default. */
-export function HowItWorks({ lines }: { lines: string[] }) {
+export function HowItWorks({ lines }: { lines: readonly string[] }) {
   return (
     <details className="border-t border-secondary pt-1">
       <summary className="flex min-h-11 cursor-pointer items-center font-semibold text-link">{en.desk.howItWorks}</summary>

@@ -9,9 +9,18 @@
  * could repeat a write that did go through. Once any answer arrives, done or
  * refused, the action is over, and the next press makes a new key.
  */
-import { ApiError, EmptyAnswer } from "./refusal";
+import { ApiError, EmptyAnswer, unwrap } from "./refusal";
 
 export const IDEMPOTENCY_HEADER = "Idempotency-Key";
+
+/** Says that the API answered a repeated key with its first answer: what that holds may be older than a read made since. */
+export const REPLAYED_HEADER = "Idempotent-Replayed";
+
+/** A typed call's answer, as `unwrap` gives it, and whether it is the first answer to a key sent before (`REPLAYED_HEADER`). */
+export async function unwrapReplayed<T>(call: Promise<{ data?: T; error?: unknown; response: Response }>): Promise<{ data: T; replayed: boolean }> {
+  const answer = await call;
+  return { data: await unwrap(Promise.resolve(answer)), replayed: answer.response.headers.get(REPLAYED_HEADER) === "true" };
+}
 
 /** How long a write waits for its answer before the screen says that none came. */
 export const ANSWER_WAIT_MS = 30_000;
