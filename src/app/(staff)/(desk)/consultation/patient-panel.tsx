@@ -12,6 +12,7 @@ import type { QueueEntry } from "@/lib/triage";
 
 import { showFirstProblem } from "@/components/desk-panel";
 import { useWorking } from "@/components/facility-gate";
+import { type Gone, goneAction, GoneFoot, useMarkGone } from "@/components/patient-gone";
 import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -20,7 +21,7 @@ import { useDebounced } from "@/hooks/use-debounced";
 import { useLabTests, usePriceList } from "@/hooks/use-desk";
 import { type NoteSaving, useNoteDraft } from "@/hooks/use-note-draft";
 import { keepOpening, useOpening } from "@/hooks/use-openings";
-import { useAwaited, useRepeatSafe } from "@/hooks/use-repeat-safe";
+import { hasAction, useAwaited, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { apiNow } from "@/lib/api/clock";
@@ -95,12 +96,16 @@ function NameLine({ name, details }: { name: string; details: string }) {
  * at the top; the note, the diagnoses, the tests and the prescription, which
  * scroll; and one dark button that sends them on, pinned at the bottom.
  * Everything comes from one read of the consultation, audited once.
+ *
+ * A patient called in who does not come is marked as having left from the
+ * foot ("Patient has gone"), after one more call (board 12c).
  */
-export function PatientPanel({ entry, draft, setDraft, onSent }: {
+export function PatientPanel({ entry, draft, setDraft, onSent, onGone }: {
   entry: QueueEntry;
   draft: ConsultDraft;
   setDraft: (update: (known: ConsultDraft) => ConsultDraft) => void;
   onSent: (sent: Sent) => void;
+  onGone: (gone: Gone) => void;
 }) {
   const consultation = useConsultation(entry.encounterId);
   const details = [entry.patient.opNumber, entry.patient.sex ? en.patients.sex[entry.patient.sex] : en.triage.sexNotKnown, ageWords(entry.patient.ageYears)].filter(Boolean).join(" · ");
@@ -121,7 +126,7 @@ export function PatientPanel({ entry, draft, setDraft, onSent }: {
       </Shell>
     );
   }
-  return <Consult entry={entry} details={details} consultation={consultation.data} onReadAgain={consultation.refetch} draft={draft} setDraft={setDraft} onSent={onSent} />;
+  return <Consult entry={entry} details={details} consultation={consultation.data} onReadAgain={consultation.refetch} draft={draft} setDraft={setDraft} onSent={onSent} onGone={onGone} />;
 }
 
 /** The problem a step met, beside the main button: none, no answer yet (Try again), or a refusal in the API's words. */
@@ -132,7 +137,7 @@ function stepProblem(states: WriteState<unknown, unknown>[]): WriteState<unknown
 /** One repeat-safe write, as the press sends it. */
 const step = <Body, Done>(action: { state: WriteState<Body, Done>; press: (body: Body) => Promise<WriteState<Body, Done>> }): Step<Body, Done> => ({ waiting: waitingIn(action.state)?.body ?? null, press: action.press });
 
-function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, onSent }: {
+function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, onSent, onGone }: {
   entry: QueueEntry;
   details: string;
   consultation: Consultation;
@@ -141,11 +146,16 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
   draft: ConsultDraft;
   setDraft: (update: (known: ConsultDraft) => ConsultDraft) => void;
   onSent: (sent: Sent) => void;
+  onGone: (gone: Gone) => void;
 }) {
   const { facility } = useWorking();
   const queryClient = useQueryClient();
   const encounterId = entry.encounterId;
   const name = entry.patient.name;
+  const gone = useMarkGone(encounterId);
+  // Asking whether the patient has gone; asked already, and waiting for its answer, when shown again.
+  const [asking, setAsking] = useState(() => hasAction(goneAction(encounterId)));
+  const askedOnce = useRef(asking);
   const today = businessDate();
   const complaint = consultation.complaint?.text ?? null;
   const { progress } = draft;
@@ -276,6 +286,18 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
     if (problem?.kind === "no_answer")
       main.current?.focus();
   }, [problem?.kind]);
+  // Asking whether the patient has gone changes the foot: its main button takes the keyboard.
+  useEffect(() => {
+    if (asking !== askedOnce.current)
+      main.current?.focus();
+    askedOnce.current = asking;
+  }, [asking]);
+
+  async function pressGone() {
+    const ended = await gone.press({ encounterId });
+    if (ended.kind === "done")
+      onGone({ entryId: entry.entryId, name, left: ended.result });
+  }
 
   // The cancel opened takes the keyboard, in view; closed, the keyboard goes back to the main button.
   useEffect(() => {
@@ -766,6 +788,8 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
                     )}
               </>
             )
+          : asking
+          ? <GoneFoot name={name} gone={gone} onPress={() => void pressGone()} onBack={() => setAsking(false)} mainRef={main} />
           : (
               <>
                 {cancelledNow && (
@@ -808,6 +832,8 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
                   {!prescriptionOpen && (
                     <Button variant="second" className="flex-[0_1_260px]" disabled={sending} onClick={() => setDraft(known => ({ ...known, prescribing: true }))}>{words.writePrescription}</Button>
                   )}
+                  {/* While the patient is being sent on, or waits for its answer, the only way on is Try again. */}
+                  {!held && <Button variant="quiet" className="min-h-14 flex-[0_1_200px]" onClick={() => setAsking(true)}>{en.leftUnseen.gone}</Button>}
                 </div>
                 <p className="text-sm text-muted-foreground">
                   {[

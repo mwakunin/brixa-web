@@ -8,12 +8,14 @@ import type { QueueEntry, TriageDraft } from "@/lib/triage";
 
 import { useWorking } from "@/components/facility-gate";
 import { CallIn, CallInNext } from "@/components/call-in";
+import { type Gone, goneAction } from "@/components/patient-gone";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { servicePointsKey, useServicePoints } from "@/hooks/use-desk";
 import { useAwaited } from "@/hooks/use-repeat-safe";
 import { queueKey, useQueue } from "@/hooks/use-triage";
 import { failureText } from "@/lib/api/refusal";
+import { leftWords } from "@/lib/left-unseen";
 import { idParam } from "@/lib/navigation";
 import { ageWords, emptyTriage, waitingWords } from "@/lib/triage";
 import { cn } from "@/lib/utils";
@@ -63,15 +65,17 @@ export function Triage() {
   // The patient last shown: their form stays while their triage is sent or awaits its answer, though the queue's next
   // read may already have dropped them, so Try again is still there.
   const [shown, setShown] = useState<QueueEntry | null>(null);
-  const shownAwaited = useAwaited(`triage:${shown?.entryId ?? ""}`);
+  const triageAwaited = useAwaited(`triage:${shown?.entryId ?? ""}`);
+  const goneAwaited = useAwaited(goneAction(shown?.encounterId ?? ""));
+  const shownAwaited = triageAwaited || goneAwaited;
   const chosen = mine.find(entry => entry.entryId === chosenId) ?? null;
   const withYou = chosen ?? (shown && shownAwaited ? shown : null) ?? mine[0] ?? null;
   if (withYou && withYou !== shown)
     setShown(withYou);
   const clinics = points.data?.filter(point => point.kind === "consultation" && point.isActive) ?? [];
   const [drafts, setDrafts] = useState<Record<string, TriageDraft>>({});
-  // The patient last sent on from here: their Done shows until the nurse chooses or calls in another.
-  const [sent, setSent] = useState<Sent | null>(null);
+  // The patient last sent on from here, or marked as gone: their Done shows until the nurse chooses or calls in another.
+  const [sent, setSent] = useState<Sent | Gone | null>(null);
 
   function choose(entryId: string) {
     setSent(null);
@@ -85,7 +89,7 @@ export function Triage() {
     window.history.replaceState(null, "", `?entry=${entryId}`);
   }
 
-  function sentOn(done: Sent) {
+  function sentOn(done: Sent | Gone) {
     setDrafts(known => Object.fromEntries(Object.entries(known).filter(([entryId]) => entryId !== done.entryId)));
     if (triagePoint)
       void queryClient.invalidateQueries({ queryKey: queueKey(triagePoint.id) });
@@ -140,6 +144,7 @@ export function Triage() {
                 draft={drafts[withYou.entryId] ?? emptyTriage}
                 setDraft={update => setDrafts(known => ({ ...known, [withYou.entryId]: update(known[withYou.entryId] ?? emptyTriage) }))}
                 onSent={sentOn}
+                onGone={sentOn}
               />
             )
           : (
@@ -243,8 +248,11 @@ function QueueList({ mine, others, waiting, withYouId, read, failure, onRetry, o
   );
 }
 
-/** After a patient is sent on: their Done, and the next patient waiting, to call in with the one dark button. */
-function SentPanel({ sent, next, onCalled }: { sent: Sent; next: QueueEntry | null; onCalled: (entryId: string) => void }) {
+/** After a patient is sent on, or marked as gone: their Done, and the next patient waiting, to call in with the one dark button. */
+function SentPanel({ sent, next, onCalled }: { sent: Sent | Gone; next: QueueEntry | null; onCalled: (entryId: string) => void }) {
+  const done = "left" in sent
+    ? leftWords(sent.name, sent.left)
+    : { title: words.sent(sent.name, sent.clinic, words.priorityAs[sent.priority]), detail: words.savedAt(sent.savedAt) };
   return (
     <section aria-label={words.patient} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
       <div className="flex flex-none flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-secondary px-6 py-3.5">
@@ -253,8 +261,8 @@ function SentPanel({ sent, next, onCalled }: { sent: Sent; next: QueueEntry | nu
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
         <Alert variant="done">
-          <AlertTitle>{words.sent(sent.name, sent.clinic, words.priorityAs[sent.priority])}</AlertTitle>
-          <AlertDescription>{words.savedAt(sent.savedAt)}</AlertDescription>
+          <AlertTitle>{done.title}</AlertTitle>
+          <AlertDescription>{done.detail}</AlertDescription>
         </Alert>
         <p className="text-secondary-foreground">{next ? words.nextHelp(next.patient.name) : words.nobodyNext}</p>
       </div>

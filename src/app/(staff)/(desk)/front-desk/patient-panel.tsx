@@ -21,11 +21,13 @@ import { businessDate, clockTime } from "@/lib/dates";
 import { desksFor } from "@/lib/desks";
 import { formatKes } from "@/lib/money";
 import { type Fact, type FoundPatient, fullName, keptRecordOf, opNumberOf, type PatientRecord, recordFacts } from "@/lib/patients";
+import { leftWords, visitHere } from "@/lib/left-unseen";
 import { hasOpenOutpatientVisit, type Visit, visitFact } from "@/lib/visits";
 import { emptyWalkIn, type WalkInDraft } from "@/lib/walk-in";
 import { en } from "@/strings/en";
 
 import { type Corrected, CorrectDetails } from "./correct-details";
+import { leaveAction, type LeaveDone, LeaveVisit } from "./leave-visit";
 import { OutsideTests, sentOutsideTests, type WalkInOrder } from "./outside-tests";
 import { type Marked, SameAsNote, SamePerson } from "./same-person";
 import { WaitingNow } from "./waiting-now";
@@ -64,7 +66,8 @@ function startedText(name: string, visit: Visit): string {
  *
  * "Tests only, from an outside doctor's request" fills the panel with that
  * form until the tests are entered, or the clerk goes back; so do
- * "Correct the details" and "Registered twice".
+ * "Correct the details", "Registered twice", and, for a patient here,
+ * "Left, or here by mistake".
  */
 export function PatientPanel({ id, found, arrival, onArrivalSent, onNext, onOpenKept }: {
   id: string;
@@ -87,9 +90,11 @@ export function PatientPanel({ id, found, arrival, onArrivalSent, onNext, onOpen
   const today = businessDate();
   // An outside request still waiting for its answer opens again where it was left, with Try again; one
   // answered while nobody watched opens to show its answer, so nobody enters the same tests again.
-  const [mode, setMode] = useState<"record" | "outside-tests" | "correct" | "same-person">(() => {
+  const [mode, setMode] = useState<"record" | "outside-tests" | "correct" | "same-person" | "leave">(() => {
     if (hasAction(`outside-tests:${id}`))
       return "outside-tests";
+    if (hasAction(leaveAction(id)))
+      return "leave";
     if (hasAction(`correct:${id}`))
       return "correct";
     return hasAction(`same-person:${id}`) ? "same-person" : "record";
@@ -125,9 +130,17 @@ export function PatientPanel({ id, found, arrival, onArrivalSent, onNext, onOpen
     setUndone(record);
   }, [queryClient]);
 
-  function openMode(next: "correct" | "same-person", other: FoundPatient | null = null) {
+  // What taking the patient out came to, for the Done message.
+  const [left, setLeft] = useState<LeaveDone | null>(null);
+  const leftNow = useCallback((done: LeaveDone) => {
+    setLeft(done);
+    setMode("record");
+  }, []);
+
+  function openMode(next: "correct" | "same-person" | "leave", other: FoundPatient | null = null) {
     setSaved(null);
     setUndone(null);
+    setLeft(null);
     setSamePersonWith(other);
     setMode(next);
   }
@@ -153,9 +166,9 @@ export function PatientPanel({ id, found, arrival, onArrivalSent, onNext, onOpen
 
   // The button that pressed may be gone once an answer comes: the main one takes the keyboard's place.
   useEffect(() => {
-    if (state.kind === "done" || state.kind === "no_answer" || entered || saved || marked)
+    if (state.kind === "done" || state.kind === "no_answer" || entered || saved || marked || left)
       main.current?.focus();
-  }, [state.kind, entered, saved, marked]);
+  }, [state.kind, entered, saved, marked, left]);
 
   // The record once read, as it may have been corrected since the search found it.
   const name = record.data ? fullName(record.data) : found ? fullName(found) : null;
@@ -169,12 +182,13 @@ export function PatientPanel({ id, found, arrival, onArrivalSent, onNext, onOpen
     : { label: en.visits.lastHere, value: visits.isError ? en.visits.notChecked : en.visits.checking };
   const alreadyHere = visits.data !== undefined && hasOpenOutpatientVisit(visits.data);
   const openVisitId = visits.data?.find(known => known.status === "open" && known.kind === "opd")?.id ?? null;
+  const here = visits.data ? visitHere(visits.data) : null;
   const sending = state.kind === "sending" ? state.action.body.kind : null;
   const kept = state.kind === "refused" ? keptRecordOf(state.error) : null;
 
   function footer() {
     const words = en.frontDesk;
-    if (state.kind === "done" || entered)
+    if (state.kind === "done" || entered || left)
       return <Button ref={main} onClick={onNext}>{words.next}</Button>;
     if (state.kind === "no_answer") {
       return (
@@ -247,6 +261,9 @@ export function PatientPanel({ id, found, arrival, onArrivalSent, onNext, onOpen
       {mode === "same-person" && record.data && (
         <SamePerson record={record.data} chosen={samePersonWith} onMarked={markedNow} onBack={() => setMode("record")} />
       )}
+      {mode === "leave" && (
+        <LeaveVisit patientId={id} name={name ?? en.frontDesk.patient} visit={here} onDone={leftNow} onBack={() => setMode("record")} />
+      )}
       {mode === "record" && (
             <>
               <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
@@ -267,7 +284,19 @@ export function PatientPanel({ id, found, arrival, onArrivalSent, onNext, onOpen
                     <AlertDescription>{en.walkIn.enteredTests(entered.items.map(item => item.name).join(", "))}</AlertDescription>
                   </Alert>
                 )}
-                {state.kind === "done"
+                {left && (
+                  <Alert variant="done">
+                    {left.how === "left"
+                      ? (
+                          <>
+                            <AlertTitle>{leftWords(name ?? en.frontDesk.patient, left.left).title}</AlertTitle>
+                            <AlertDescription>{leftWords(name ?? en.frontDesk.patient, left.left).detail}</AlertDescription>
+                          </>
+                        )
+                      : <AlertTitle>{left.how === "queued" ? en.leftUnseen.queuedOut(name ?? en.frontDesk.patient, left.point) : en.leftUnseen.cancelled(name ?? en.frontDesk.patient)}</AlertTitle>}
+                  </Alert>
+                )}
+                {state.kind === "done" && !left
           ? (
               <Alert variant="done">
                 <AlertTitle>{startedText(name ?? en.frontDesk.patient, state.result)}</AlertTitle>
@@ -278,7 +307,7 @@ export function PatientPanel({ id, found, arrival, onArrivalSent, onNext, onOpen
                 </AlertDescription>
               </Alert>
             )
-          : arrival && (
+          : arrival && !left && (
             <Alert variant="done">
               <AlertTitle>{en.frontDesk.registered(name ?? en.frontDesk.patient, arrival.registeredAs)}</AlertTitle>
             </Alert>
@@ -331,6 +360,7 @@ export function PatientPanel({ id, found, arrival, onArrivalSent, onNext, onOpen
             <Button variant="link" onClick={() => setMode("outside-tests")}>{en.frontDesk.outsideTests}</Button>
             {record.data && <Button variant="link" onClick={() => openMode("correct")}>{en.correct.link}</Button>}
             {record.data && !record.data.sameAs && <Button variant="link" onClick={() => openMode("same-person")}>{en.samePerson.link}</Button>}
+            {here && <Button variant="link" onClick={() => openMode("leave")}>{en.leftUnseen.link}</Button>}
           </div>
         )}
         <WaitingNow />

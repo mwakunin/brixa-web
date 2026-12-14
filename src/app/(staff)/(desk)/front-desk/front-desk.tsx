@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
 
+import { Button } from "@/components/ui/button";
 import { patientKey } from "@/hooks/use-patients";
 import { sentBody } from "@/hooks/use-repeat-safe";
 import { idParam } from "@/lib/navigation";
@@ -12,6 +13,7 @@ import { emptyDraft, namesFromSearch, type RegistrationDraft } from "@/lib/regis
 import { en } from "@/strings/en";
 
 import { BookedToday } from "./booked-today";
+import { OpenVisits } from "./open-visits";
 import { type Arrival, PatientPanel } from "./patient-panel";
 import { PatientSearch } from "./patient-search";
 import { type Registering, RegisterPatient, type Then } from "./register-patient";
@@ -19,11 +21,12 @@ import { type Registering, RegisterPatient, type Then } from "./register-patient
 /**
  * The front desk: who to find on the left, the patient in front of you on
  * the right, and one dark button that starts their visit. Registering a new
- * patient takes the whole desk until they are registered.
+ * patient takes the whole desk until they are registered, and so does the
+ * list of visits still open at closing.
  *
  * The patient chosen is in the address as an id, so a reload or a slow
- * connection's retry comes back to them; registering is `?new`, so the
- * browser's Back leaves it. What was typed, in the search or the form, is
+ * connection's retry comes back to them; registering is `?new`, and the
+ * list at closing `?closing`, so the browser's Back leaves them. What was typed, in the search or the form, is
  * never in the address, and is kept while the desk is open: going back to
  * the search and returning finds the form as it was left.
  */
@@ -31,6 +34,7 @@ export function FrontDesk() {
   const params = useSearchParams();
   const patientId = idParam(params.get("patient"));
   const registering = params.has("new");
+  const closing = params.has("closing");
   const [term, setTerm] = useState("");
   // The search's own row for the patient chosen, shown while their record opens.
   const [chosen, setChosen] = useState<FoundPatient | null>(null);
@@ -91,6 +95,9 @@ export function FrontDesk() {
     choose(patient);
   }
 
+  if (closing)
+    return <OpenVisits onBack={() => window.history.replaceState(null, "", window.location.pathname)} />;
+
   if (registering) {
     return (
       <RegisterPatient
@@ -109,6 +116,7 @@ export function FrontDesk() {
       <div className="flex min-h-0 w-[300px] shrink-0 flex-col gap-4 overflow-y-auto lg:w-[340px] xl:w-[380px] 2xl:w-[440px]">
         <PatientSearch inputRef={searchInput} term={term} onTerm={setTerm} chosenId={patientId} onChoose={choose} onRegister={startRegistering} />
         <BookedToday onOpenKept={openKept} />
+        <Button variant="quiet" className="self-start" onClick={() => window.history.pushState(null, "", "?closing")}>{en.leftUnseen.closing.link}</Button>
       </div>
       {patientId
         ? (
