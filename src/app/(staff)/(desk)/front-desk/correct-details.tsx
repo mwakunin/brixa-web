@@ -33,6 +33,7 @@ import {
   ID_TYPES,
   IDENTITY_DOCUMENTS,
   type IdentifierType,
+  NO_ID_REASONS,
   openedForm,
   type Progress,
   shownForm,
@@ -43,10 +44,11 @@ import { businessDate } from "@/lib/dates";
 import { dropDraft, keepDraft, keptDraft } from "@/lib/kept-drafts";
 import { type FoundPatient, fullName, type PatientRecord } from "@/lib/patients";
 import { LIMITS } from "@/lib/registration";
+import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
 import { FoundLine } from "./found-line";
-import { BirthAndAge, SexChoice, Tick } from "./register-patient";
+import { BirthAndAge, SexChoice } from "./register-patient";
 
 /** A correction as sent: its requests, what changed since the form opened, and the form, to show again as it was. */
 interface Correcting {
@@ -231,13 +233,16 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
   }, [state, onSaved, record.id]);
 
   // What the clerk has typed and not saved is kept, for the form to open as they left it if they are taken elsewhere:
-  // to another record, or to mark two records as one person. Leave as it was drops it.
+  // to another record, or to mark two records as one person. Leave as it was drops it, and so does Done: a form opened
+  // on a save answered while the clerk was away is saved, and never kept again, or what it added would be added twice.
   useEffect(() => {
+    if (state.kind === "done")
+      return;
     if (typed.edited.length > 0 || typed.saved.length > 0 || typed.draft.newIdNumber !== "" || typed.draft.contacts.some(contact => contact.id === null))
       keepDraft(action(record.id), typed);
     else
       dropDraft(action(record.id));
-  }, [typed, record.id]);
+  }, [typed, record.id, state.kind]);
 
   // What a press refused part way saved is on the record now: put into the form once, as it was sent, whichever screen
   // pressed, so the next press sends only the rest, and what is typed after it stays.
@@ -363,11 +368,23 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
                     ))}
                   </ul>
                 )}
-            {/* A document added says why there was none: the reason is asked only without one. */}
+            {/* A document added says why there was none: the reason is asked only without one, and is put right, never taken off. */}
             {!holdsDocument && !(addingId && IDENTITY_DOCUMENTS.includes(form.newIdType)) && (
-              <div className="flex flex-wrap items-center gap-x-5">
-                <Tick label={en.register.notCarried} checked={form.noId === "not_carried"} onChange={on => change({ noId: on ? "not_carried" : null })} />
-                <Tick label={en.register.noneHeld} checked={form.noId === "none_held"} onChange={on => change({ noId: on ? "none_held" : null })} />
+              <div role="group" aria-label={words.whyNoId} className="flex flex-wrap gap-2 pt-1">
+                {NO_ID_REASONS.map(reason => (
+                  <button
+                    key={reason}
+                    type="button"
+                    aria-pressed={form.noId === reason}
+                    onClick={() => change({ noId: reason })}
+                    className={cn(
+                      "min-h-12 rounded-lg border px-4",
+                      form.noId === reason ? "border-selected bg-selected font-bold text-primary-foreground" : "border-input bg-card font-semibold text-foreground hover:bg-muted",
+                    )}
+                  >
+                    {reason === "not_carried" ? en.register.notCarried : en.register.noneHeld}
+                  </button>
+                ))}
               </div>
             )}
             {addingId

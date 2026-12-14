@@ -85,6 +85,9 @@ export type DetailsProblems = Partial<Record<DetailsField, string>>;
 /** The documents that say who a patient is, as against a number such as SHA's. */
 export const IDENTITY_DOCUMENTS: readonly IdentifierType[] = ["national_id", "passport", "birth_certificate", "alien_id", "refugee_id"];
 
+/** Why there is no identity document, as the clerk may put it right: one stays chosen. */
+export const NO_ID_REASONS = ["not_carried", "none_held"] as const satisfies readonly NonNullable<DetailsDraft["noId"]>[];
+
 const words = en.correct;
 const problemWords = en.register.problems;
 const shown = (phone: string | null) => (phone ? printedPhone(phone) : "");
@@ -278,16 +281,18 @@ export type EditKey = typeof ALONE[number] | "born" | `contact.${string}.${Conta
  * The form as the clerk has it: what is typed, the parts they changed since
  * it opened, and the parts a press saved since. A part neither changed nor
  * saved since follows the record as it is read again; one saved follows it
- * too, until the clerk changes it once more.
+ * too, until the clerk changes it once more. A new ID number saved is typed
+ * no longer, and is kept apart for the Done message.
  */
 export interface CorrectionForm {
   draft: DetailsDraft;
   edited: EditKey[];
   saved: EditKey[];
+  idSaved: { type: IdentifierType; value: string } | null;
 }
 
 /** The form as it opens on the record. */
-export const openedForm = (record: PatientRecord): CorrectionForm => ({ draft: detailsDraft(record), edited: [], saved: [] });
+export const openedForm = (record: PatientRecord): CorrectionForm => ({ draft: detailsDraft(record), edited: [], saved: [], idSaved: null });
 
 /** `draft` with the parts `keys` holds as typed, and the rest from `rest`; a new ID number and those added stay as typed. */
 function taking(draft: DetailsDraft, keys: ReadonlySet<string>, rest: DetailsDraft): DetailsDraft {
@@ -311,8 +316,15 @@ function taking(draft: DetailsDraft, keys: ReadonlySet<string>, rest: DetailsDra
  */
 export const shownForm = (form: CorrectionForm, now: DetailsDraft): DetailsDraft => taking(form.draft, new Set(form.edited), now);
 
-/** The form as the clerk changed and saved it since it opened (`opened`): for the Done message to list it all, over several presses. */
-export const sinceOpened = (form: CorrectionForm, opened: DetailsDraft): DetailsDraft => taking(form.draft, new Set([...form.edited, ...form.saved]), opened);
+/**
+ * The form as the clerk changed and saved it since it opened (`opened`):
+ * for the Done message to list it all, over several presses. A new ID
+ * number saved on an earlier press stands for one, unless another is typed.
+ */
+export function sinceOpened(form: CorrectionForm, opened: DetailsDraft): DetailsDraft {
+  const since = taking(form.draft, new Set([...form.edited, ...form.saved]), opened);
+  return form.idSaved && !filled(since.newIdNumber) ? { ...since, newIdType: form.idSaved.type, newIdNumber: form.idSaved.value } : since;
+}
 
 /** The parts a change to the form changes. */
 function editsOf(patch: Partial<DetailsDraft>): EditKey[] {
@@ -395,6 +407,7 @@ export function afterProgress(form: CorrectionForm, sent: Correction, progress: 
     },
     edited: form.edited.filter(key => !keys.has(key)),
     saved: withKeys(form.saved, saved),
+    idSaved: progress.idAdded && sent.newId ? { type: sent.newId.type, value: sent.newId.value } : form.idSaved,
   };
 }
 

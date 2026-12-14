@@ -69,7 +69,7 @@ export function LeaveVisit({ patientId, name, visit, readFailure, onReadAgain, o
   // A press still waiting for its answer, or refused while the clerk was away, shows its choice as it was sent; one
   // left unsent when the clerk was taken to another record, as it was left.
   const [sent] = useState(() => sentBody<LeaveBody>(leaveAction(patientId)));
-  const [left] = useState(() => keptDraft<{ how: How; pick: OpenedPick }>(leaveAction(patientId)));
+  const [left] = useState(() => keptDraft<{ how: How | null; pick: OpenedPick }>(leaveAction(patientId)));
   const [how, setHow] = useState<How | null>(sent?.how ?? left?.how ?? null);
   const [pick, setPick] = useState<OpenedPick>(sent ? (sent.how === "opened" ? sent.pick : NO_REASON) : left?.pick ?? NO_REASON);
   const [problem, setProblem] = useState<ReasonProblem | null>(null);
@@ -122,14 +122,17 @@ export function LeaveVisit({ patientId, name, visit, readFailure, onReadAgain, o
     dropDraft(leaveAction(patientId));
     onDone(state.result);
   }, [state, onDone, patientId]);
-  // The choice made and not yet sent is kept, for the form to open as it was left if the clerk is taken to another
-  // record; Back drops it.
+  // The choice made and not yet sent is kept, with a reason typed for the one choice offered, never pressed, for the
+  // form to open as it was left if the clerk is taken to another record; Back drops it, and so does Done: a form opened
+  // on an answer that came while the clerk was away is finished with, and never kept again.
   useEffect(() => {
-    if (how === null)
+    if (state.kind === "done")
+      return;
+    if (how === null && pick.code === null && pick.note === "")
       dropDraft(leaveAction(patientId));
     else
       keepDraft(leaveAction(patientId), { how, pick });
-  }, [how, pick, patientId]);
+  }, [how, pick, patientId, state.kind]);
 
   function back() {
     dropDraft(leaveAction(patientId));

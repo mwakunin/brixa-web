@@ -127,7 +127,7 @@ describe("a press refused part way", () => {
     newIdNumber: "A123",
     contacts: [{ ...draft.contacts[0], phone: "0733111223" }, { ...emptyContact, name: "Grace Njeri" }, { ...emptyContact, name: "Peter Njeri" }],
   };
-  const form: CorrectionForm = { draft: typed, edited: ["phone", "contact.c-1.phone"], saved: [] };
+  const form: CorrectionForm = { draft: typed, edited: ["phone", "contact.c-1.phone"], saved: [], idSaved: null };
   const grace = { id: "c-2", name: "Grace Njeri", relationship: null, phone: null, idDocument: null, addedAt: "2026-12-14T06:00:00.000Z" };
   const john = { ...record.contacts[0], phone: "+254733111223" };
   const answer = { ...record, phone: "+254712345679", contacts: [john, grace] };
@@ -151,7 +151,8 @@ describe("a press refused part way", () => {
     const shown = shownForm(after, detailsDraft(answer));
     expect([shown.phone, shown.contacts[0].phone]).toEqual(["0712 345 679", "0733 111 223"]);
     expect(correction(answer, shown, today)).toMatchObject({ ok: true, correction: { details: null, newId: null, contacts: [], newContacts: [{ at: 2, body: { name: "Peter Njeri" } }] } });
-    expect(correction(record, sinceOpened(after, draft), today).changed).toEqual(["the phone number", "John Njeri's details", "2 new next of kin"]);
+    // The ID number saved is typed no longer, and still listed.
+    expect(correction(record, sinceOpened(after, draft), today).changed).toEqual(["the phone number", "a new ID number", "John Njeri's details", "2 new next of kin"]);
   });
 
   it("never sends again what was saved, once changed at another desk: only a change of the clerk's own", () => {
@@ -170,7 +171,7 @@ describe("a press refused part way", () => {
   it("leaves alone the fields the saved details did not send", () => {
     if (!sent.ok)
       throw new Error("the correction typed is not valid");
-    const after = afterProgress({ draft: { ...typed, residence: "typed, not sent" }, edited: ["phone", "residence"], saved: [] }, sent.correction, { details: { ...answer, residence: "Soko" }, idAdded: false, contacts: [] });
+    const after = afterProgress({ draft: { ...typed, residence: "typed, not sent" }, edited: ["phone", "residence"], saved: [], idSaved: null }, sent.correction, { details: { ...answer, residence: "Soko" }, idAdded: false, contacts: [] });
 
     expect([after.draft.phone, after.draft.residence, after.draft.newIdNumber, after.edited]).toEqual(["0712 345 679", "typed, not sent", "A123", ["residence"]]);
   });

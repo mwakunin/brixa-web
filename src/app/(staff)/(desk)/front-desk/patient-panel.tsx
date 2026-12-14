@@ -19,6 +19,7 @@ import { IDEMPOTENCY_HEADER } from "@/lib/api/repeat-safe";
 import { mayReadAccount } from "@/lib/cashier";
 import { businessDate, clockTime } from "@/lib/dates";
 import { desksFor } from "@/lib/desks";
+import { dropDraft, keepDraft, keptDraft } from "@/lib/kept-drafts";
 import { formatKes } from "@/lib/money";
 import { type Fact, type FoundPatient, fullName, keptRecordOf, opNumberOf, type PatientRecord, recordFacts } from "@/lib/patients";
 import { leftWords, visitHere } from "@/lib/left-unseen";
@@ -103,8 +104,15 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
       return "correct";
     return hasAction(`same-person:${id}`) ? "same-person" : "record";
   });
-  // The outside request's form, kept here so going back to the record and returning finds it as it was left.
-  const [testsDraft, setTestsDraft] = useState<WalkInDraft>(() => sentOutsideTests(id) ?? emptyWalkIn);
+  // The outside request's form, kept here so going back to the record and returning finds it as it was left; and kept
+  // for the patient until it is entered, so being taken to another record, or to the visits still open, loses none of it.
+  const [testsDraft, setTestsDraft] = useState<WalkInDraft>(() => sentOutsideTests(id) ?? keptDraft<WalkInDraft>(`outside-tests:${id}`) ?? emptyWalkIn);
+  useEffect(() => {
+    if (testsDraft === emptyWalkIn)
+      dropDraft(`outside-tests:${id}`);
+    else
+      keepDraft(`outside-tests:${id}`, testsDraft);
+  }, [testsDraft, id]);
   // The tests entered from an outside request, for the Done message.
   const [entered, setEntered] = useState<WalkInOrder | null>(null);
   const enteredTests = useCallback((order: WalkInOrder) => {
