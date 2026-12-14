@@ -50,11 +50,14 @@ function pressWords(how: How, name: string, visit: Visit): string {
  * press is repeat-safe: with no answer, what was sent is held and the only
  * way on is Try again.
  */
-export function LeaveVisit({ patientId, name, visit, onDone, onBack }: {
+export function LeaveVisit({ patientId, name, visit, readFailure, onReadAgain, onDone, onBack }: {
   patientId: string;
   name: string;
-  /** The visit open here; null while the visits are read, or once none is open. */
-  visit: Visit | null;
+  /** The visit open here; null once none is open, undefined while the visits are read. */
+  visit: Visit | null | undefined;
+  /** Why the visits could not be read, while none were read before. */
+  readFailure: unknown;
+  onReadAgain: () => void;
   onDone: (done: LeaveDone) => void;
   onBack: () => void;
 }) {
@@ -70,23 +73,26 @@ export function LeaveVisit({ patientId, name, visit, onDone, onBack }: {
 
   const leave = useRepeatSafe<LeaveBody, LeaveDone>(leaveAction(patientId), async ({ key, body }, signal) => {
     const headers = { [IDEMPOTENCY_HEADER]: key };
-    // The visits already read take each answer, so the record need not be read again to show it.
-    const known = (change: (visit: Visit) => Visit) =>
+    // The visits already read take each answer, so the record need not be read again to show it. A read of them begun
+    // before the answer would bring them back as they were: it is stopped first.
+    const known = async (change: (visit: Visit) => Visit) => {
+      await queryClient.cancelQueries({ queryKey: visitsKey(patientId), exact: true });
       queryClient.setQueryData<Visit[]>(visitsKey(patientId), visits => visits?.map(one => (one.id === body.visit.id ? change(one) : one)));
+    };
     let done: LeaveDone;
     if (body.how === "left") {
       const left = await unwrap(api.POST("/encounters/{id}/left-unseen", { params: { path: { id: body.visit.id } }, headers, signal }));
-      known(() => left.encounter);
+      await known(() => left.encounter);
       done = { how: "left", left };
     }
     else if (body.how === "queued") {
       await unwrap(api.POST("/queue-entries/{id}/remove", { params: { path: { id: body.entryId } }, body: { outcome: "cancelled" }, headers, signal }));
-      known(one => ({ ...one, queue: null }));
+      await known(one => ({ ...one, queue: null }));
       done = { how: "queued", point: body.point };
     }
     else {
       const cancelled = await unwrap(api.POST("/encounters/{id}/cancel", { params: { path: { id: body.visit.id } }, body: { reason: body.reason }, headers, signal }));
-      known(() => cancelled);
+      await known(() => cancelled);
       done = { how: "opened" };
     }
     // Someone fewer waits where they were.
@@ -96,8 +102,9 @@ export function LeaveVisit({ patientId, name, visit, onDone, onBack }: {
   const { state } = leave;
   const waiting = waitingIn(state);
   const held = waiting !== null;
-  // While the answer is awaited, the visit as sent: read again, it may be closed already, by the press itself.
-  const shown = waiting?.body.visit ?? visit;
+  // While the answer is awaited, the visit as sent: read again, it may be closed already, by the press itself. A refusal
+  // shows with it too once the visit is no longer open, closed meanwhile elsewhere.
+  const shown = waiting?.body.visit ?? visit ?? (state.kind === "refused" ? state.action.body.visit : null);
 
   // An answer that came while the clerk was away is shown once they are back, as one that comes now is.
   useEffect(() => {
@@ -119,7 +126,14 @@ export function LeaveVisit({ patientId, name, visit, onDone, onBack }: {
     return (
       <>
         <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
-          <p role="status" className="text-muted-foreground">{en.frontDesk.opening}</p>
+          {readFailure
+            ? (
+                <Alert variant="problem">
+                  <AlertDescription>{en.visits.readFailed(failureText(readFailure))}</AlertDescription>
+                  <Button variant="link" className="self-start" onClick={onReadAgain}>{en.errors.tryAgain}</Button>
+                </Alert>
+              )
+            : <p role="status" className="text-muted-foreground">{visit === null ? words.noneOpen(name) : en.frontDesk.opening}</p>}
         </div>
         <div className="flex flex-none flex-col gap-2 border-t border-border bg-card px-6 py-3.5 shadow-[0_-6px_16px_rgba(15,23,42,0.06)]">
           <Button variant="second" disabled={held} onClick={onBack}>{words.backToRecord(name)}</Button>

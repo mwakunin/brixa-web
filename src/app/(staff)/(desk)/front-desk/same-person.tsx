@@ -60,7 +60,9 @@ export function SamePerson({ record, chosen: first, onMarked, onBack }: {
   const main = useRef<HTMLButtonElement>(null);
   const mark = useRepeatSafe<Marking, Marked>(markAction(record.id), async ({ key, body }, signal) => {
     const marked = await unwrap(api.POST("/patients/{id}/same-person", { params: { path: { id: body.patientId } }, body: { otherPatientId: body.other.id }, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
-    // The record marked now says which is kept, and searches say so too: they are asked again.
+    // The record marked now says which is kept, and searches say so too: they are asked again. A read of it begun before
+    // the answer would bring it back unmarked: it is stopped first.
+    await queryClient.cancelQueries({ queryKey: patientKey(marked.marked.id), exact: true });
     queryClient.setQueryData<PatientRecord>(patientKey(marked.marked.id), known => known && { ...known, sameAs: marked.kept });
     void queryClient.invalidateQueries({ queryKey: searchesKey });
     return marked;
@@ -219,6 +221,9 @@ export function SameAsNote({ marked, kept, justNow, onUndone }: {
   const main = useRef<HTMLButtonElement>(null);
   const undo = useRepeatSafe<Undoing, PatientRecord>(undoAction(marked.id), async ({ key, body }, signal) => {
     const record = await unwrap(api.POST("/patients/{id}/same-person/undo", { params: { path: { id: body.markedId } }, body: { reason: body.reason }, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
+    // The record as it is now, kept: a read of it begun before the answer would bring the mark back, so it is stopped first.
+    await queryClient.cancelQueries({ queryKey: patientKey(record.id), exact: true });
+    queryClient.setQueryData(patientKey(record.id), record);
     void queryClient.invalidateQueries({ queryKey: searchesKey });
     return record;
   });

@@ -38,6 +38,8 @@ export function FrontDesk() {
   const [term, setTerm] = useState("");
   // The search's own row for the patient chosen, shown while their record opens.
   const [chosen, setChosen] = useState<FoundPatient | null>(null);
+  // The row chosen when it was marked as the same person as the record that opened instead: for its mark to be undone.
+  const [foundAs, setFoundAs] = useState<FoundPatient | null>(null);
   // A registration still waiting for its answer, or refused while the desk was left, shows its form as it was sent.
   const [draft, setDraft] = useState<RegistrationDraft>(() => sentBody<Registering>("register")?.draft ?? emptyDraft);
   // A patient just registered, with what the clerk asked to follow.
@@ -49,24 +51,31 @@ export function FrontDesk() {
   const open = useCallback((id: string, row: FoundPatient | null) => {
     void queryClient.invalidateQueries({ queryKey: patientKey(id) });
     setChosen(row);
+    setFoundAs(null);
     setArrival(null);
     window.history.replaceState(null, "", `?patient=${id}`);
   }, [queryClient]);
 
-  // A record marked as the same person as another leads to the one kept, whose row this is not.
+  // A record marked as the same person as another leads to the one kept, whose row this is not; it says which was chosen.
   function choose(patient: FoundPatient) {
-    if (patient.sameAs)
+    if (patient.sameAs) {
       open(patient.sameAs.id, null);
-    else
+      setFoundAs(patient);
+    }
+    else {
       open(patient.id, patient);
+    }
   }
 
   // A visit or a check-in refused for a record marked as the same person opens the one kept.
   const openKept = useCallback((id: string) => open(id, null), [open]);
+  // The record chosen, marked as the same person as the one that opened instead, opened after all: its mark is undone there.
+  const openMarked = useCallback((marked: FoundPatient) => open(marked.id, marked), [open]);
 
   function findNext() {
     setTerm("");
     setChosen(null);
+    setFoundAs(null);
     setArrival(null);
     window.history.replaceState(null, "", window.location.pathname);
     searchInput.current?.focus();
@@ -124,10 +133,12 @@ export function FrontDesk() {
               key={patientId}
               id={patientId}
               found={chosen?.id === patientId ? chosen : null}
+              foundAs={foundAs}
               arrival={arrival?.patientId === patientId ? arrival : null}
               onArrivalSent={arrivalSent}
               onNext={findNext}
               onOpenKept={openKept}
+              onOpenMarked={openMarked}
             />
           )
         : (

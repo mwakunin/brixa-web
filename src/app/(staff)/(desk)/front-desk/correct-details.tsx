@@ -9,8 +9,8 @@ import { Button } from "@/components/ui/button";
 import { patientKey, searchesKey } from "@/hooks/use-patients";
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
-import { ApiError, failureText, unwrap } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER, type WriteState } from "@/lib/api/repeat-safe";
+import { ApiError, failureText } from "@/lib/api/refusal";
+import { IDEMPOTENCY_HEADER, unwrapReplayed, type WriteState } from "@/lib/api/repeat-safe";
 import {
   addedContact,
   afterProgress,
@@ -30,6 +30,7 @@ import {
   ID_TYPES,
   type IdentifierType,
   type Progress,
+  rebased,
   type Step,
 } from "@/lib/correct-details";
 import { businessDate } from "@/lib/dates";
@@ -101,7 +102,9 @@ function fieldsOf(patch: Partial<DetailsDraft>): string[] {
  * `<key>.details`, a new ID number as `<key>.id`, each next of kin changed
  * as `<key>.contact.<n>` and each added as `<key>.new.<n>`. Each answer is
  * the record, kept at once, so a refusal part way leaves what was saved on
- * the record, and the next press sends only the rest.
+ * the record; the form then shows it as saved, and the next press sends
+ * only the rest. A field the clerk has not changed follows the record as it
+ * is read again, so a correction made meanwhile elsewhere is not undone.
  *
  * An ID number on file is shown, not changed, until the API can correct one.
  */
@@ -120,42 +123,61 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
   const save = useRepeatSafe<Correcting, Corrected>(action(record.id), async ({ key, body }, signal) => {
     const id = body.patientId;
     const { correction: change } = body;
-    const progress: Progress = { idAdded: false, added: [] };
+    const progress: Progress = { details: null, idAdded: false, contacts: [] };
     const headers = (part: string) => ({ [IDEMPOTENCY_HEADER]: `${key}.${part}` });
-    // Each answer is the whole record, kept as it comes: a later request refused finds the earlier ones' work on it.
-    async function step(which: Step, request: () => Promise<PatientRecord>): Promise<PatientRecord> {
-      let answer: PatientRecord;
+    let replayed = false;
+    // Each answer is the whole record, kept as it comes: a later request refused finds the earlier ones' work on it. One
+    // given again from the first time its key was sent may be older than a read made since: the record is read again.
+    async function step(which: Step, call: () => Promise<{ data?: PatientRecord; error?: unknown; response: Response }>): Promise<PatientRecord> {
+      let answer: { data: PatientRecord; replayed: boolean };
       try {
-        answer = await request();
+        answer = await unwrapReplayed(call());
       }
       catch (error) {
         throw error instanceof ApiError ? new CorrectionRefused(error, which, progress) : error;
       }
-      queryClient.setQueryData(patientKey(id), answer);
-      return answer;
+      if (answer.replayed)
+        replayed = true;
+      else
+        queryClient.setQueryData(patientKey(id), answer.data);
+      return answer.data;
     }
 
     let now: PatientRecord | null = null;
     const { details, newId } = change;
-    if (details)
-      now = await step("details", () => unwrap(api.PATCH("/patients/{id}", { params: { path: { id } }, body: details, headers: headers("details"), signal })));
-    if (newId) {
-      now = await step("newId", () => unwrap(api.POST("/patients/{id}/identifiers", { params: { path: { id } }, body: newId, headers: headers("id"), signal })));
-      progress.idAdded = true;
+    try {
+      if (details) {
+        now = await step("details", () => api.PATCH("/patients/{id}", { params: { path: { id } }, body: details, headers: headers("details"), signal }));
+        progress.details = now;
+      }
+      if (newId) {
+        now = await step("newId", () => api.POST("/patients/{id}/identifiers", { params: { path: { id } }, body: newId, headers: headers("id"), signal }));
+        progress.idAdded = true;
+      }
+      for (const { at, id: contactId, body: contact } of change.contacts) {
+        const answer = await step({ contact: at }, () => api.PATCH("/patients/{id}/contacts/{contactId}", { params: { path: { id, contactId } }, body: contact, headers: headers(`contact.${at}`), signal }));
+        const saved = answer.contacts.find(known => known.id === contactId);
+        if (saved)
+          progress.contacts.push({ at, contact: saved });
+        now = answer;
+      }
+      for (const { at, body: contact } of change.newContacts) {
+        const answer = await step({ contact: at }, () => api.POST("/patients/{id}/contacts", { params: { path: { id } }, body: contact, headers: headers(`new.${at}`), signal }));
+        const added = addedContact(body.draft, answer, contact.name, progress.contacts.map(known => known.contact.id));
+        if (added)
+          progress.contacts.push({ at, contact: added });
+        now = answer;
+      }
     }
-    for (const { at, id: contactId, body: contact } of change.contacts)
-      now = await step({ contact: at }, () => unwrap(api.PATCH("/patients/{id}/contacts/{contactId}", { params: { path: { id, contactId } }, body: contact, headers: headers(`contact.${at}`), signal })));
-    for (const { at, body: contact } of change.newContacts) {
-      const answer = await step({ contact: at }, () => unwrap(api.POST("/patients/{id}/contacts", { params: { path: { id } }, body: contact, headers: headers(`new.${at}`), signal })));
-      const added = addedContact(body.draft, answer, contact.name, progress.added.map(known => known.id));
-      if (added)
-        progress.added.push({ at, id: added });
-      now = answer;
+    finally {
+      // A name or number saved shows in the searches on screen, though a later request was refused.
+      if (progress.details || progress.idAdded)
+        void queryClient.invalidateQueries({ queryKey: searchesKey });
+      if (replayed)
+        void queryClient.invalidateQueries({ queryKey: patientKey(id), exact: true });
     }
     if (!now)
       throw new Error("A correction was sent with nothing in it");
-    // A name or number corrected shows in the searches on screen.
-    void queryClient.invalidateQueries({ queryKey: searchesKey });
     return { record: now, changed: body.changed };
   });
   const { state } = save;
@@ -163,8 +185,9 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
 
   // The form, from the record, or as it was sent when the panel was left with the save unanswered or refused.
   const [draft, setDraft] = useState<DetailsDraft>(() => sentCorrection(record.id) ?? detailsDraft(record));
-  // The record as the form opened, for the Done message to list everything saved since, over several presses.
+  // The record as the form opened: what the clerk has changed since is theirs to send, and the Done message lists it, over several presses.
   const [opened] = useState(record);
+  const [openedDraft] = useState(() => detailsDraft(record));
   // Next of kin opened to be changed, by id; one added, or one changed in a form shown again, is open already.
   const [changing, setChanging] = useState<Set<string>>(() => new Set(draft.contacts.flatMap((contact) => {
     const onFile = record.contacts.find(known => known.id === contact.id);
@@ -192,37 +215,44 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
       onSaved(state.result);
   }, [state, onSaved]);
 
-  // What a press refused part way saved is on the record now: the form stops sending it, whichever screen pressed.
-  const progress = state.kind === "refused" && state.error instanceof CorrectionRefused ? state.error.progress : null;
-  const form = progress ? afterProgress(draft, progress) : draft;
+  // What a press refused part way saved is on the record now: put into the form once, as it was sent, whichever screen
+  // pressed, so the next press sends only the rest, and what is typed after it stays.
+  const [progressShown, setProgressShown] = useState<unknown>(null);
+  if (state.kind === "refused" && state.error instanceof CorrectionRefused && state.error !== progressShown) {
+    setProgressShown(state.error);
+    setDraft(afterProgress(state.action.body.draft, state.action.body.correction, state.error.progress));
+  }
+  // What the clerk has not changed shows the record as read since.
+  const form = rebased(draft, openedDraft, detailsDraft(record));
   const now = correction(record, form, today);
   const duplicate = duplicateIn(state);
   // The other patient's number stands while the number typed is the one checked: a change is checked again.
   const stillChecked = duplicate !== null && form.newIdType === duplicate.sent.type && form.newIdNumber.trim() === duplicate.sent.value;
 
   function change(patch: Partial<DetailsDraft>) {
-    setDraft({ ...form, ...patch });
+    setDraft({ ...draft, ...patch });
     const cleared = fieldsOf(patch);
     setProblems(known => Object.fromEntries(Object.entries(known).filter(([field]) => !cleared.includes(field))));
   }
 
   function changeContact(at: number, patch: Partial<ContactDraft>) {
-    setDraft({ ...form, contacts: form.contacts.map((contact, index) => (index === at ? { ...contact, ...patch } : contact)) });
+    setDraft({ ...draft, contacts: draft.contacts.map((contact, index) => (index === at ? { ...contact, ...patch } : contact)) });
     setProblems(known => Object.fromEntries(Object.entries(known).filter(([field]) => !Object.keys(patch).some(key => field === `contacts.${at}.${key}`))));
   }
 
   /** A next of kin on file put back as they are on the record, and closed. */
   function keepContact(at: number, id: string) {
-    const onFile = record.contacts.find(known => known.id === id);
+    // As the form opened, to follow the record; one saved since it opened, as the record has them.
+    const onFile = openedDraft.contacts.find(known => known.id === id) ?? record.contacts.map(contactDraft).find(known => known.id === id);
     if (onFile)
-      setDraft({ ...form, contacts: form.contacts.map((contact, index) => (index === at ? contactDraft(onFile) : contact)) });
+      setDraft({ ...draft, contacts: draft.contacts.map((contact, index) => (index === at ? onFile : contact)) });
     setChanging(known => new Set([...known].filter(open => open !== id)));
     setProblems(known => Object.fromEntries(Object.entries(known).filter(([field]) => !field.startsWith(`contacts.${at}.`))));
   }
 
   /** Someone added and taken off again: those after them move up, and their problems with them. */
   function removeContact(at: number) {
-    setDraft({ ...form, contacts: form.contacts.filter((_, index) => index !== at) });
+    setDraft({ ...draft, contacts: draft.contacts.filter((_, index) => index !== at) });
     setProblems(known => Object.fromEntries(Object.entries(known).filter(([field]) => !field.startsWith("contacts."))));
   }
 
@@ -248,7 +278,6 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
       answered(await save.press(state.action.body));
       return;
     }
-    setDraft(form);
     if (!now.ok) {
       setProblems(now.problems);
       setRefused(en.register.checkFields);
@@ -262,7 +291,7 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
     }
     const { newId } = now.correction;
     const request = { ...now.correction, newId: newId && confirmNotDuplicate ? { ...newId, confirmNotDuplicate: true } : newId };
-    answered(await save.press({ patientId: record.id, correction: request, changed: correction(opened, form, today).changed, draft: form }));
+    answered(await save.press({ patientId: record.id, correction: request, changed: correction(opened, draft, today).changed, draft }));
   }
 
   // "See the marked fields" goes once none is left; a refusal of the API's stays until the next press. One that
@@ -378,7 +407,7 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
           onChange={changeContact}
           onKeep={keepContact}
           onRemove={removeContact}
-          onAdd={() => change({ contacts: [...form.contacts, { ...emptyContact }] })}
+          onAdd={() => change({ contacts: [...draft.contacts, { ...emptyContact }] })}
         />
       </fieldset>
       <div className="flex flex-none flex-col gap-2 border-t border-border bg-card px-6 py-3.5 shadow-[0_-6px_16px_rgba(15,23,42,0.06)]">

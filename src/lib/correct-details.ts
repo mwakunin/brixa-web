@@ -56,10 +56,15 @@ export interface Correction {
 /** One of the requests a correction is sent as. */
 export type Step = "details" | "newId" | { contact: number };
 
-/** What was saved before a request was refused: the new ID number, and the next of kin added, by their place in the form. */
+/**
+ * What was saved before a request was refused, as each answer had it: the
+ * details, the new ID number, and each next of kin changed or added, by
+ * their place in the form as it was sent.
+ */
 export interface Progress {
+  details: PatientRecord | null;
   idAdded: boolean;
-  added: { at: number; id: string }[];
+  contacts: { at: number; contact: PatientRecord["contacts"][number] }[];
 }
 
 /**
@@ -253,24 +258,69 @@ export function correction(record: PatientRecord, draft: DetailsDraft, today: st
  * just added, found by the name sent. Those added before it in the same
  * press are passed as `taken`.
  */
-export function addedContact(draft: DetailsDraft, answer: PatientRecord, name: string, taken: string[]): string | null {
+export function addedContact(draft: DetailsDraft, answer: PatientRecord, name: string, taken: string[]): PatientRecord["contacts"][number] | null {
   const known = new Set([...draft.contacts.flatMap(contact => (contact.id === null ? [] : [contact.id])), ...taken]);
-  return answer.contacts.find(contact => !known.has(contact.id) && contact.name === name)?.id ?? null;
+  return answer.contacts.find(contact => !known.has(contact.id) && contact.name === name) ?? null;
 }
 
+/** The fields of the form each field of the details sets. */
+const SET_BY: Partial<Record<keyof DetailsBody, (keyof DetailsDraft)[]>> = {
+  givenName: ["givenName"],
+  middleNames: ["middleNames"],
+  familyName: ["familyName"],
+  sex: ["sex"],
+  dateOfBirth: ["day", "month", "year", "age"],
+  estimatedAgeYears: ["day", "month", "year", "age"],
+  phone: ["phone"],
+  residence: ["residence"],
+  noIdReason: ["noId"],
+};
+
 /**
- * The form once what a refused press saved is known: the new ID number is
- * on the record and no longer typed, and each next of kin added is on file
- * by their id, so the next press sends neither again. Doing it twice is
- * doing it once.
+ * The form as it was sent (`draft`, sent as `sent`), once what a press
+ * refused part way saved is known: each field saved shows as the answer
+ * has it (a phone as printed), the new ID number is on the record and no
+ * longer typed, and each next of kin saved is on file by their id, so the
+ * next press sends none of it again. Put into the form once, when the
+ * refusal comes: what is typed after it stays.
  */
-export function afterProgress(draft: DetailsDraft, progress: Progress): DetailsDraft {
+export function afterProgress(draft: DetailsDraft, sent: Correction, progress: Progress): DetailsDraft {
+  const saved = progress.details && sent.details ? detailsDraft(progress.details) : null;
+  const fields = saved && sent.details ? Object.keys(sent.details).flatMap(key => SET_BY[key as keyof DetailsBody] ?? []) : [];
   return {
     ...draft,
+    ...(saved && Object.fromEntries(fields.map(field => [field, saved[field]]))),
     ...(progress.idAdded && { newIdNumber: "" }),
     contacts: draft.contacts.map((contact, at) => {
-      const added = progress.added.find(known => known.at === at);
-      return added && contact.id === null ? { ...contact, id: added.id } : contact;
+      const known = progress.contacts.find(one => one.at === at);
+      return known ? contactDraft(known.contact) : contact;
+    }),
+  };
+}
+
+const ALONE = ["givenName", "middleNames", "familyName", "sex", "phone", "residence", "noId"] as const;
+const BORN = ["day", "month", "year", "age"] as const;
+const CONTACT_FIELDS = ["name", "relationship", "phone", "idNumber"] as const;
+
+/**
+ * The form as the record now stands: what the clerk has not changed since
+ * the form opened (`opened`) follows the record as read since (`now`), so a
+ * correction made meanwhile at another desk shows, and is never sent back
+ * as it was. The date of birth and the age go together.
+ */
+export function rebased(draft: DetailsDraft, opened: DetailsDraft, now: DetailsDraft): DetailsDraft {
+  const follow = (fields: readonly (keyof DetailsDraft)[]) =>
+    fields.every(field => draft[field] === opened[field]) ? Object.fromEntries(fields.map(field => [field, now[field]])) : {};
+  return {
+    ...draft,
+    ...Object.assign({}, ...ALONE.map(field => follow([field]))),
+    ...follow(BORN),
+    contacts: draft.contacts.map((contact) => {
+      const was = contact.id === null ? undefined : opened.contacts.find(one => one.id === contact.id);
+      const is = contact.id === null ? undefined : now.contacts.find(one => one.id === contact.id);
+      if (!was || !is)
+        return contact;
+      return { ...contact, ...Object.fromEntries(CONTACT_FIELDS.filter(field => contact[field] === was[field]).map(field => [field, is[field]])) };
     }),
   };
 }

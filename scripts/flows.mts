@@ -168,6 +168,45 @@ async function within<T>(what: string, waited: Promise<T>, ms = 30_000): Promise
   }
 }
 
+/**
+ * The next GET from `on` that `call` matches is answered as the API has it now, but held back from the page until the
+ * returned function is called: a read under way while the page writes, bringing what was true before the write. The
+ * function gives the answer to the page, waits until the page has had it, and stops holding.
+ */
+async function holdRead(on: Page, call: (url: URL) => boolean): Promise<() => Promise<void>> {
+  let give!: () => void;
+  const given = new Promise<void>((resolve) => {
+    give = resolve;
+  });
+  let ended: Promise<void> | null = null;
+  await on.route(call, async (route) => {
+    if (ended || route.request().method() !== "GET")
+      return route.fallback();
+    const held = route.request();
+    ended = new Promise<void>((resolve) => {
+      const done = (request: PageRequest) => {
+        if (request === held)
+          resolve();
+      };
+      on.on("requestfinished", done);
+      on.on("requestfailed", done);
+    });
+    const answer = await route.fetch();
+    await given;
+    // The page may have stopped waiting for it.
+    await route.fulfill({ response: answer }).catch(() => undefined);
+  });
+  return async () => {
+    if (!ended)
+      throw new Error("the read to hold was never sent");
+    give();
+    await within("the read held, given to the page", ended);
+    await on.unroute(call);
+    // Long enough for the page to act on what it was given.
+    await on.waitForTimeout(300);
+  };
+}
+
 /** The newest link to `linkPath` emailed to `to` since `since`, from the development API's mail folder. */
 async function emailedLink(to: string, linkPath: string, since: number): Promise<string> {
   for (let tries = 0; tries < 40; tries++) {
@@ -1285,7 +1324,7 @@ const registerFlow: Flow = {
 
 const detailsFlow: Flow = {
   name: "details",
-  about: "the clerk corrects a made-up patient's middle name, phone and where they live through a lost answer under one key, sending only what changed; is stopped from taking a phone off; changes a next of kin and adds two, one refused at their phone, and the next press adds only that one; adds a passport another record has, marks the two as one person from there, undoes it with why, and adds the number anyway",
+  about: "the clerk corrects a made-up patient's middle name, phone and where they live through a lost answer under one key, sending only what changed, and keeps the record as read since, not as the answer given again; is stopped from taking a phone off; changes the middle name and a next of kin and adds two, one refused at their phone, and the next press, after a blank row is removed, adds only that one; adds a passport another record has and marks the two as one person from there; finds the record marked through the one kept, undoes the mark there with why through a read under way, and adds the number anyway; keeps a correction made at another desk meanwhile; and marks the two again from the newer record through a read under way",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -1297,15 +1336,24 @@ const detailsFlow: Flow = {
     const kinName = `Juma ${familyName}`;
     const passport = `P${RUN}`.toUpperCase();
     const match = page.getByRole("button", { name: new RegExp(`^${name}`) });
+    // The patient once their middle name is corrected, and the other record.
+    const asha = page.getByRole("button", { name: new RegExp(`^Asha (Wanjiku )?(Amani )?${familyName}`) });
+    const otherRow = page.getByRole("button", { name: new RegExp(`^${otherName}`) });
     let facilityId = "";
     let patientId = "";
     let otherId = "";
+    let otherVisitId = "";
     let opNumber = "";
     let otherOp = "";
 
     interface Patient { phone: string | null; residence: string | null; middleNames: string | null; sameAs: { id: string } | null; identifiers: { type: string; value: string }[]; contacts: { id: string; name: string; phone: string | null; relationship: string | null }[]; numbers: { kind: string; number: string }[] }
     const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
     const recordOf = async (id: string) => await (await context.request.get(`${API_URL}/patients/${id}`, { headers: { "x-facility-id": facilityId } })).json() as Patient;
+    /** A record's read, held back while the page writes (`holdRead`). */
+    const holdRecord = (id: string) => holdRead(page, url => url.pathname === `/patients/${id}`);
+    /** A correction made at another desk, through the API. */
+    const elsewhere = async (what: string, data: Record<string, unknown>) =>
+      expect(what, (await context.request.patch(`${API_URL}/patients/${patientId}`, { headers: as(), data })).status(), 200);
     // Every change the page sends to the API, with what it sends.
     const sent: { method: string; path: string; body: unknown; key: string }[] = [];
     page.on("request", (request) => {
@@ -1339,6 +1387,10 @@ const detailsFlow: Flow = {
       const otherRecord = await other.json() as Patient & { id: string };
       otherId = otherRecord.id;
       otherOp = otherRecord.numbers.find(number => number.kind === "outpatient")?.number ?? "";
+      // Here today before any mark: their visit carries on once they are marked.
+      const visit = await context.request.post(`${API_URL}/encounters`, { headers: as(), data: { patientId: otherId, kind: "opd" } });
+      expect("opening the other patient's visit", visit.status(), 201);
+      otherVisitId = (await visit.json() as { id: string }).id;
     });
 
     await step("Correct the details shows the record as a form, the phone as printed and the next of kin in a table, with nothing changed yet", async () => {
@@ -1363,7 +1415,7 @@ const detailsFlow: Flow = {
       await page.getByRole("definition").filter({ hasText: "0700 000 001" }).waitFor();
     });
 
-    await step("the middle name, the phone and where they live are saved through a lost answer: Try again resends the one key, and only what changed is sent", async () => {
+    await step("the middle name, the phone and where they live are saved through a lost answer: Try again resends the one key, only what changed is sent, and the record shows as read since, not as the answer given again", async () => {
       await correct.click();
       await page.getByLabel(/^Middle names/).fill("Wanjiku");
       await page.getByLabel("Phone", { exact: true }).fill("0700 000 009");
@@ -1385,6 +1437,12 @@ const detailsFlow: Flow = {
       await save.click();
       await alert(page, "No answer: the connection dropped").waitFor();
       expect("the form, held as sent", await page.getByLabel("Phone", { exact: true }).isDisabled(), true);
+      // Corrected at another desk meanwhile, and read here on coming back to the patient: newer than the answer given again.
+      await elsewhere("the date of birth, corrected elsewhere", { dateOfBirth: "1992-03-03" });
+      await otherRow.click();
+      await heading(page).filter({ hasText: otherName }).waitFor();
+      await asha.click();
+      await heading(page).filter({ hasText: /^Asha Wanjiku / }).waitFor();
       const replayed = page.waitForResponse(response => response.url() === `${API_URL}/patients/${patientId}` && response.request().method() === "PATCH");
       await page.getByRole("button", { name: "Try again: save the changes" }).click();
       expect("the answer, replayed", (await replayed).headers()["idempotent-replayed"], "true");
@@ -1393,35 +1451,44 @@ const detailsFlow: Flow = {
       await page.unroute(`${API_URL}/patients/${patientId}`);
       expect("what was sent", sent.map(change => [change.method, change.body]), [["PATCH", { middleNames: "Wanjiku", phone: "0700 000 009", residence: "Mlimani village" }], ["PATCH", { middleNames: "Wanjiku", phone: "0700 000 009", residence: "Mlimani village" }]]);
       await heading(page).filter({ hasText: `Asha Wanjiku ${familyName}` }).waitFor();
+      await page.locator("dl > div").filter({ has: page.getByText("Born", { exact: true }) }).getByText("3 March 1992", { exact: true }).waitFor({ timeout: 10_000 });
       const record = await recordOf(patientId);
       expect("the record", [record.middleNames, record.phone, record.residence], ["Wanjiku", "+254700000009", "Mlimani village"]);
     });
 
-    await step("a next of kin changed and two added: one refused at their phone is said there, and the next press adds only them", async () => {
+    await step("the middle name and a next of kin changed and two added: one refused at their phone is said there, the name saved shows in the search, and the next press, once a blank row is removed, adds only them", async () => {
       sent.length = 0;
       await correct.click();
+      await page.getByLabel(/^Middle names/).fill("Wanjiku Amani");
       await page.getByRole("button", { name: `Change ${kinName}'s details` }).click();
-      await page.getByRole("group", { name: `Change ${kinName}'s details` }).getByLabel("Phone").fill("0700 000 003");
-      await page.getByRole("button", { name: "Add another person" }).click();
-      await page.getByRole("button", { name: "Add another person" }).click();
+      // Typed as dialled, without spaces: saved, it is printed with them, and is not sent again.
+      await page.getByRole("group", { name: `Change ${kinName}'s details` }).getByLabel("Phone").fill("0700000003");
+      for (let row = 0; row < 3; row++)
+        await page.getByRole("button", { name: "Add another person" }).click();
       const added = page.getByRole("group", { name: "Someone new" });
-      await added.nth(0).getByLabel("Name").fill(`Grace ${familyName}`);
-      await added.nth(0).getByLabel(/^Who they are/).fill("Sister");
-      await added.nth(1).getByLabel("Name").fill(`Peter ${familyName}`);
-      await added.nth(1).getByLabel("Phone").fill("0712");
-      await page.getByText(`Changed: ${kinName}'s details and 2 new next of kin.`).waitFor();
+      // The first row added is left blank, and sends nothing.
+      await added.nth(1).getByLabel("Name").fill(`Grace ${familyName}`);
+      await added.nth(1).getByLabel(/^Who they are/).fill("Sister");
+      await added.nth(2).getByLabel("Name").fill(`Peter ${familyName}`);
+      await added.nth(2).getByLabel("Phone").fill("0712");
+      await page.getByText(`Changed: the middle names, ${kinName}'s details and 2 new next of kin.`).waitFor();
       await save.click();
       await alert(page, "Not done").filter({ hasText: "Some details are missing or need checking" }).waitFor();
       // Grace was added before Peter was refused: on file now, a row of the table.
       await page.getByRole("row").filter({ hasText: `Grace ${familyName}` }).getByRole("button", { name: `Change Grace ${familyName}'s details` }).waitFor();
-      expect("people still to add", await added.count(), 1);
-      const peterPhone = added.getByLabel("Phone");
+      expect("people still to add", await added.count(), 2);
+      expect("the next of kin's phone, as saved", await page.getByRole("group", { name: `Change ${kinName}'s details` }).getByLabel("Phone").inputValue(), "0700 000 003");
+      await page.getByRole("button", { name: new RegExp(`^Asha Wanjiku Amani ${familyName}`) }).waitFor();
+      const peterPhone = added.nth(1).getByLabel("Phone");
       expect("Peter's phone, said not accepted", await readOut(peterPhone), "Not a phone number we recognise. A number from outside Kenya needs its country code, starting with +.");
-      expect("what was sent", sent.map(change => [change.method, change.path.replace(patientId, "…").replace(/contacts\/[\w-]+/, "contacts/…")]), [["PATCH", "/patients/…/contacts/…"], ["POST", "/patients/…/contacts"], ["POST", "/patients/…/contacts"]]);
+      expect("what was sent", sent.map(change => [change.method, change.path.replace(patientId, "…").replace(/contacts\/[\w-]+/, "contacts/…")]), [["PATCH", "/patients/…"], ["PATCH", "/patients/…/contacts/…"], ["POST", "/patients/…/contacts"], ["POST", "/patients/…/contacts"]]);
       sent.length = 0;
-      await peterPhone.fill("0700 000 004");
+      // The blank row taken off: those after it move up.
+      await added.nth(0).getByRole("button", { name: "Remove" }).click();
+      expect("people still to add", await added.count(), 1);
+      await added.getByLabel("Phone").fill("0700 000 004");
       await save.click();
-      await page.getByRole("status").filter({ hasText: `Saved: ${kinName}'s details and 2 new next of kin.` }).waitFor();
+      await page.getByRole("status").filter({ hasText: `Saved: the middle names, ${kinName}'s details and 2 new next of kin.` }).waitFor();
       expect("what was sent again", sent.map(change => [change.method, change.body]), [["POST", { name: `Peter ${familyName}`, phone: "0700 000 004" }]]);
       const { contacts } = await recordOf(patientId);
       expect("the next of kin", contacts.map(contact => [contact.name, contact.phone]).sort(), [[`Grace ${familyName}`, null], [kinName, "+254700000003"], [`Peter ${familyName}`, "+254700000004"]]);
@@ -1444,7 +1511,30 @@ const detailsFlow: Flow = {
       expect("the record kept", (await recordOf(patientId)).sameAs, null);
     });
 
-    await step("the mark is undone with why, too short said at its field, and the other is a record of its own again", async () => {
+    const foundAs = page.getByText(`Opened from ${otherOp}, marked as the same person as this one`, { exact: true });
+    const openMarked = page.getByRole("button", { name: `Open ${otherOp}`, exact: true });
+    const openKept = page.getByRole("button", { name: `Open ${opNumber}`, exact: true });
+
+    await step("the record marked, chosen in a search, opens the one kept, which says so and opens it after all; with its visit open, it offers Next and the one kept", async () => {
+      await search.fill(otherOp);
+      await otherRow.click();
+      await heading(page).filter({ hasText: /^Asha Wanjiku / }).waitFor();
+      await foundAs.waitFor();
+      await openMarked.click();
+      await heading(page).filter({ hasText: otherName }).waitFor();
+      await page.getByText(`Marked as the same person as ${opNumber}`, { exact: true }).waitFor();
+      await page.getByRole("button", { name: "Find the next patient" }).waitFor();
+      await openKept.click();
+      await heading(page).filter({ hasText: /^Asha Wanjiku / }).waitFor();
+      expect("the note, once the record kept is opened from the one marked", await foundAs.count(), 0);
+    });
+
+    await step("the mark is undone with why there, too short said at its field, and a read of the record under way does not bring the mark back", async () => {
+      await search.fill(otherOp);
+      await otherRow.click();
+      await foundAs.waitFor();
+      const give = await holdRecord(otherId);
+      await openMarked.click();
       await page.getByRole("button", { name: "Not the same person: undo" }).click();
       const why = page.getByLabel("Why they are not the same person");
       await why.fill("no");
@@ -1453,11 +1543,17 @@ const detailsFlow: Flow = {
       await why.fill("Different mothers, checked with the patient");
       await page.getByRole("button", { name: "Undo the mark" }).click();
       await page.getByRole("status").filter({ hasText: `${otherOp} is a record of its own again` }).waitFor();
+      await give();
+      expect("the mark, shown again", await page.getByText(`Marked as the same person as ${opNumber}`, { exact: true }).count(), 0);
+      await page.getByRole("button", { name: "Registered twice" }).waitFor();
       expect("the record marked before", (await recordOf(otherId)).sameAs, null);
     });
 
     await step("the passport is added anyway, as someone else's number too", async () => {
       sent.length = 0;
+      await search.fill(familyName);
+      await asha.click();
+      await heading(page).filter({ hasText: /^Asha Wanjiku / }).waitFor();
       await correct.click();
       await page.getByRole("button", { name: "Add another number" }).click();
       await page.getByLabel("Kind of ID").selectOption("passport");
@@ -1469,6 +1565,51 @@ const detailsFlow: Flow = {
       expect("what was sent", sent.map(change => change.body), [{ type: "passport", value: passport }, { type: "passport", value: passport, confirmNotDuplicate: true }]);
       expect("the ID numbers", (await recordOf(patientId)).identifiers.map(identifier => identifier.type).sort(), ["national_id", "passport"]);
     });
+
+    await step("a correction made at another desk, read once the form is open, shows in it and is kept: only what this clerk changed is sent", async () => {
+      sent.length = 0;
+      await elsewhere("where they live, corrected elsewhere", { residence: "Soko ya Pili" });
+      // Opened again from the search: the record read before shows at once, and the form opens from it.
+      const give = await holdRecord(patientId);
+      await asha.click();
+      await correct.click();
+      const residence = page.getByLabel(/^Where they live/);
+      expect("where they live, as read before", await residence.inputValue(), "Mlimani village");
+      await page.getByLabel("Phone", { exact: true }).fill("0700 000 011");
+      await give();
+      expect("where they live, as read since", await residence.inputValue(), "Soko ya Pili");
+      await save.click();
+      await page.getByRole("status").filter({ hasText: "Saved: the phone number." }).waitFor();
+      expect("what was sent", sent.map(change => change.body), [{ phone: "0700 000 011" }]);
+      const record = await recordOf(patientId);
+      expect("the record", [record.phone, record.residence], ["+254700000011", "Soko ya Pili"]);
+    });
+
+    await step("marked again from the newer record while its read is under way: the read does not undo the mark on screen", async () => {
+      sent.length = 0;
+      await search.fill(otherName);
+      const give = await holdRecord(otherId);
+      await otherRow.click();
+      await heading(page).filter({ hasText: otherName }).waitFor();
+      await page.getByRole("button", { name: "Registered twice" }).click();
+      await page.getByRole("searchbox", { name: "Find the other record" }).fill(familyName);
+      await page.getByRole("list", { name: "Other records found" }).getByRole("button", { name: /^Asha Wanjiku / }).click();
+      await page.getByRole("button", { name: `Mark as the same person as ${opNumber}` }).click();
+      await page.getByRole("status").filter({ hasText: `${otherOp} is marked as the same person as ${opNumber}` }).waitFor();
+      await give();
+      // With their visit open: Next, and the record kept a press away.
+      await openKept.waitFor();
+      expect("the record marked", (await recordOf(otherId)).sameAs?.id, patientId);
+    });
+
+    await step("the mark is undone, and the other patient's visit closed, through the API", async () => {
+      if (!facilityId || !otherId)
+        return;
+      if ((await recordOf(otherId)).sameAs)
+        expect("undoing the mark", (await context.request.post(`${API_URL}/patients/${otherId}/same-person/undo`, { headers: as(), data: { reason: "Flows: put back as it was" } })).status(), 200);
+      if (otherVisitId)
+        expect("the other patient's visit, closed", (await context.request.post(`${API_URL}/encounters/${otherVisitId}/left-unseen`, { headers: as() })).status(), 200);
+    }, { always: true });
 
     await context.close();
   },
@@ -5930,7 +6071,7 @@ const pharmacyFlow: Flow = {
 
 const leftFlow: Flow = {
   name: "left",
-  about: "the clerk sees when a waiting patient came and where they wait, marks one who left through a lost answer, held as sent while another is chosen, takes one out of a queue joined by mistake, cancels a visit opened by mistake with why, and is refused for a patient called in meanwhile; at closing the visits still open are grouped, and those never called in are closed in one press through a lost answer, each under a key of its own, saying the one called in meanwhile; triage and the doctor mark a patient called in who had gone, after one more call, refused once something was recorded",
+  about: "the clerk sees when a waiting patient came and where they wait, marks one who left through a lost answer, held as sent while another is chosen, takes one out of a queue joined by mistake while the visits are read again, cancels a visit opened by mistake with why, and is refused for a patient called in meanwhile; at closing the visits still open are grouped, and those never called in are closed in one press through a lost answer, each under a key of its own and each given its own time to answer, saying the one called in meanwhile; triage and the doctor mark a patient called in who had gone, after one more call, refused once something was recorded",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -6052,12 +6193,15 @@ const leftFlow: Flow = {
       expect("the visit, as the API keeps it", [visit.status, visit.closedHow, visit.queue], ["closed", "left_unseen", null]);
     });
 
-    await step("one queued by mistake is taken out of the Triage queue, and the visit stays open in no queue, where only a visit opened by mistake is offered", async () => {
+    await step("one queued by mistake is taken out of the Triage queue while the visits are read again, and the visit stays open in no queue, where only a visit opened by mistake is offered", async () => {
+      // Read before: the visits show at once while they are read again, and that read brings them as they were.
+      const give = await holdRead(page, url => url.pathname === "/encounters" && url.searchParams.has("patientId"));
       await choose("Wairimu");
       await link.click();
       await page.getByRole("button", { name: "Queued by mistake" }).click();
       await page.getByRole("button", { name: `Take ${named("Wairimu")} out of the Triage queue` }).click();
       await page.getByRole("status").filter({ hasText: `${named("Wairimu")} is out of the Triage queue. The visit stays open.` }).waitFor();
+      await give();
       const visit = await visitOf("Wairimu");
       expect("the visit, as the API keeps it", [visit.status, visit.queue], ["open", null]);
       await link.click();
@@ -6119,7 +6263,7 @@ const leftFlow: Flow = {
       expect("the visits closed or cancelled, listed", await list.getByText(new RegExp(`^(Kamau|Odhiambo) ${familyName}$`)).count(), 0);
     });
 
-    await step("those ticked are closed in one press through a lost answer, each under a key of its own from the press's; one called in meanwhile is said, not closed", async () => {
+    await step("those ticked are closed in one press through a lost answer, each under a key of its own from the press's and given its own time to answer; one called in meanwhile is said, not closed", async () => {
       const box = page.getByRole("group", { name: "Nobody called these patients in. Tick those who have gone." });
       // Each never called in is ticked: all but Nafula and Wekesa are unticked, as another's, or a later step's.
       for (const tick of await box.getByRole("checkbox").all()) {
@@ -6135,10 +6279,21 @@ const leftFlow: Flow = {
       await press.click();
       await alert(page, "No answer: the connection dropped").waitFor();
       expect("the ticks, held as sent", await box.getByRole("checkbox").first().isDisabled(), true);
-      expect("the answer, replayed", await replayed(page, "Nafula", page.getByRole("button", { name: "Try again: close 2 visits" })), "true");
+      // A slow connection: each answer takes 16 s, longer together than one write waits, but not each.
+      const slow = (url: URL) => markCall(url);
+      await page.route(slow, async (route) => {
+        await new Promise(resolve => setTimeout(resolve, 16_000));
+        await route.fallback();
+      });
+      const [answered] = await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname === `/encounters/${visitIds.get("Nafula")}/left-unseen` && response.request().method() === "POST", { timeout: 30_000 }),
+        page.getByRole("button", { name: "Try again: close 2 visits" }).click(),
+      ]);
+      expect("the answer, replayed", answered.headers()["idempotent-replayed"], "true");
       await page.unroute(call);
       const done = page.getByRole("status").filter({ hasText: "1 visit closed: left without being seen." });
-      await done.getByText(`${named("Wekesa")}: not closed. The patient is being seen; the clinician finishes with them first`).waitFor();
+      await done.getByText(`${named("Wekesa")}: not closed. The patient is being seen; the clinician finishes with them first`).waitFor({ timeout: 30_000 });
+      await page.unroute(slow);
       const nafula = keysOf("Nafula");
       const wekesa = keysOf("Wekesa");
       const pressKey = (key: string, given: string) => key.endsWith(`.${visitIds.get(given)}`) ? key.slice(0, key.lastIndexOf(".")) : `not of ${given}: ${key}`;

@@ -289,6 +289,9 @@ export const en = {
     keep: "Keep the mark",
     tryAgainUndo: "Try again: undo the mark",
     undone: (marked: string | null) => `${marked ?? "The record"} is a record of its own again`,
+    foundAs: (marked: string | null) => `Opened from ${marked ?? "another record"}, marked as the same person as this one`,
+    foundAsHelp: "If they are not the same person, open it to undo the mark.",
+    openMarked: (marked: string | null) => `Open ${marked ?? "the record chosen"}`,
   },
   /** A patient who has gone, or who is here by mistake (boards 12c and 12d): the front desk, triage and the clinician. */
   leftUnseen: {
@@ -322,6 +325,7 @@ export const en = {
     underOpened: "The visit is cancelled, and stays on the record with the reason.",
     back: "Leave the visit as it is",
     backToRecord: (name: string) => `Back to ${name}'s record`,
+    noneOpen: (name: string) => `${name} has no visit open now.`,
     how: [
       "Left without being seen closes the visit, and it stays on the record.",
       "Queued by mistake only takes the patient out of this queue. Opened by mistake cancels the visit, which needs a reason.",

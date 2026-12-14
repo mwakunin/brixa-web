@@ -11,7 +11,7 @@ import { openVisitsKey, servicePointsKey, useOpenVisits } from "@/hooks/use-desk
 import { useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { ApiError, failureText, unwrap } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER, noAnswer, waitingIn } from "@/lib/api/repeat-safe";
+import { ANSWER_WAIT_MS, IDEMPOTENCY_HEADER, noAnswer, waitingIn } from "@/lib/api/repeat-safe";
 import { businessDate, clockTime } from "@/lib/dates";
 import { type ClosedOne, closedWords, closingGroups, type OpenVisit, openVisitFlags, openVisitLine, stillToDo } from "@/lib/left-unseen";
 import { cn } from "@/lib/utils";
@@ -34,7 +34,9 @@ interface Closing {
  * The press marks each visit ticked in turn, each under its own key derived
  * from the press's, so Try again after a dropped connection sends again
  * only what did not get through, and a refusal of one does not stop the
- * rest: the Done says each that did not close, and why.
+ * rest: the Done says each that did not close, and why. Each waits for its
+ * own answer as long as one write does, so a long list on a slow
+ * connection is not cut short.
  */
 export function OpenVisits({ onBack }: { onBack: () => void }) {
   const queryClient = useQueryClient();
@@ -46,12 +48,12 @@ export function OpenVisits({ onBack }: { onBack: () => void }) {
   const [unticked, setUnticked] = useState<ReadonlySet<string>>(new Set());
   const [problem, setProblem] = useState(false);
 
-  const close = useRepeatSafe<Closing, ClosedOne[]>("close-left", async ({ key, body }, signal) => {
+  const close = useRepeatSafe<Closing, ClosedOne[]>("close-left", async ({ key, body }) => {
     const outcomes: ClosedOne[] = [];
     try {
       for (const { encounterId, name } of body.visits) {
         try {
-          const left = await unwrap(api.POST("/encounters/{id}/left-unseen", { params: { path: { id: encounterId } }, headers: { [IDEMPOTENCY_HEADER]: `${key}.${encounterId}` }, signal }));
+          const left = await unwrap(api.POST("/encounters/{id}/left-unseen", { params: { path: { id: encounterId } }, headers: { [IDEMPOTENCY_HEADER]: `${key}.${encounterId}` }, signal: AbortSignal.timeout(ANSWER_WAIT_MS) }));
           outcomes.push(left.encounter.status === "open"
             ? { encounterId, name, kind: "open", what: stillToDo(left.unfinished, left.owedCents) }
             : { encounterId, name, kind: "closed" });

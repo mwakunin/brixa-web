@@ -153,10 +153,18 @@ export function TriageForm({ entry, clinics, clinicsRead, draft, setDraft, onSen
   }
 
   async function pressGone() {
-    const ended = await gone.press({ encounterId: entry.encounterId });
-    if (ended.kind === "done")
-      onGone({ entryId: entry.entryId, name, left: ended.result });
+    await gone.press({ encounterId: entry.encounterId });
   }
+
+  // The mark's Done, whichever press sent it: one answered while another patient was shown is said once this one is shown
+  // again, never offered as a mark to make.
+  const goneSaid = useRef<unknown>(null);
+  useEffect(() => {
+    if (gone.state.kind !== "done" || goneSaid.current === gone.state)
+      return;
+    goneSaid.current = gone.state;
+    onGone({ entryId: entry.entryId, name, left: gone.state.result });
+  }, [gone.state, entry.entryId, name, onGone]);
 
   const mainLabel = state.kind === "sending"
     ? words.saving
