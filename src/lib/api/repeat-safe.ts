@@ -36,9 +36,27 @@ function newKey(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** What a press sends: the action still waiting for its answer, as it was sent, else a new one. */
-export function toSend<Body>(waiting: Action<Body> | null, body: Body): Action<Body> {
-  return waiting ?? { key: newKey(), body };
+/** The facility each action was made at, by its key: kept for the tab's life, a few hundred keys a day. */
+const madeAt = new Map<string, string>();
+
+/**
+ * What a press sends: the action still waiting for its answer, as it was
+ * sent, else a new one, made at `facility`, the one its screen shows. Every
+ * request under its key names that facility (`client.ts`), resends and
+ * steps too, though the tab has moved to another since.
+ */
+export function toSend<Body>(waiting: Action<Body> | null, body: Body, facility: string | null): Action<Body> {
+  if (waiting)
+    return waiting;
+  const key = newKey();
+  if (facility !== null)
+    madeAt.set(key, facility);
+  return { key, body };
+}
+
+/** The facility the action was made at, for a request under its key, or a step's (`<key>.<step>`); null if none. */
+export function keyFacility(key: string): string | null {
+  return madeAt.get(key.split(".")[0]) ?? null;
 }
 
 /**

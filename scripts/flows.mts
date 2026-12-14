@@ -442,10 +442,13 @@ const signInFlow: Flow = {
 
 const pickerFlow: Flow = {
   name: "picker",
-  about: "the relief clerk, at three facilities, chooses, switches, and works in two tabs",
+  about: "the relief clerk, at three facilities, chooses, switches, and works in two tabs, one of whose facility closes to them",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
+    let ids: { facilities: { id: string; name: string }[] } = { facilities: [] };
+    const named = (id: string | undefined) => ids.facilities.find(f => f.id === id)?.name ?? id;
+    let other: Page | undefined;
 
     await step("someone at several open facilities is asked where they are working", async () => {
       await authRoom(1);
@@ -476,9 +479,8 @@ const pickerFlow: Flow = {
     });
 
     await step("a second tab choosing another facility does not move the first tab's requests", async () => {
-      const ids = await (await context.request.get(`${API_URL}/me/facilities`)).json() as { facilities: { id: string; name: string }[] };
-      const named = (id: string | undefined) => ids.facilities.find(f => f.id === id)?.name ?? id;
-      const other = await context.newPage();
+      ids = await (await context.request.get(`${API_URL}/me/facilities`)).json() as typeof ids;
+      other = await context.newPage();
       await other.goto(`${APP_URL}/facilities`);
       await other.getByRole("button", { name: /Westside/ }).click();
       await atFrontDesk(other, "Sample Hospital, Westside");
@@ -488,6 +490,44 @@ const pickerFlow: Flow = {
       await page.bringToFront();
       await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
       expect("the first tab's facility", named((await sent).headers()["x-facility-id"]), "Sample Hospital");
+    });
+
+    await step("a tab whose facility closes to them, with one other open, starts afresh there, keeping nothing it read or had typed at the first", async () => {
+      const tab = other!;
+      const none = tab.getByText("Nobody is booked for today.", { exact: true });
+      await none.waitFor();
+      const search = tab.getByRole("searchbox", { name: "Find a patient" });
+      await search.fill("Flows");
+      // The next list of facilities says Westside is closed to staff now.
+      const facilitiesCall = (url: URL) => url.pathname === "/me/facilities";
+      await tab.route(facilitiesCall, async (route) => {
+        const answered = await route.fetch();
+        const { facilities } = await answered.json() as { facilities: { name: string; status: string }[] };
+        await route.fulfill({ response: answered, json: { facilities: facilities.map(facility => (facility.name === "Sample Hospital, Westside" ? { ...facility, status: "suspended" } : facility)) } });
+      });
+      // The day's bookings at Sample Hospital are held, so what shows meanwhile can only be what was read at Westside.
+      const there = ids.facilities.find(facility => facility.name === "Sample Hospital")?.id;
+      const bookingsThere = (request: PageRequest) => new URL(request.url()).pathname === "/appointments" && request.headers()["x-facility-id"] === there;
+      let release = () => {};
+      const held = new Promise<void>(resolve => (release = resolve));
+      const bookingsCall = (url: URL) => url.pathname === "/appointments";
+      await tab.route(bookingsCall, async (route) => {
+        if (bookingsThere(route.request()))
+          await held;
+        await route.continue();
+      });
+      const asked = tab.waitForRequest(bookingsThere);
+      // Its list is stale by now (15 s): it is asked for again as the window is looked at.
+      await tab.bringToFront();
+      await tab.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+      await atFrontDesk(tab);
+      await asked;
+      expect("the search typed at Westside", await search.inputValue(), "");
+      expect("Westside's bookings, shown at Sample Hospital", [await none.count(), await tab.getByText("Checking today's bookings…").count()], [0, 1]);
+      release();
+      await tab.getByText("Checking today's bookings…").waitFor({ state: "detached" });
+      await tab.unroute(bookingsCall);
+      await tab.unroute(facilitiesCall);
     });
 
     await context.close();

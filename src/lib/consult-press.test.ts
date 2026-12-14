@@ -78,7 +78,7 @@ class Visit {
   }
 
   async send<Body, Done>(name: string, body: Body, write: (body: Body) => Done): Promise<WriteState<Body, Done>> {
-    const action = toSend(waitingIn(this.states.get(name) ?? READY) as Action<Body> | null, body);
+    const action = toSend(waitingIn(this.states.get(name) ?? READY) as Action<Body> | null, body, null);
     if (name !== "finish" && name !== "read" && this.waiting("finish"))
       this.broken.push(`${name}, with no answer yet to sending the patient on`);
     const outcome = this.outcome();

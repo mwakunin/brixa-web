@@ -12,8 +12,8 @@ const actions = new ActionStore();
  * An action's name at the facility this tab works in: one left waiting at
  * another facility is that facility's, and its Try again is never sent here.
  */
-function atFacility(name: string): string {
-  return `${chosenFacilityId() ?? ""}/${name}`;
+function atFacility(name: string, facility = chosenFacilityId()): string {
+  return `${facility ?? ""}/${name}`;
 }
 
 /**
@@ -38,7 +38,10 @@ function atFacility(name: string): string {
  * same action, which finds it `unseen`.
  */
 export function useRepeatSafe<Body, Result>(name: string, send: (action: Action<Body>, signal: AbortSignal) => Promise<Result>, { tellsRefusal = true }: { tellsRefusal?: boolean } = {}) {
-  const scoped = atFacility(name);
+  // The facility this screen shows: its actions are that facility's, and every request under their keys names it, even
+  // one sent after the tab has moved to another (a press that awaited something first).
+  const facility = chosenFacilityId();
+  const scoped = atFacility(name, facility);
   const watch = useCallback((changed: () => void) => actions.watch(scoped, changed, { tellsRefusal }), [scoped, tellsRefusal]);
   const read = useCallback(() => actions.get(scoped) as WriteState<Body, Result>, [scoped]);
   const state = useSyncExternalStore(watch, read, () => READY);
@@ -51,7 +54,7 @@ export function useRepeatSafe<Body, Result>(name: string, send: (action: Action<
     const current = actions.get(scoped) as WriteState<Body, Result>;
     if (current.kind === "sending")
       return current;
-    const action = toSend(waitingIn(current), body);
+    const action = toSend(waitingIn(current), body, facility);
     actions.set(scoped, { kind: "sending", action });
     let ended: WriteState<Body, Result>;
     try {
@@ -83,7 +86,7 @@ export function useAwaited(name: string): boolean {
 
 /** Which of the actions `names` hold for `holds`, kept up to date: for a list to keep their work within reach. */
 function useAmong(names: string[], holds: (scoped: string) => boolean): string[] {
-  const scoped = names.map(atFacility).join("\n");
+  const scoped = names.map(name => atFacility(name)).join("\n");
   const watch = useCallback((changed: () => void) => {
     // A list keeps the work within reach; what an action came to is seen where it is shown.
     const stop = (scoped ? scoped.split("\n") : []).map(name => actions.watch(name, changed, { shows: false }));

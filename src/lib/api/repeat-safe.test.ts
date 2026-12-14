@@ -7,27 +7,27 @@ const visit: { patientId: string; kind: "opd" | "emergency" } = { patientId: "p-
 
 describe("one key for one action", () => {
   it("is made at the first press, in the shape the API takes", () => {
-    const action = toSend(null, visit);
+    const action = toSend(null, visit, null);
 
     expect(action.body).toEqual(visit);
     expect(action.key).toMatch(/^[\w.:-]{8,200}$/);
   });
 
   it("is a new one for each new action", () => {
-    expect(toSend(null, visit).key).not.toBe(toSend(null, visit).key);
+    expect(toSend(null, visit, null).key).not.toBe(toSend(null, visit, null).key);
   });
 
   it("is sent again, with what was first sent, by every press until an answer comes", () => {
-    const first = toSend(null, visit);
+    const first = toSend(null, visit, null);
     const sent = settle(first, { ok: false, error: new TypeError("Failed to fetch") });
 
-    const again = toSend(waitingIn(sent), { ...visit, kind: "emergency" });
+    const again = toSend(waitingIn(sent), { ...visit, kind: "emergency" }, null);
 
     expect(again).toBe(first);
   });
 
   it("is over once an answer comes, done or refused, so the next press makes a new key", () => {
-    const first = toSend(null, visit);
+    const first = toSend(null, visit, null);
     const done = settle(first, { ok: true, result: { id: "e-1" } });
     const refused = settle(first, { ok: false, error: new ApiError(refusalOf(409, { message: "This patient already has an open visit of that kind", code: "already_open" })) });
 
@@ -35,11 +35,11 @@ describe("one key for one action", () => {
     expect(refused.kind).toBe("refused");
     expect(waitingIn(done)).toBeNull();
     expect(waitingIn(refused)).toBeNull();
-    expect(toSend(waitingIn(refused), visit).key).not.toBe(first.key);
+    expect(toSend(waitingIn(refused), visit, null).key).not.toBe(first.key);
   });
 
   it("keeps what a refused action sent, for its form to be shown again, though it no longer waits", () => {
-    const first = toSend(null, visit);
+    const first = toSend(null, visit, null);
     const refused = settle(first, { ok: false, error: new ApiError(refusalOf(409, { message: "Refused", code: "refused" })) });
 
     expect(waitingIn(refused)).toBeNull();
@@ -48,7 +48,7 @@ describe("one key for one action", () => {
   });
 
   it("stays waiting while it is being sent", () => {
-    const first = toSend(null, visit);
+    const first = toSend(null, visit, null);
 
     expect(waitingIn({ kind: "sending", action: first })).toBe(first);
   });
@@ -79,7 +79,7 @@ describe("no answer", () => {
 });
 
 describe("the actions a tab keeps", () => {
-  const sent = toSend(null, visit);
+  const sent = toSend(null, visit, null);
   const notCollectable = new ApiError({ kind: "refused", code: "not_collectable", message: "Each test must be a lab test on this order", fields: {} }, 409);
 
   it("keep one waiting for its answer after its screen is left, with its key, for Try again", () => {

@@ -14,6 +14,7 @@ import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, unwrapReplayed } from "@/lib/api/repeat-safe";
+import { chosenFacilityId } from "@/lib/facility";
 import { dropDraft, keepDraft, keptDraft } from "@/lib/kept-drafts";
 import { type FoundPatient, fullName, type PatientRecord } from "@/lib/patients";
 import { cn } from "@/lib/utils";
@@ -231,10 +232,11 @@ export function SamePerson({ record, chosen: first, onMarked, onBack }: {
  */
 export function useUndoSame(markedId: string) {
   const queryClient = useQueryClient();
+  const facility = chosenFacilityId();
   return useRepeatSafe<Undoing, PatientRecord>(undoAction(markedId), async ({ key, body }, signal) => {
     const { data: record, replayed } = await unwrapReplayed(api.POST("/patients/{id}/same-person/undo", { params: { path: { id: body.markedId } }, body: { reason: body.reason }, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
-    // The reason is sent, and done with: the form is not kept to open again.
-    dropDraft(undoAction(body.markedId));
+    // The reason is sent, and done with: the form is not kept to open again, at the facility it was typed at.
+    dropDraft(undoAction(body.markedId), facility);
     // The record as it is now, kept at once, then read again: one read while the answer was awaited may know more than it
     // does (marked again elsewhere). A read of it begun before the answer would bring the mark back, so it is stopped
     // first. One given again may be older than a read made since: it is not kept.

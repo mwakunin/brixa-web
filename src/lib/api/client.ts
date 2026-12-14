@@ -4,6 +4,7 @@ import { API_URL } from "@/lib/env";
 import { chosenFacilityId } from "@/lib/facility";
 
 import { apiTime } from "./clock";
+import { IDEMPOTENCY_HEADER, keyFacility } from "./repeat-safe";
 import type { paths } from "./schema";
 
 /**
@@ -21,11 +22,19 @@ import type { paths } from "./schema";
  */
 export const FACILITY_HEADER = "X-Facility-Id";
 
-/** Names the facility this tab is working in on every request that has not named one itself. */
+/**
+ * Names the facility on every request that has not named one itself: for a
+ * write under a key, the facility its action was made at, so a resend or a
+ * later step never goes to another the tab has moved to meanwhile; else the
+ * one this tab is working in.
+ */
 export const facilityHeader: Middleware = {
   onRequest({ request }) {
-    const facilityId = chosenFacilityId();
-    if (facilityId && !request.headers.has(FACILITY_HEADER))
+    if (request.headers.has(FACILITY_HEADER))
+      return request;
+    const key = request.headers.get(IDEMPOTENCY_HEADER);
+    const facilityId = (key === null ? null : keyFacility(key)) ?? chosenFacilityId();
+    if (facilityId)
       request.headers.set(FACILITY_HEADER, facilityId);
     return request;
   },
