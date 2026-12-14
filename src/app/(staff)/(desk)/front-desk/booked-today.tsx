@@ -62,16 +62,18 @@ export function BookedToday({ onOpenKept }: {
 
 /**
  * One booking. Checking in is repeat-safe: with no answer, the button sends
- * the same check-in again. The answer marks the row checked in, without
- * reading the day's list again.
+ * the same check-in again. The answer marks the row checked in at once, and
+ * the day's list is read again.
  */
 function Booking({ appointment, date, onOpenKept }: { appointment: Appointment; date: string; onOpenKept: (id: string) => void }) {
   const queryClient = useQueryClient();
   const checkIn = useRepeatSafe<{ id: string }, CheckedIn>(`check-in:${appointment.id}`, async ({ key, body }, signal) => {
     const answer = await unwrap(api.POST("/appointments/{id}/check-in", { params: { path: { id: body.id } }, body: {}, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
-    // A read of the list begun before the check-in would mark the row booked again, so it is stopped first.
+    // A read of the list begun before the check-in would mark the row booked again, so it is stopped first. The row takes
+    // the answer at once, and the list is then read again: one read while the answer was awaited may know more than it.
     await queryClient.cancelQueries({ queryKey: appointmentsKey(date), exact: true });
     queryClient.setQueryData<Appointment[]>(appointmentsKey(date), list => list?.map(listed => (listed.id === body.id ? { ...listed, status: answer.appointment.status, encounterId: answer.encounterId } : listed)));
+    void queryClient.invalidateQueries({ queryKey: appointmentsKey(date), exact: true });
     // Someone now waits at triage, and the patient has a visit open.
     void queryClient.invalidateQueries({ queryKey: servicePointsKey });
     void queryClient.invalidateQueries({ queryKey: visitsKey(appointment.patient.id) });

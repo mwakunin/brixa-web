@@ -154,6 +154,7 @@ export function registrationBody(draft: RegistrationDraft, today: string, confir
         noPhoneReason: "unidentified",
         noIdReason: "unidentified",
         unidentified: true,
+        ...(filled(draft.paperNumber) && { paperNumber: draft.paperNumber.trim() }),
         confirmNotDuplicate,
       },
     };

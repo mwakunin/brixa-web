@@ -36,7 +36,7 @@
  *
  * Exits 1 if any step of any flow fails, naming the flow and the step.
  */
-import type { APIRequestContext, APIResponse, Browser, BrowserContext, Locator, Page, Request as PageRequest, Route } from "playwright-core";
+import type { APIRequestContext, APIResponse, Browser, BrowserContext, Locator, Page, Request as PageRequest, Response as PageResponse, Route } from "playwright-core";
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
@@ -1329,6 +1329,29 @@ const registerFlow: Flow = {
       await page.getByRole("button", { name: "Back to search" }).click();
     });
 
+    await step("someone who cannot say who they are, registered on paper during a blackout, keeps the PO number too", async () => {
+      const unknownPaper = `PO${(Number(paper.slice(2)) - 99_999_999) % 900_000_000 + 100_000_000}`;
+      await register.click();
+      await page.getByRole("button", { name: "Register an unidentified patient" }).click();
+      await heading(page).filter({ hasText: "Unidentified patient" }).waitFor();
+      await page.getByRole("button", { name: "Female", exact: true }).click();
+      await page.getByLabel("About how old, in years").fill("40");
+      // The form opens as it was left, with the number refused just now: on the unidentified form too, it is shown, as it
+      // would be sent. Typed afresh otherwise.
+      const po = page.getByLabel("PO number");
+      if (!(await po.isVisible()))
+        await page.getByRole("button", { name: "Enter a PO number" }).click();
+      await po.fill(unknownPaper);
+      await page.getByRole("button", { name: "Register only" }).click();
+      // An earlier run's "Unknown Female" of the same age is a likely duplicate: this is someone else.
+      const done = page.getByRole("status").filter({ hasText: `Unknown Female is registered, as ${unknownPaper}.` });
+      const same = page.getByRole("button", { name: "No, this is someone else" });
+      await Promise.race([done.waitFor(), same.waitFor()]);
+      if (await same.isVisible())
+        await same.click();
+      await done.waitFor();
+    });
+
     await step("the visits opened are cancelled, so no queue keeps a made-up patient", async () => {
       // Signing in failed: nothing was made.
       if (!facilityId)
@@ -1517,6 +1540,14 @@ const detailsFlow: Flow = {
       expect("Peter's phone, said not accepted", await readOut(peterPhone), "Not a phone number we recognise. A number from outside Kenya needs its country code, starting with +.");
       expect("what was sent", sent.map(change => [change.method, change.path.replace(patientId, "…").replace(/contacts\/[\w-]+/, "contacts/…")]), [["PATCH", "/patients/…"], ["PATCH", "/patients/…/contacts/…"], ["POST", "/patients/…/contacts"], ["POST", "/patients/…/contacts"]]);
       sent.length = 0;
+      // Taken to another record and back, the form opens as it was left; what was saved part way is still said as changed
+      // once the rest is saved.
+      await otherRow.click();
+      await heading(page).filter({ hasText: otherName }).waitFor();
+      await asha.click();
+      await correct.click();
+      await added.nth(1).waitFor();
+      expect("people still to add, the form opened again", await added.count(), 2);
       // The blank row taken off: those after it move up.
       await added.nth(0).getByRole("button", { name: "Remove" }).click();
       expect("people still to add", await added.count(), 1);
@@ -6349,8 +6380,29 @@ const leftFlow: Flow = {
       expect("the keyboard, at the line", await focused(note), true);
       await page.getByRole("button", { name: "Opened for the wrong patient" }).click();
       await note.fill("");
-      await cancel.click();
-      await page.getByRole("status").filter({ hasText: `${named("Odhiambo")}'s visit is cancelled.` }).waitFor();
+      // Put in at once, the answer is then read again: a read of the visits made while it was awaited may know more.
+      let answered = false;
+      let readAgain = () => {};
+      const read = new Promise<void>(resolve => (readAgain = resolve));
+      const onAnswer = (answer: PageResponse) => {
+        if (answer.request().method() === "POST" && new URL(answer.url()).pathname === `/encounters/${visitIds.get("Odhiambo")}/cancel`)
+          answered = true;
+      };
+      const onRead = (made: PageRequest) => {
+        if (answered && made.method() === "GET" && new URL(made.url()).pathname === "/encounters")
+          readAgain();
+      };
+      page.on("response", onAnswer);
+      page.on("request", onRead);
+      try {
+        await cancel.click();
+        await page.getByRole("status").filter({ hasText: `${named("Odhiambo")}'s visit is cancelled.` }).waitFor();
+        await within("the visits, read again after the answer", read, 5_000);
+      }
+      finally {
+        page.off("response", onAnswer);
+        page.off("request", onRead);
+      }
       const visit = await visitOf("Odhiambo");
       expect("the visit, as the API keeps it", [visit.status, visit.cancelReason, visit.queue], ["cancelled", "Opened for the wrong patient", null]);
     });
@@ -6478,6 +6530,8 @@ const leftFlow: Flow = {
       await on.getByRole("button", { name: `Mark ${named("Zuri")} as left without being seen` }).click();
       await alert(on, "No answer: the connection dropped").waitFor();
       expect("Is here, while only Try again goes on", await on.getByRole("button", { name: `${named("Zuri")} is here` }).count(), 0);
+      // What is typed meanwhile would be lost with the visit: the form is held until the mark is answered.
+      expect("the complaint, held", await on.getByLabel(`What brings ${named("Zuri")} in today`).isDisabled(), true);
       expect("the answer, replayed", await replayed(on, "Zuri", on.getByRole("button", { name: `Try again: mark ${named("Zuri")} as left` })), "true");
       await on.unroute(call);
       const keys = keysOf("Zuri");
@@ -6543,6 +6597,29 @@ const leftFlow: Flow = {
       const choices = page.getByRole("group", { name: "What happened?" }).getByRole("button");
       expect("the first, chosen, as for any visit", [await choices.first().getAttribute("aria-pressed"), await page.getByRole("button", { name: "Opened for the wrong patient" }).count()], ["true", 0]);
       await page.getByRole("button", { name: "Leave the visit as it is" }).click();
+    });
+
+    await step("a visit started here and cancelled is no longer said to be in its queue once the clerk has corrected the details and come back", async () => {
+      await ok("cancelling Odhiambo's visit", clerk.post(`${API_URL}/encounters/${visitIds.get("Odhiambo")}/cancel`, { headers: as(), data: { reason: "Opened for the wrong patient" } }));
+      await choose("Mutiso");
+      await choose("Odhiambo");
+      const [started] = await Promise.all([
+        page.waitForResponse(response => response.url() === `${API_URL}/encounters` && response.request().method() === "POST"),
+        page.getByRole("button", { name: "Start today's visit" }).click(),
+      ]);
+      visitIds.set("Odhiambo", (await started.json() as { id: string }).id);
+      const inQueue = page.getByRole("status").filter({ hasText: `${named("Odhiambo")} is in the Triage queue.` });
+      await inQueue.waitFor();
+      await link.click();
+      await page.getByRole("button", { name: "Visit opened by mistake" }).click();
+      await page.getByRole("button", { name: "Opened for the wrong patient" }).click();
+      await page.getByRole("button", { name: `Cancel ${named("Odhiambo")}'s visit` }).click();
+      await page.getByRole("status").filter({ hasText: `${named("Odhiambo")}'s visit is cancelled.` }).waitFor();
+      await page.getByRole("button", { name: "Correct the details" }).click();
+      await page.getByRole("button", { name: "Leave as it was" }).click();
+      await page.getByRole("button", { name: "Correct the details" }).waitFor();
+      expect("said to be in the Triage queue", await inQueue.count(), 0);
+      expect("the visit, as the API keeps it", (await visitOf("Odhiambo")).status, "cancelled");
     });
 
     await step("every visit still open is marked, or its triage ended, and closed, so no list keeps a made-up patient", async () => {

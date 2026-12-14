@@ -206,7 +206,8 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
   const steps = [readShown(read.state), order.state, procedures.state, record.state, prescribe.state, sign.state, finishShown(finish.state)] as WriteState<unknown, unknown>[];
   const sending = running || steps.some(state => state.kind === "sending");
   // While a step waits for its answer, what it sent is held as sent: the note, the tests and the medicines cannot change.
-  const held = running || steps.some(state => waitingIn(state) !== null);
+  // So while the patient is marked as gone: what was typed meanwhile would be lost with the visit.
+  const held = running || steps.some(state => waitingIn(state) !== null) || waitingIn(gone.state) !== null;
   const problem = stepProblem(steps);
 
   // Opening the private records (board 11c): with why, from the foot while it is asked.

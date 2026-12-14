@@ -93,6 +93,9 @@ export function TriageForm({ entry, clinics, clinicsRead, draft, setDraft, onSen
   const { state } = triage;
   const waiting = waitingIn(state);
   const gone = useMarkGone(entry.encounterId, entry.entryId);
+  // The form is held while either press waits for its answer: what is typed meanwhile would go unsent, and once the
+  // patient is marked as gone, be lost with the form.
+  const held = waiting !== null || waitingIn(gone.state) !== null;
   // Asking whether the patient has gone; asked already, and waiting for its answer, when shown again.
   const [asking, setAsking] = useState(() => hasAction(goneAction(entry.encounterId, entry.entryId)));
   // A refusal shows at its fields whichever form pressed: it may have come while the nurse was with another patient, before
@@ -188,7 +191,7 @@ export function TriageForm({ entry, clinics, clinicsRead, draft, setDraft, onSen
         </span>
       </div>
       <div ref={form} className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-5">
-        <fieldset disabled={waiting !== null} className="flex min-w-0 max-w-[1100px] flex-col gap-6">
+        <fieldset disabled={held} className="flex min-w-0 max-w-[1100px] flex-col gap-6">
           <TextField
             label={words.complaint(name)}
             hint={words.complaintHint}

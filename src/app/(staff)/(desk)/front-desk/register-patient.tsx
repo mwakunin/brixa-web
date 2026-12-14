@@ -264,6 +264,32 @@ export function RegisterPatient({ draft, onDraft, onBack, onRegistered, onOpen }
     );
   }
 
+  // A number from the paper series, given in a blackout, stays with the patient, named or not.
+  const paper = onPaper
+    ? (
+        <TextField
+          label={words.paperNumber}
+          hint={words.onPaperHelp}
+          autoComplete="off"
+          autoFocus={draft.paperNumber === ""}
+          maxLength={LIMITS.paperNumber}
+          value={draft.paperNumber}
+          onChange={event => change({ paperNumber: event.target.value })}
+          problem={problems.paperNumber}
+          inputClassName="w-[280px]"
+        />
+      )
+    : (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg bg-muted px-3.5 py-1">
+          <span>
+            <strong>{words.onPaper}</strong>
+            {" "}
+            {words.onPaperHelp}
+          </span>
+          <Button variant="link" onClick={() => setOnPaper(true)}>{words.enterPaperNumber}</Button>
+        </div>
+      );
+
   return (
     <main className="flex min-h-0 w-full flex-1 gap-5 px-6 py-4">
       <section aria-labelledby="register-title" className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
@@ -279,6 +305,7 @@ export function RegisterPatient({ draft, onDraft, onBack, onRegistered, onOpen }
                   <p className="text-secondary-foreground">{words.unidentifiedHelp}</p>
                   <SexChoice value={draft.sex} notKnown onChange={sex => change({ sex })} problem={problems.sex} />
                   <TextField label={words.ageUnidentified} inputMode="numeric" value={draft.age} onChange={event => change({ age: event.target.value })} problem={problems.age} className="w-[200px]" />
+                  {paper}
                 </>
               )
             : (
@@ -341,30 +368,7 @@ export function RegisterPatient({ draft, onDraft, onBack, onRegistered, onOpen }
                     problem={problems.residence}
                   />
                   <Guardians guardians={draft.guardians} problems={problems} change={change} changeGuardian={changeGuardian} />
-                  {onPaper
-                    ? (
-                        <TextField
-                          label={words.paperNumber}
-                          hint={words.onPaperHelp}
-                          autoComplete="off"
-                          autoFocus={draft.paperNumber === ""}
-                          maxLength={LIMITS.paperNumber}
-                          value={draft.paperNumber}
-                          onChange={event => change({ paperNumber: event.target.value })}
-                          problem={problems.paperNumber}
-                          inputClassName="w-[280px]"
-                        />
-                      )
-                    : (
-                        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg bg-muted px-3.5 py-1">
-                          <span>
-                            <strong>{words.onPaper}</strong>
-                            {" "}
-                            {words.onPaperHelp}
-                          </span>
-                          <Button variant="link" onClick={() => setOnPaper(true)}>{words.enterPaperNumber}</Button>
-                        </div>
-                      )}
+                  {paper}
                 </>
               )}
         </fieldset>

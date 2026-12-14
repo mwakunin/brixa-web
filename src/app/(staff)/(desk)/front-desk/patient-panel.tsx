@@ -201,6 +201,11 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
   const here = visits.data ? visitHere(visits.data) : null;
   const sending = state.kind === "sending" ? state.action.body.kind : null;
   const kept = state.kind === "refused" ? keptRecordOf(state.error) : null;
+  // The visit started here is said Done while, as far as is known, it is open and in the queue it was put in: one
+  // cancelled since, or taken out of that queue, here or at another desk, is not, though the clerk has been to another
+  // form and back.
+  const started = state.kind === "done" ? visits.data?.find(known => known.id === state.result.id) : undefined;
+  const startedOpen = state.kind === "done" && (started === undefined || (started.status === "open" && started.queue?.entryId === state.result.queue?.entryId));
 
   function footer() {
     const words = en.frontDesk;
@@ -340,7 +345,7 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
                       : <AlertTitle>{left.how === "queued" ? en.leftUnseen.queuedOut(name ?? en.frontDesk.patient, left.point) : en.leftUnseen.cancelled(name ?? en.frontDesk.patient)}</AlertTitle>}
                   </Alert>
                 )}
-                {state.kind === "done" && !left
+                {state.kind === "done" && startedOpen && !left
           ? (
               <Alert variant="done">
                 <AlertTitle>{startedText(name ?? en.frontDesk.patient, state.result)}</AlertTitle>

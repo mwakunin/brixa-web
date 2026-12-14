@@ -89,7 +89,8 @@ export const begun = (test: SpecimenTest, result: LabResult): CorrectDraft => ({
  * again when the result it began from, or what this desk entered for it
  * since, has been overtaken: corrected again or verified by someone else,
  * so it is never shown as it was. A read from before what this desk entered overtakes nothing, and a
- * press waiting for its answer keeps its draft.
+ * press waiting for its answer keeps its draft. Begun again, it keeps what the last press here was
+ * refused: one a later press put away stays away, and one said stays said.
  */
 export function draftFor(draft: CorrectDraft, chosen: { test: SpecimenTest; result: LabResult } | null, waits: boolean): CorrectDraft {
   if (!chosen)
@@ -99,7 +100,10 @@ export function draftFor(draft: CorrectDraft, chosen: { test: SpecimenTest; resu
   const known = draft.result.results[chosen.test.orderItemId] ?? draft.from;
   const read = chosen.result;
   const overtaken = known !== undefined && (read.version > known.version || (read.version === known.version && RANK[read.status] > RANK[known.status]));
-  return overtaken && !waits && !draft.result.pressing ? begun(chosen.test, read) : draft;
+  if (!overtaken || waits || draft.result.pressing)
+    return draft;
+  const again = begun(chosen.test, read);
+  return { ...again, result: { ...again.result, refused: draft.result.refused } };
 }
 
 /**

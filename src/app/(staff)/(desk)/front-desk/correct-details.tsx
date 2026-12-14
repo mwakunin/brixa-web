@@ -51,11 +51,19 @@ import { FoundLine } from "./found-line";
 import { BirthAndAge, SexChoice } from "./register-patient";
 
 /** A correction as sent: its requests, what changed since the form opened, and the form, to show again as it was. */
-interface Correcting {
+interface Correcting extends Resumed {
   patientId: string;
   correction: Correction;
   changed: string[];
+}
+
+/**
+ * A form shown again (left unsent, or sent and not answered), with the record as the form first opened: what a press
+ * refused part way saved is on the record now, and still counts as changed in the Done message of the press that ends it.
+ */
+interface Resumed {
   form: CorrectionForm;
+  opened: PatientRecord;
 }
 
 /** What saving led to: the record as it is now, and what changed, in the words the Done message lists. */
@@ -78,8 +86,9 @@ const action = (patientId: string) => `correct:${patientId}`;
 export const dropCorrection = (patientId: string) => dropDraft(action(patientId));
 
 /** What a correction sent, while it waits or after a refusal not yet shown: for the form to open again as it was. */
-function sentCorrection(patientId: string): CorrectionForm | null {
-  return sentBody<Correcting>(action(patientId))?.form ?? null;
+function sentCorrection(patientId: string): Resumed | null {
+  const sent = sentBody<Correcting>(action(patientId));
+  return sent && { form: sent.form, opened: sent.opened };
 }
 
 /** The number another patient has that a correction was refused for, if that is what `state` holds. */
@@ -137,11 +146,12 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
     const { correction: change } = body;
     const progress: Progress = { details: null, idAdded: false, contacts: [] };
     const headers = (part: string) => ({ [IDEMPOTENCY_HEADER]: `${key}.${part}` });
-    let replayed = false;
+    let answered = false;
     // Each answer is the whole record, kept as it comes: a later request refused finds the earlier ones' work on it. A read
     // of it begun before the answer would bring it back as it was: it is stopped first. One given again from the first
-    // time its key was sent may be older than a read made since: the record is read again. Each request waits for its own
-    // answer as long as one write does, so several on a slow connection are not cut short together.
+    // time its key was sent may be older than a read made since: it is not kept. Once the answers are in, the record is
+    // read again: one read while they were awaited may know more than they do. Each request waits for its own answer as
+    // long as one write does, so several on a slow connection are not cut short together.
     async function step(which: Step, call: () => Promise<{ data?: PatientRecord; error?: unknown; response: Response }>): Promise<PatientRecord> {
       let answer: { data: PatientRecord; replayed: boolean };
       try {
@@ -150,10 +160,8 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
       catch (error) {
         throw error instanceof ApiError ? new CorrectionRefused(error, which, progress) : error;
       }
-      if (answer.replayed) {
-        replayed = true;
-      }
-      else {
+      answered = true;
+      if (!answer.replayed) {
         await queryClient.cancelQueries({ queryKey: patientKey(id), exact: true });
         queryClient.setQueryData(patientKey(id), answer.data);
       }
@@ -190,7 +198,7 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
       // A name or number saved shows in the searches on screen, though a later request was refused.
       if (progress.details || progress.idAdded)
         void queryClient.invalidateQueries({ queryKey: searchesKey });
-      if (replayed)
+      if (answered)
         void queryClient.invalidateQueries({ queryKey: patientKey(id), exact: true });
     }
     if (!now)
@@ -202,10 +210,12 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
 
   // The form, from the record; as it was sent when the panel was left with the save unanswered or refused; or as it was
   // left when the clerk was taken elsewhere before saving.
-  const [typed, setTyped] = useState<CorrectionForm>(() => sentCorrection(record.id) ?? keptDraft<CorrectionForm>(action(record.id)) ?? openedForm(record));
-  // The record as the form opened: what the clerk has changed since is theirs to send, and the Done message lists it, over several presses.
-  const [opened] = useState(record);
-  const [openedDraft] = useState(() => detailsDraft(record));
+  const [resumed] = useState(() => sentCorrection(record.id) ?? keptDraft<Resumed>(action(record.id)));
+  const [typed, setTyped] = useState<CorrectionForm>(() => resumed?.form ?? openedForm(record));
+  // The record as the form first opened, kept with the form: what the clerk has changed since is theirs to send, and the
+  // Done message lists it, over several presses, and across the form left and opened again.
+  const [opened] = useState(() => resumed?.opened ?? record);
+  const [openedDraft] = useState(() => detailsDraft(opened));
   // Next of kin opened to be changed, by id; one added, or one changed in a form shown again, is open already.
   const [changing, setChanging] = useState<Set<string>>(() => new Set(typed.edited.flatMap(key => (key.startsWith("contact.") ? [key.split(".")[1]] : []))));
   const [problems, setProblems] = useState<DetailsProblems>({});
@@ -239,10 +249,10 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
     if (state.kind === "done")
       return;
     if (typed.edited.length > 0 || typed.saved.length > 0 || typed.draft.newIdNumber !== "" || typed.draft.contacts.some(contact => contact.id === null))
-      keepDraft(action(record.id), typed);
+      keepDraft(action(record.id), { form: typed, opened } satisfies Resumed);
     else
       dropDraft(action(record.id));
-  }, [typed, record.id, state.kind]);
+  }, [typed, opened, record.id, state.kind]);
 
   // What a press refused part way saved is on the record now: put into the form once, as it was sent, whichever screen
   // pressed, so the next press sends only the rest, and what is typed after it stays.
@@ -317,7 +327,7 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
     }
     const { newId } = now.correction;
     const request = { ...now.correction, newId: newId && confirmNotDuplicate ? { ...newId, confirmNotDuplicate: true } : newId };
-    answered(await save.press({ patientId: record.id, correction: request, changed: correction(opened, sinceOpened(typed, openedDraft), today).changed, form: typed }));
+    answered(await save.press({ patientId: record.id, correction: request, changed: correction(opened, sinceOpened(typed, openedDraft), today).changed, form: typed, opened }));
   }
 
   // "See the marked fields" goes once none is left; a refusal of the API's stays until the next press. One that

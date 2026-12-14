@@ -69,17 +69,16 @@ export function SamePerson({ record, chosen: first, onMarked, onBack }: {
   const main = useRef<HTMLButtonElement>(null);
   const mark = useRepeatSafe<Marking, Marked>(markAction(record.id), async ({ key, body }, signal) => {
     const { data: marked, replayed } = await unwrapReplayed(api.POST("/patients/{id}/same-person", { params: { path: { id: body.patientId } }, body: { otherPatientId: body.other.id }, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
-    // The record marked now says which is kept, and searches say so too: they are asked again. A read of it begun before
-    // the answer would bring it back unmarked: it is stopped first. An answer given again, from the first time the key
-    // was sent, may be older than a read made since (the mark undone elsewhere): the record is read again instead.
-    if (replayed) {
-      void queryClient.invalidateQueries({ queryKey: patientKey(marked.marked.id), exact: true });
-    }
-    else {
+    // The record marked now says which is kept, and searches say so too, at once; then both are asked again, as one read
+    // while the answer was awaited may know more than it does (the mark undone elsewhere). A read of the record begun
+    // before the answer would bring it back unmarked: it is stopped first. An answer given again, from the first time the
+    // key was sent, may be older than a read made since: it is not put in.
+    if (!replayed) {
       await queryClient.cancelQueries({ queryKey: patientKey(marked.marked.id), exact: true });
       queryClient.setQueryData<PatientRecord>(patientKey(marked.marked.id), known => known && { ...known, sameAs: marked.kept });
       await rowsSay(queryClient, marked.marked.id, marked.kept);
     }
+    void queryClient.invalidateQueries({ queryKey: patientKey(marked.marked.id), exact: true });
     void queryClient.invalidateQueries({ queryKey: searchesKey });
     return marked;
   });
@@ -237,16 +236,15 @@ export function SameAsNote({ marked, kept, justNow, onUndone }: {
   const main = useRef<HTMLButtonElement>(null);
   const undo = useRepeatSafe<Undoing, PatientRecord>(undoAction(marked.id), async ({ key, body }, signal) => {
     const { data: record, replayed } = await unwrapReplayed(api.POST("/patients/{id}/same-person/undo", { params: { path: { id: body.markedId } }, body: { reason: body.reason }, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
-    // The record as it is now, kept: a read of it begun before the answer would bring the mark back, so it is stopped
-    // first. One given again may be older than a read made since (corrected elsewhere): the record is read again instead.
-    if (replayed) {
-      void queryClient.invalidateQueries({ queryKey: patientKey(record.id), exact: true });
-    }
-    else {
+    // The record as it is now, kept at once, then read again: one read while the answer was awaited may know more than it
+    // does (marked again elsewhere). A read of it begun before the answer would bring the mark back, so it is stopped
+    // first. One given again may be older than a read made since: it is not kept.
+    if (!replayed) {
       await queryClient.cancelQueries({ queryKey: patientKey(record.id), exact: true });
       queryClient.setQueryData(patientKey(record.id), record);
       await rowsSay(queryClient, record.id, record.sameAs);
     }
+    void queryClient.invalidateQueries({ queryKey: patientKey(record.id), exact: true });
     void queryClient.invalidateQueries({ queryKey: searchesKey });
     return record;
   });

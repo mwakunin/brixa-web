@@ -76,12 +76,14 @@ describe("the body sent to register a patient", () => {
     });
   });
 
-  it("puts someone who cannot say who they are on file under a placeholder name, every detail missing for that reason", () => {
+  it("puts someone who cannot say who they are on file under a placeholder name, every detail missing for that reason, with the number from the paper series given in a blackout", () => {
     expect(registrationBody({ ...emptyDraft, unidentified: true, sex: "male", age: "30", givenName: "ignored", residence: "ignored", paperNumber: "PO0012" }, today)).toEqual({
       ok: true,
-      body: { givenName: "Unknown", familyName: "Male", sex: "male", estimatedAgeYears: 30, noPhoneReason: "unidentified", noIdReason: "unidentified", unidentified: true, confirmNotDuplicate: false },
+      body: { givenName: "Unknown", familyName: "Male", sex: "male", estimatedAgeYears: 30, noPhoneReason: "unidentified", noIdReason: "unidentified", unidentified: true, paperNumber: "PO0012", confirmNotDuplicate: false },
     });
-    expect(registrationBody({ ...emptyDraft, unidentified: true, age: "30" }, today)).toMatchObject({ ok: true, body: { givenName: "Unknown", familyName: "Patient", sex: null } });
+    const blank = registrationBody({ ...emptyDraft, unidentified: true, age: "30", paperNumber: "  " }, today);
+    expect(blank).toMatchObject({ ok: true, body: { givenName: "Unknown", familyName: "Patient", sex: null } });
+    expect(blank.ok && "paperNumber" in blank.body).toBe(false);
   });
 });
 

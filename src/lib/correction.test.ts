@@ -86,6 +86,17 @@ describe("correcting a finished result", () => {
     ]).toEqual([edited, begun(test, read(1, "verified")), begun(test, read(2, "entered", 11.5)), edited]);
   });
 
+  it("keeps what the last press was refused when it begins again: a refusal a later press put away is not shown again", () => {
+    const read = (version: number, status: LabResult["status"]) => ({ id: `r-${version}`, version, status, values: [value("hb", 11.2)] }) as LabResult;
+    const saved = { ...emptyCorrectDraft, test: test.orderItemId, result: { ...emptyResultDraft, typed: { hb: "11.2" }, refused: "none" as const, results: { [test.orderItemId]: read(2, "entered") } } };
+    const refusal = { step: "release" as const, test: test.orderItemId, error: new Error("refused") };
+    expect([
+      draftFor(saved, { test, result: read(2, "verified") }, false).result.refused,
+      draftFor({ ...saved, result: { ...saved.result, refused: refusal } }, { test, result: read(2, "verified") }, false).result.refused,
+      draftFor({ ...saved, test: "another" }, { test, result: read(2, "verified") }, false).result.refused,
+    ]).toEqual(["none", refusal, null]);
+  });
+
   it("asks why before a correction is sent, and for a change", () => {
     expect([
       correctionProblems(test, { hb: "10.9" }, from, { code: null, note: "" }),

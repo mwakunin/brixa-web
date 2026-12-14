@@ -76,16 +76,16 @@ export function LeaveVisit({ patientId, name, visit, readFailure, onReadAgain, o
 
   const leave = useRepeatSafe<LeaveBody, LeaveDone>(leaveAction(patientId), async ({ key, body }, signal) => {
     const headers = { [IDEMPOTENCY_HEADER]: key };
-    // The visits already read take each answer, so the record need not be read again to show it. A read of them begun
-    // before the answer would bring them back as they were: it is stopped first. An answer given again, from the first
-    // time the key was sent, may be older than a read made since: the visits are read again instead.
+    // The visits already read take each answer, to show it at once, and are then read again: one read while the answer
+    // was awaited may know more than it does (the visit queued since at another desk, say). A read of them begun before
+    // the answer would bring them back as they were: it is stopped first. An answer given again, from the first time the
+    // key was sent, may be older than a read made since: it is not put in, and the visits are only read again.
     const known = async (replayed: boolean, change: (visit: Visit) => Visit) => {
-      if (replayed) {
-        void queryClient.invalidateQueries({ queryKey: visitsKey(patientId), exact: true });
-        return;
+      if (!replayed) {
+        await queryClient.cancelQueries({ queryKey: visitsKey(patientId), exact: true });
+        queryClient.setQueryData<Visit[]>(visitsKey(patientId), visits => visits?.map(one => (one.id === body.visit.id ? change(one) : one)));
       }
-      await queryClient.cancelQueries({ queryKey: visitsKey(patientId), exact: true });
-      queryClient.setQueryData<Visit[]>(visitsKey(patientId), visits => visits?.map(one => (one.id === body.visit.id ? change(one) : one)));
+      void queryClient.invalidateQueries({ queryKey: visitsKey(patientId), exact: true });
     };
     let done: LeaveDone;
     if (body.how === "left") {
