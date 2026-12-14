@@ -11,7 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useAccount } from "@/hooks/use-cashier";
 import { servicePointsKey } from "@/hooks/use-desk";
-import { usePatient, usePatientVisits, visitsKey } from "@/hooks/use-patients";
+import { patientKey, usePatient, usePatientVisits, visitsKey } from "@/hooks/use-patients";
 import { hasAction, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
@@ -20,12 +20,14 @@ import { mayReadAccount } from "@/lib/cashier";
 import { businessDate, clockTime } from "@/lib/dates";
 import { desksFor } from "@/lib/desks";
 import { formatKes } from "@/lib/money";
-import { type Fact, type FoundPatient, fullName, keptRecordOf, opNumberOf, recordFacts } from "@/lib/patients";
+import { type Fact, type FoundPatient, fullName, keptRecordOf, opNumberOf, type PatientRecord, recordFacts } from "@/lib/patients";
 import { hasOpenOutpatientVisit, type Visit, visitFact } from "@/lib/visits";
 import { emptyWalkIn, type WalkInDraft } from "@/lib/walk-in";
 import { en } from "@/strings/en";
 
+import { type Corrected, CorrectDetails } from "./correct-details";
 import { OutsideTests, sentOutsideTests, type WalkInOrder } from "./outside-tests";
+import { type Marked, SameAsNote, SamePerson } from "./same-person";
 import { WaitingNow } from "./waiting-now";
 
 interface Start {
@@ -61,7 +63,8 @@ function startedText(name: string, visit: Visit): string {
  * "Register as an emergency") was pressed: the same press, carried on.
  *
  * "Tests only, from an outside doctor's request" fills the panel with that
- * form until the tests are entered, or the clerk goes back.
+ * form until the tests are entered, or the clerk goes back; so do
+ * "Correct the details" and "Registered twice".
  */
 export function PatientPanel({ id, found, arrival, onArrivalSent, onNext, onOpenKept }: {
   id: string;
@@ -84,7 +87,13 @@ export function PatientPanel({ id, found, arrival, onArrivalSent, onNext, onOpen
   const today = businessDate();
   // An outside request still waiting for its answer opens again where it was left, with Try again; one
   // answered while nobody watched opens to show its answer, so nobody enters the same tests again.
-  const [mode, setMode] = useState<"record" | "outside-tests">(() => (hasAction(`outside-tests:${id}`) ? "outside-tests" : "record"));
+  const [mode, setMode] = useState<"record" | "outside-tests" | "correct" | "same-person">(() => {
+    if (hasAction(`outside-tests:${id}`))
+      return "outside-tests";
+    if (hasAction(`correct:${id}`))
+      return "correct";
+    return hasAction(`same-person:${id}`) ? "same-person" : "record";
+  });
   // The outside request's form, kept here so going back to the record and returning finds it as it was left.
   const [testsDraft, setTestsDraft] = useState<WalkInDraft>(() => sentOutsideTests(id) ?? emptyWalkIn);
   // The tests entered from an outside request, for the Done message.
@@ -94,6 +103,34 @@ export function PatientPanel({ id, found, arrival, onArrivalSent, onNext, onOpen
     setTestsDraft(emptyWalkIn);
     setMode("record");
   }, []);
+  // What a correction saved, for the Done message.
+  const [saved, setSaved] = useState<string[] | null>(null);
+  const corrected = useCallback((done: Corrected) => {
+    setSaved(done.changed);
+    setMode("record");
+  }, []);
+  // The other record when marking the two as one person began from a number it has.
+  const [samePersonWith, setSamePersonWith] = useState<FoundPatient | null>(null);
+  // Two records marked as one person here, and one marked that is a record of its own again.
+  const [marked, setMarked] = useState<Marked | null>(null);
+  const [undone, setUndone] = useState<PatientRecord | null>(null);
+  const markedNow = useCallback((done: Marked) => {
+    setMarked(done);
+    setUndone(null);
+    setMode("record");
+  }, []);
+  const undoneNow = useCallback((record: PatientRecord) => {
+    queryClient.setQueryData(patientKey(record.id), record);
+    setMarked(null);
+    setUndone(record);
+  }, [queryClient]);
+
+  function openMode(next: "correct" | "same-person", other: FoundPatient | null = null) {
+    setSaved(null);
+    setUndone(null);
+    setSamePersonWith(other);
+    setMode(next);
+  }
 
   const start = useRepeatSafe<Start, Visit>(`start:${id}`, async ({ key, body }, signal) => {
     const opened = await unwrap(api.POST("/encounters", { body, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
@@ -116,12 +153,17 @@ export function PatientPanel({ id, found, arrival, onArrivalSent, onNext, onOpen
 
   // The button that pressed may be gone once an answer comes: the main one takes the keyboard's place.
   useEffect(() => {
-    if (state.kind === "done" || state.kind === "no_answer" || entered)
+    if (state.kind === "done" || state.kind === "no_answer" || entered || saved || marked)
       main.current?.focus();
-  }, [state.kind, entered]);
+  }, [state.kind, entered, saved, marked]);
 
-  const name = found ? fullName(found) : record.data ? fullName(record.data) : null;
-  const opNumber = found?.opNumber ?? (record.data ? opNumberOf(record.data) : null);
+  // The record once read, as it may have been corrected since the search found it.
+  const name = record.data ? fullName(record.data) : found ? fullName(found) : null;
+  const opNumber = record.data ? opNumberOf(record.data) : found?.opNumber ?? null;
+  // Marked just now, or found marked on opening: shown with the one kept, and an undo.
+  const sameAs = marked
+    ? { marked: marked.marked, kept: marked.kept, justNow: true }
+    : record.data?.sameAs ? { marked: { id, opNumber }, kept: record.data.sameAs, justNow: false } : null;
   const visit: Fact = visits.data
     ? visitFact(visits.data, today)
     : { label: en.visits.lastHere, value: visits.isError ? en.visits.notChecked : en.visits.checking };
@@ -158,18 +200,23 @@ export function PatientPanel({ id, found, arrival, onArrivalSent, onNext, onOpen
         )}
         {/* On a narrow panel Emergency wraps below, full width; beside the main button it keeps its own width. */}
         <div className="flex flex-wrap gap-3">
+          {/* A record marked as the same person as another starts nothing: the one kept opens instead. */}
           {alreadyHere
             ? <Button ref={main} disabled={sending !== null} onClick={onNext} className="flex-[999_1_300px]">{words.next}</Button>
-            : (
+            : record.data?.sameAs
+              ? <Button ref={main} onClick={() => record.data?.sameAs && onOpenKept(record.data.sameAs.id)} className="flex-[999_1_300px]">{words.openKept(record.data.sameAs.opNumber)}</Button>
+              : (
                 <Button ref={main} disabled={sending !== null} onClick={() => void start.press({ patientId: id, kind: "opd" })} className="flex-[999_1_300px]">
                   {sending === "opd" ? words.starting : words.start}
                 </Button>
               )}
-          <Button variant="emergency" disabled={sending !== null} onClick={() => void start.press({ patientId: id, kind: "emergency" })} className="flex-[1_1_200px]">
-            {sending === "emergency" ? words.starting : words.emergency}
-          </Button>
+          {!record.data?.sameAs && (
+            <Button variant="emergency" disabled={sending !== null} onClick={() => void start.press({ patientId: id, kind: "emergency" })} className="flex-[1_1_200px]">
+              {sending === "emergency" ? words.starting : words.emergency}
+            </Button>
+          )}
         </div>
-        <p className="text-sm text-muted-foreground">{alreadyHere && name ? words.alreadyHere(name) : words.startHint}</p>
+        <p className="text-sm text-muted-foreground">{alreadyHere && name ? words.alreadyHere(name) : record.data?.sameAs ? en.samePerson.isMarkedHelp : words.startHint}</p>
       </>
     );
   }
@@ -180,21 +227,40 @@ export function PatientPanel({ id, found, arrival, onArrivalSent, onNext, onOpen
         <h1 className="text-name font-bold">{name ?? en.frontDesk.opening}</h1>
         {opNumber && <span className="text-lg font-semibold text-secondary-foreground">{opNumber}</span>}
       </div>
-      {mode === "outside-tests"
-        ? (
-            <OutsideTests
-              patientId={id}
-              name={name ?? en.frontDesk.patient}
-              openVisitId={openVisitId}
-              draft={testsDraft}
-              setDraft={setTestsDraft}
-              onEntered={enteredTests}
-              onBack={() => setMode("record")}
-            />
-          )
-        : (
+      {mode === "outside-tests" && (
+        <OutsideTests
+          patientId={id}
+          name={name ?? en.frontDesk.patient}
+          openVisitId={openVisitId}
+          draft={testsDraft}
+          setDraft={setTestsDraft}
+          onEntered={enteredTests}
+          onBack={() => setMode("record")}
+        />
+      )}
+      {(mode === "correct" || mode === "same-person") && !record.data && (
+        <p role="status" className="px-6 py-5 text-muted-foreground">{en.frontDesk.opening}</p>
+      )}
+      {mode === "correct" && record.data && (
+        <CorrectDetails record={record.data} onSaved={corrected} onBack={() => setMode("record")} onSamePerson={other => openMode("same-person", other)} />
+      )}
+      {mode === "same-person" && record.data && (
+        <SamePerson record={record.data} chosen={samePersonWith} onMarked={markedNow} onBack={() => setMode("record")} />
+      )}
+      {mode === "record" && (
             <>
               <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
+                {saved && (
+                  <Alert variant="done">
+                    <AlertTitle>{en.correct.saved(saved)}</AlertTitle>
+                  </Alert>
+                )}
+                {undone && (
+                  <Alert variant="done">
+                    <AlertTitle>{en.samePerson.undone(opNumberOf(undone))}</AlertTitle>
+                  </Alert>
+                )}
+                {sameAs && <SameAsNote marked={sameAs.marked} kept={sameAs.kept} justNow={sameAs.justNow} onUndone={undoneNow} />}
                 {entered && (
                   <Alert variant="done">
                     <AlertTitle>{en.walkIn.entered(name ?? en.frontDesk.patient, entered.items.length)}</AlertTitle>
@@ -263,6 +329,8 @@ export function PatientPanel({ id, found, arrival, onArrivalSent, onNext, onOpen
         {state.kind !== "sending" && state.kind !== "no_answer" && (
           <div className="flex flex-wrap gap-x-6 border-t border-secondary pt-2">
             <Button variant="link" onClick={() => setMode("outside-tests")}>{en.frontDesk.outsideTests}</Button>
+            {record.data && <Button variant="link" onClick={() => openMode("correct")}>{en.correct.link}</Button>}
+            {record.data && !record.data.sameAs && <Button variant="link" onClick={() => openMode("same-person")}>{en.samePerson.link}</Button>}
           </div>
         )}
         <WaitingNow />

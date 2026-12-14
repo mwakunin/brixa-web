@@ -1,0 +1,490 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+
+import { TextField } from "@/components/text-field";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { patientKey, searchesKey } from "@/hooks/use-patients";
+import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
+import { api } from "@/lib/api/client";
+import { ApiError, failureText, unwrap } from "@/lib/api/refusal";
+import { IDEMPOTENCY_HEADER, type WriteState } from "@/lib/api/repeat-safe";
+import {
+  addedContact,
+  afterProgress,
+  changesAnything,
+  contactDraft,
+  type ContactDraft,
+  type Correction,
+  correction,
+  CorrectionRefused,
+  type DetailsDraft,
+  detailsDraft,
+  type DetailsField,
+  detailsProblem,
+  type DetailsProblems,
+  emptyContact,
+  holdsIdentityDocument,
+  ID_TYPES,
+  type IdentifierType,
+  type Progress,
+  type Step,
+} from "@/lib/correct-details";
+import { businessDate } from "@/lib/dates";
+import { type FoundPatient, fullName, type PatientRecord } from "@/lib/patients";
+import { LIMITS } from "@/lib/registration";
+import { en } from "@/strings/en";
+
+import { FoundLine } from "./found-line";
+import { BirthAndAge, SexChoice, Tick } from "./register-patient";
+
+/** A correction as sent: its requests, what changed since the form opened, and the form, to show again as it was. */
+interface Correcting {
+  patientId: string;
+  correction: Correction;
+  changed: string[];
+  draft: DetailsDraft;
+}
+
+/** What saving led to: the record as it is now, and what changed, in the words the Done message lists. */
+export interface Corrected {
+  record: PatientRecord;
+  changed: string[];
+}
+
+/** A number another patient has, as the API said when it was added. */
+interface DuplicateCheck {
+  message: string;
+  candidates: FoundPatient[];
+  sent: { type: IdentifierType; value: string };
+}
+
+const words = en.correct;
+const action = (patientId: string) => `correct:${patientId}`;
+
+/** What a correction sent, while it waits or after a refusal not yet shown: for the panel to open the form again as it was. */
+export function sentCorrection(patientId: string): DetailsDraft | null {
+  return sentBody<Correcting>(action(patientId))?.draft ?? null;
+}
+
+/** The number another patient has that a correction was refused for, if that is what `state` holds. */
+function duplicateIn(state: WriteState<Correcting, Corrected>): DuplicateCheck | null {
+  if (state.kind !== "refused" || !(state.error instanceof CorrectionRefused) || state.error.step !== "newId")
+    return null;
+  const { refusal } = state.error;
+  const sent = state.action.body.correction.newId;
+  if (refusal.kind !== "refused" || refusal.code !== "possible_duplicate" || !sent)
+    return null;
+  const candidates = Array.isArray(refusal.fields.candidates) ? refusal.fields.candidates as FoundPatient[] : [];
+  return { message: refusal.message, candidates, sent: { type: sent.type, value: sent.value } };
+}
+
+/** The fields a change to the form may have put right. */
+function fieldsOf(patch: Partial<DetailsDraft>): string[] {
+  return Object.keys(patch).flatMap((key) => {
+    if (key === "day" || key === "month" || key === "year" || key === "age")
+      return ["dateOfBirth", "age"];
+    return key === "newIdType" ? ["newIdNumber"] : [key];
+  });
+}
+
+/**
+ * Correcting a patient's details (board 12), on their word or an ID: the
+ * record as a form, filling the patient panel below the name. The form
+ * scrolls; Save and Leave as it was stay at the bottom, with what has
+ * changed so far.
+ *
+ * Only what changed is sent, and the API keeps what was there before. A
+ * save may be several requests, one press and one key: the details as
+ * `<key>.details`, a new ID number as `<key>.id`, each next of kin changed
+ * as `<key>.contact.<n>` and each added as `<key>.new.<n>`. Each answer is
+ * the record, kept at once, so a refusal part way leaves what was saved on
+ * the record, and the next press sends only the rest.
+ *
+ * An ID number on file is shown, not changed, until the API can correct one.
+ */
+export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
+  record: PatientRecord;
+  onSaved: (corrected: Corrected) => void;
+  onBack: () => void;
+  /** The new ID number is another patient's, and the clerk says they are one person: the two are marked from here. */
+  onSamePerson: (other: FoundPatient) => void;
+}) {
+  const queryClient = useQueryClient();
+  const today = businessDate();
+  const main = useRef<HTMLButtonElement>(null);
+  const fields = useRef<HTMLFieldSetElement>(null);
+
+  const save = useRepeatSafe<Correcting, Corrected>(action(record.id), async ({ key, body }, signal) => {
+    const id = body.patientId;
+    const { correction: change } = body;
+    const progress: Progress = { idAdded: false, added: [] };
+    const headers = (part: string) => ({ [IDEMPOTENCY_HEADER]: `${key}.${part}` });
+    // Each answer is the whole record, kept as it comes: a later request refused finds the earlier ones' work on it.
+    async function step(which: Step, request: () => Promise<PatientRecord>): Promise<PatientRecord> {
+      let answer: PatientRecord;
+      try {
+        answer = await request();
+      }
+      catch (error) {
+        throw error instanceof ApiError ? new CorrectionRefused(error, which, progress) : error;
+      }
+      queryClient.setQueryData(patientKey(id), answer);
+      return answer;
+    }
+
+    let now: PatientRecord | null = null;
+    const { details, newId } = change;
+    if (details)
+      now = await step("details", () => unwrap(api.PATCH("/patients/{id}", { params: { path: { id } }, body: details, headers: headers("details"), signal })));
+    if (newId) {
+      now = await step("newId", () => unwrap(api.POST("/patients/{id}/identifiers", { params: { path: { id } }, body: newId, headers: headers("id"), signal })));
+      progress.idAdded = true;
+    }
+    for (const { at, id: contactId, body: contact } of change.contacts)
+      now = await step({ contact: at }, () => unwrap(api.PATCH("/patients/{id}/contacts/{contactId}", { params: { path: { id, contactId } }, body: contact, headers: headers(`contact.${at}`), signal })));
+    for (const { at, body: contact } of change.newContacts) {
+      const answer = await step({ contact: at }, () => unwrap(api.POST("/patients/{id}/contacts", { params: { path: { id } }, body: contact, headers: headers(`new.${at}`), signal })));
+      const added = addedContact(body.draft, answer, contact.name, progress.added.map(known => known.id));
+      if (added)
+        progress.added.push({ at, id: added });
+      now = answer;
+    }
+    if (!now)
+      throw new Error("A correction was sent with nothing in it");
+    // A name or number corrected shows in the searches on screen.
+    void queryClient.invalidateQueries({ queryKey: searchesKey });
+    return { record: now, changed: body.changed };
+  });
+  const { state } = save;
+  const held = state.kind === "sending" || state.kind === "no_answer";
+
+  // The form, from the record, or as it was sent when the panel was left with the save unanswered or refused.
+  const [draft, setDraft] = useState<DetailsDraft>(() => sentCorrection(record.id) ?? detailsDraft(record));
+  // The record as the form opened, for the Done message to list everything saved since, over several presses.
+  const [opened] = useState(record);
+  // Next of kin opened to be changed, by id; one added, or one changed in a form shown again, is open already.
+  const [changing, setChanging] = useState<Set<string>>(() => new Set(draft.contacts.flatMap((contact) => {
+    const onFile = record.contacts.find(known => known.id === contact.id);
+    return contact.id !== null && JSON.stringify(contact) !== JSON.stringify(onFile && contactDraft(onFile)) ? [contact.id] : [];
+  })));
+  const [problems, setProblems] = useState<DetailsProblems>({});
+  const [refused, setRefused] = useState<string | null>(null);
+  const [addingId, setAddingId] = useState(draft.newIdNumber !== "");
+  // Bumped each time problems are found, to bring the first into view: some fields sit below the fold.
+  const [checked, setChecked] = useState(0);
+
+  useEffect(() => {
+    if (checked > 0)
+      fields.current?.querySelector("[data-problem]")?.scrollIntoView({ block: "center" });
+  }, [checked]);
+
+  useEffect(() => {
+    if (state.kind === "no_answer")
+      main.current?.focus();
+  }, [state.kind]);
+
+  // Saved: acted on here, from the state, whichever press sent it, as the outside tests are.
+  useEffect(() => {
+    if (state.kind === "done")
+      onSaved(state.result);
+  }, [state, onSaved]);
+
+  // What a press refused part way saved is on the record now: the form stops sending it, whichever screen pressed.
+  const progress = state.kind === "refused" && state.error instanceof CorrectionRefused ? state.error.progress : null;
+  const form = progress ? afterProgress(draft, progress) : draft;
+  const now = correction(record, form, today);
+  const duplicate = duplicateIn(state);
+  // The other patient's number stands while the number typed is the one checked: a change is checked again.
+  const stillChecked = duplicate !== null && form.newIdType === duplicate.sent.type && form.newIdNumber.trim() === duplicate.sent.value;
+
+  function change(patch: Partial<DetailsDraft>) {
+    setDraft({ ...form, ...patch });
+    const cleared = fieldsOf(patch);
+    setProblems(known => Object.fromEntries(Object.entries(known).filter(([field]) => !cleared.includes(field))));
+  }
+
+  function changeContact(at: number, patch: Partial<ContactDraft>) {
+    setDraft({ ...form, contacts: form.contacts.map((contact, index) => (index === at ? { ...contact, ...patch } : contact)) });
+    setProblems(known => Object.fromEntries(Object.entries(known).filter(([field]) => !Object.keys(patch).some(key => field === `contacts.${at}.${key}`))));
+  }
+
+  /** A next of kin on file put back as they are on the record, and closed. */
+  function keepContact(at: number, id: string) {
+    const onFile = record.contacts.find(known => known.id === id);
+    if (onFile)
+      setDraft({ ...form, contacts: form.contacts.map((contact, index) => (index === at ? contactDraft(onFile) : contact)) });
+    setChanging(known => new Set([...known].filter(open => open !== id)));
+    setProblems(known => Object.fromEntries(Object.entries(known).filter(([field]) => !field.startsWith(`contacts.${at}.`))));
+  }
+
+  /** Someone added and taken off again: those after them move up, and their problems with them. */
+  function removeContact(at: number) {
+    setDraft({ ...form, contacts: form.contacts.filter((_, index) => index !== at) });
+    setProblems(known => Object.fromEntries(Object.entries(known).filter(([field]) => !field.startsWith("contacts."))));
+  }
+
+  /** What the answer to saving means for the form. */
+  function answered(ended: WriteState<Correcting, Corrected>) {
+    if (ended.kind !== "refused" || duplicateIn(ended))
+      return;
+    const { error } = ended;
+    const refusal = error instanceof ApiError ? error.refusal : null;
+    if (refusal?.kind === "invalid" && error instanceof CorrectionRefused) {
+      const found = refusal.issues.map(issue => detailsProblem(error.step, issue.path)).filter(found => found !== null);
+      setProblems(Object.fromEntries(found.map(({ field, problem }) => [field, problem])));
+      setRefused(found.length > 0 ? en.register.checkFields : en.errors.invalid);
+      setChecked(times => times + 1);
+      return;
+    }
+    setRefused(failureText(error));
+  }
+
+  async function send(confirmNotDuplicate = false) {
+    setRefused(null);
+    if (state.kind === "no_answer") {
+      answered(await save.press(state.action.body));
+      return;
+    }
+    setDraft(form);
+    if (!now.ok) {
+      setProblems(now.problems);
+      setRefused(en.register.checkFields);
+      setChecked(times => times + 1);
+      return;
+    }
+    setProblems({});
+    if (!changesAnything(now.correction)) {
+      setRefused(words.nothingToSave);
+      return;
+    }
+    const { newId } = now.correction;
+    const request = { ...now.correction, newId: newId && confirmNotDuplicate ? { ...newId, confirmNotDuplicate: true } : newId };
+    answered(await save.press({ patientId: record.id, correction: request, changed: correction(opened, form, today).changed, draft: form }));
+  }
+
+  // "See the marked fields" goes once none is left; a refusal of the API's stays until the next press. One that
+  // came while the panel was left, which this form never handled, is shown from the shared state, in general words.
+  const shownRefusal = refused !== null
+    ? (refused === en.register.checkFields && Object.keys(problems).length === 0 ? null : refused)
+    : state.kind === "refused" && duplicate === null ? failureText(state.error) : null;
+  const holdsDocument = holdsIdentityDocument(record);
+
+  return (
+    <>
+      <fieldset ref={fields} disabled={held} aria-label={words.link} className="flex min-h-0 min-w-0 flex-1 flex-col gap-6 overflow-y-auto px-6 py-5 *:max-w-[1040px]">
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-3">
+          <TextField label={en.register.givenName} autoComplete="off" maxLength={LIMITS.name} value={form.givenName} onChange={event => change({ givenName: event.target.value })} problem={problems.givenName} />
+          <TextField
+            label={(
+              <>
+                {en.register.middleNames}
+                {" "}
+                <span className="font-normal text-muted-foreground">{en.register.ifAny}</span>
+              </>
+            )}
+            autoComplete="off"
+            maxLength={LIMITS.name}
+            value={form.middleNames}
+            onChange={event => change({ middleNames: event.target.value })}
+            problem={problems.middleNames}
+          />
+          <TextField label={en.register.familyName} autoComplete="off" maxLength={LIMITS.name} value={form.familyName} onChange={event => change({ familyName: event.target.value })} problem={problems.familyName} />
+        </div>
+        <div className="grid grid-cols-1 items-start gap-x-4 gap-y-6 xl:grid-cols-2">
+          <SexChoice value={form.sex} notKnown={record.sex === null} onChange={sex => change({ sex })} problem={problems.sex} />
+          <BirthAndAge draft={form} change={change} problems={problems} />
+        </div>
+        <div className="grid grid-cols-1 items-start gap-x-4 gap-y-6 lg:grid-cols-2">
+          <TextField label={en.register.phone} type="tel" autoComplete="off" maxLength={LIMITS.phone} value={form.phone} onChange={event => change({ phone: event.target.value })} problem={problems.phone} />
+          <fieldset className="flex min-w-0 flex-col gap-1.5">
+            <legend className="pb-1.5 font-semibold">{words.idNumbers}</legend>
+            {record.identifiers.length === 0
+              ? <p className="text-secondary-foreground">{words.noIdOnFile}</p>
+              : (
+                  <ul className="flex flex-col gap-1">
+                    {record.identifiers.map(identifier => (
+                      <li key={`${identifier.type}-${identifier.value}`} className="flex min-h-12 items-center gap-3 rounded-lg border border-border bg-muted px-3.5">
+                        <span className="text-sm text-muted-foreground">{en.patients.documents[identifier.type]}</span>
+                        <span className="font-semibold">{identifier.value}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+            {!holdsDocument && !addingId && (
+              <div className="flex flex-wrap items-center gap-x-5">
+                <Tick label={en.register.notCarried} checked={form.noId === "not_carried"} onChange={on => change({ noId: on ? "not_carried" : null })} />
+                <Tick label={en.register.noneHeld} checked={form.noId === "none_held"} onChange={on => change({ noId: on ? "none_held" : null })} />
+              </div>
+            )}
+            {addingId
+              ? (
+                  <div className="flex flex-col gap-3 pt-2">
+                    <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+                      <label className="flex min-w-0 flex-col gap-1.5">
+                        <span className="font-semibold">{words.newIdType}</span>
+                        <select value={form.newIdType} onChange={event => change({ newIdType: event.target.value as IdentifierType })} className="h-12 rounded-lg border border-input bg-card px-3 text-base">
+                          {ID_TYPES.map(type => <option key={type} value={type}>{en.patients.documents[type]}</option>)}
+                        </select>
+                      </label>
+                      <TextField label={words.newIdNumber} autoComplete="off" autoFocus={form.newIdNumber === ""} maxLength={LIMITS.idNumber} value={form.newIdNumber} onChange={event => change({ newIdNumber: event.target.value })} problem={problems.newIdNumber} />
+                    </div>
+                    {duplicate && stillChecked && (
+                      <Alert variant="caution" role="alert">
+                        <div className="flex flex-col gap-3">
+                          <AlertTitle>{words.duplicateTitle}</AlertTitle>
+                          <AlertDescription>{duplicate.message}</AlertDescription>
+                          {duplicate.candidates.map(candidate => (
+                            <div key={candidate.id} className="flex flex-col gap-2 rounded-lg border border-caution-border bg-card p-3.5 text-foreground">
+                              <span className="flex flex-col gap-0.5">
+                                <span className="font-bold">{fullName(candidate)}</span>
+                                <FoundLine patient={candidate} />
+                              </span>
+                              <Button variant="quiet" disabled={held} onClick={() => onSamePerson(candidate)} className="self-start">{words.sameInstead}</Button>
+                            </div>
+                          ))}
+                          <Button variant="quiet" disabled={held} onClick={() => void send(true)} className="self-start border-caution-border text-caution-foreground">{words.addAnyway}</Button>
+                        </div>
+                      </Alert>
+                    )}
+                  </div>
+                )
+              : <Button variant="link" onClick={() => setAddingId(true)} className="self-start">{words.addId}</Button>}
+          </fieldset>
+        </div>
+        <TextField
+          label={(
+            <>
+              {en.register.residence}
+              {" "}
+              <span className="font-normal text-muted-foreground">{en.register.ifTheySay}</span>
+            </>
+          )}
+          hint={en.register.residenceHint}
+          autoComplete="off"
+          maxLength={LIMITS.residence}
+          value={form.residence}
+          onChange={event => change({ residence: event.target.value })}
+          problem={problems.residence}
+        />
+        <Contacts
+          contacts={form.contacts}
+          record={record}
+          problems={problems}
+          isOpen={(contact, at) => contact.id === null || changing.has(contact.id) || Object.keys(problems).some(field => field.startsWith(`contacts.${at}.`))}
+          onOpen={id => setChanging(known => new Set([...known, id]))}
+          onChange={changeContact}
+          onKeep={keepContact}
+          onRemove={removeContact}
+          onAdd={() => change({ contacts: [...form.contacts, { ...emptyContact }] })}
+        />
+      </fieldset>
+      <div className="flex flex-none flex-col gap-2 border-t border-border bg-card px-6 py-3.5 shadow-[0_-6px_16px_rgba(15,23,42,0.06)]">
+        {state.kind === "no_answer"
+          ? (
+              <>
+                <Alert variant="problem">
+                  <AlertTitle>{en.writes.noAnswerTitle}</AlertTitle>
+                  <AlertDescription>{en.writes.noAnswer}</AlertDescription>
+                </Alert>
+                <Button ref={main} onClick={() => void send()}>{words.tryAgain}</Button>
+              </>
+            )
+          : (
+              <>
+                {shownRefusal && (
+                  <Alert variant="problem">
+                    <AlertTitle>{en.writes.notDone}</AlertTitle>
+                    <AlertDescription>{shownRefusal}</AlertDescription>
+                  </Alert>
+                )}
+                <div className="flex flex-wrap gap-3">
+                  <Button ref={main} disabled={held} onClick={() => void send()} className="flex-[999_1_300px]">
+                    {state.kind === "sending" ? words.saving : words.save}
+                  </Button>
+                  <Button variant="second" disabled={held} onClick={onBack} className="flex-[1_1_240px]">{words.leave}</Button>
+                </div>
+                <p className="text-sm text-muted-foreground">{now.changed.length > 0 ? words.changed(now.changed) : words.nothingYet}</p>
+              </>
+            )}
+      </div>
+    </>
+  );
+}
+
+/**
+ * The next of kin and guardians on file, a row each, with Change; a row
+ * opened to be changed, or someone added, becomes their fields in place.
+ */
+function Contacts({ contacts, record, problems, isOpen, onOpen, onChange, onKeep, onRemove, onAdd }: {
+  contacts: ContactDraft[];
+  record: PatientRecord;
+  problems: DetailsProblems;
+  isOpen: (contact: ContactDraft, at: number) => boolean;
+  onOpen: (id: string) => void;
+  onChange: (at: number, patch: Partial<ContactDraft>) => void;
+  onKeep: (at: number, id: string) => void;
+  onRemove: (at: number) => void;
+  onAdd: () => void;
+}) {
+  const problem = (at: number, field: keyof ContactDraft) => problems[`contacts.${at}.${field}` as DetailsField];
+  const onFileName = (id: string | null) => record.contacts.find(known => known.id === id)?.name ?? "";
+  return (
+    <section aria-labelledby="contacts-title" className="flex flex-col gap-3 border-t border-secondary pt-5">
+      <h2 id="contacts-title" className="text-lg font-semibold">{words.contacts}</h2>
+      {contacts.length === 0
+        ? <p className="text-secondary-foreground">{words.nobodyOnFile}</p>
+        : (
+            <table className="w-full border-collapse text-left">
+              <thead>
+                <tr className="border-b border-border text-sm text-muted-foreground">
+                  <th scope="col" className="py-2 pr-4 font-semibold">{words.contactName}</th>
+                  <th scope="col" className="py-2 pr-4 font-semibold">{words.whoTheyAre}</th>
+                  <th scope="col" className="py-2 pr-4 font-semibold">{words.contactPhone}</th>
+                  <th scope="col" className="py-2"><span className="sr-only">{words.change}</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                {contacts.map((contact, at) => {
+                  // Someone added has no id until saved; they are only ever added at the end, or removed.
+                  const key = contact.id ?? `new-${at}`;
+                  if (!isOpen(contact, at)) {
+                    return (
+                      <tr key={key} className="border-b border-secondary">
+                        <td className="py-2 pr-4">{contact.name}</td>
+                        <td className="py-2 pr-4">{contact.relationship}</td>
+                        <td className="py-2 pr-4">{contact.phone}</td>
+                        <td className="py-2 text-right">
+                          <Button variant="quiet" aria-label={words.changeContact(contact.name)} onClick={() => contact.id && onOpen(contact.id)}>{words.change}</Button>
+                        </td>
+                      </tr>
+                    );
+                  }
+                  return (
+                    <tr key={key} className="border-b border-secondary">
+                      <td colSpan={4} className="py-3">
+                        <fieldset className="flex flex-col gap-3 rounded-lg border border-border p-4">
+                          <legend className="px-1 font-semibold">{contact.id === null ? words.newContact : words.changeContact(onFileName(contact.id))}</legend>
+                          <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+                            <TextField label={words.contactName} autoComplete="off" maxLength={LIMITS.name} value={contact.name} onChange={event => onChange(at, { name: event.target.value })} problem={problem(at, "name")} />
+                            <TextField label={words.whoTheyAre} hint={en.register.relationshipHint} autoComplete="off" maxLength={LIMITS.relationship} value={contact.relationship} onChange={event => onChange(at, { relationship: event.target.value })} problem={problem(at, "relationship")} />
+                            <TextField label={words.contactPhone} type="tel" autoComplete="off" maxLength={LIMITS.phone} value={contact.phone} onChange={event => onChange(at, { phone: event.target.value })} problem={problem(at, "phone")} />
+                            <TextField label={words.contactId} autoComplete="off" maxLength={LIMITS.idNumber} value={contact.idNumber} onChange={event => onChange(at, { idNumber: event.target.value })} problem={problem(at, "idNumber")} />
+                          </div>
+                          {contact.id === null
+                            ? <Button variant="link" onClick={() => onRemove(at)} className="self-start">{words.removeNew}</Button>
+                            : <Button variant="link" onClick={() => contact.id && onKeep(at, contact.id)} className="self-start">{words.keepContact(onFileName(contact.id))}</Button>}
+                        </fieldset>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+      <Button variant="link" onClick={onAdd} className="self-start">{words.addContact}</Button>
+    </section>
+  );
+}

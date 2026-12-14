@@ -17,12 +17,14 @@ export const SEARCH_MAX_LENGTH = 100;
  */
 
 export const patientKey = (id: string) => ["patients", id] as const;
+/** Every search for patients: asked again when a change to a record changes what a search shows. */
+export const searchesKey = ["patients", "search"] as const;
 export const visitsKey = (patientId: string) => ["patients", patientId, "visits"] as const;
 
 /** Patients matching what was typed (`GET /patients?q=`); the last matches stay shown while the next are found. */
 export function usePatientSearch(q: string) {
   return useQuery({
-    queryKey: ["patients", "search", q],
+    queryKey: [...searchesKey, q],
     queryFn: async () => (await unwrap(api.GET("/patients", { params: { query: { q } } }))).patients,
     enabled: q.length >= SEARCH_MIN_LENGTH,
     placeholderData: keepPreviousData,

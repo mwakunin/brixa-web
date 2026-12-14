@@ -684,7 +684,7 @@ const resetFlow: Flow = {
 
 const frontDeskFlow: Flow = {
   name: "front-desk",
-  about: "the clerk finds a patient, starts their visit through a dropped answer, sends them on as an emergency, enters an outside request's tests, checks in a booking, and is led from a record registered twice to the one kept",
+  about: "the clerk finds a patient, starts their visit through a dropped answer, sends them on as an emergency, enters an outside request's tests, checks in a booking, and is led from a record registered twice to the one kept, whether it was read before the mark or after",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -1009,6 +1009,12 @@ const frontDeskFlow: Flow = {
       const marking = await context.request.post(`${API_URL}/patients/${marked.id}/same-person`, { headers: as, data: { otherPatientId: patientId } });
       expect("marking the later record as the same person", marking.status(), 200);
       const said = `This record is marked as the same person as ${kept}: use that record`;
+      // Its visit, started from the record as read before the mark.
+      await page.getByRole("button", { name: "Start today's visit" }).click();
+      await alert(page, "Not done").filter({ hasText: said }).waitFor();
+      await page.getByRole("button", { name: `Open ${kept}` }).click();
+      await heading(page).filter({ hasText: name }).waitFor();
+      expect("the record opened from the visit refused", new URL(page.url()).search, `?patient=${patientId}`);
       // Its booking, checked in.
       const row = page.getByRole("listitem").filter({ hasText: twiceName });
       await row.getByRole("button", { name: "Check in" }).click();
@@ -1016,14 +1022,14 @@ const frontDeskFlow: Flow = {
       await row.getByRole("button", { name: `Open ${kept}` }).click();
       await heading(page).filter({ hasText: name }).waitFor();
       expect("the record opened from the booking", new URL(page.url()).search, `?patient=${patientId}`);
-      // Its visit, started.
+      // Opened again, the record says it is marked, and offers only the one kept: nothing starts on it.
       await page.goto(`${APP_URL}/front-desk?patient=${marked.id}`);
       await heading(page).filter({ hasText: twiceName }).waitFor();
-      await page.getByRole("button", { name: "Start today's visit" }).click();
-      await alert(page, "Not done").filter({ hasText: said }).waitFor();
+      await page.getByText(`Marked as the same person as ${kept}`).waitFor();
+      expect("the buttons that start a visit", await page.getByRole("button", { name: /^(Start today's visit|Emergency)$/ }).count(), 0);
       await page.getByRole("button", { name: `Open ${kept}` }).click();
       await heading(page).filter({ hasText: name }).waitFor();
-      expect("the record opened from the visit refused", new URL(page.url()).search, `?patient=${patientId}`);
+      expect("the record opened from the one marked", new URL(page.url()).search, `?patient=${patientId}`);
       // Found by a search, the record marked says which is kept, and opens it.
       await page.goto(`${APP_URL}/front-desk`);
       await search.fill(familyName);
@@ -1272,6 +1278,197 @@ const registerFlow: Flow = {
         }
       }
     }, { always: true });
+
+    await context.close();
+  },
+};
+
+const detailsFlow: Flow = {
+  name: "details",
+  about: "the clerk corrects a made-up patient's middle name, phone and where they live through a lost answer under one key, sending only what changed; is stopped from taking a phone off; changes a next of kin and adds two, one refused at their phone, and the next press adds only that one; adds a passport another record has, marks the two as one person from there, undoes it with why, and adds the number anyway",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    const search = page.getByRole("searchbox", { name: "Find a patient" });
+    // Two made-up records of one family name no one else has: the patient, and someone registered with a passport.
+    const familyName = `FlowsC${RUN}`;
+    const name = `Asha ${familyName}`;
+    const otherName = `Asha Mwende ${familyName}`;
+    const kinName = `Juma ${familyName}`;
+    const passport = `P${RUN}`.toUpperCase();
+    const match = page.getByRole("button", { name: new RegExp(`^${name}`) });
+    let facilityId = "";
+    let patientId = "";
+    let otherId = "";
+    let opNumber = "";
+    let otherOp = "";
+
+    interface Patient { phone: string | null; residence: string | null; middleNames: string | null; sameAs: { id: string } | null; identifiers: { type: string; value: string }[]; contacts: { id: string; name: string; phone: string | null; relationship: string | null }[]; numbers: { kind: string; number: string }[] }
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    const recordOf = async (id: string) => await (await context.request.get(`${API_URL}/patients/${id}`, { headers: { "x-facility-id": facilityId } })).json() as Patient;
+    // Every change the page sends to the API, with what it sends.
+    const sent: { method: string; path: string; body: unknown; key: string }[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (url.origin !== new URL(API_URL).origin || !["POST", "PATCH"].includes(request.method()) || url.pathname.startsWith("/api/auth/"))
+        return;
+      sent.push({ method: request.method(), path: url.pathname, body: request.postDataJSON(), key: request.headers()["idempotency-key"] ?? "" });
+    });
+    const save = page.getByRole("button", { name: "Save the changes" });
+    const correct = page.getByRole("button", { name: "Correct the details" });
+
+    await step("the clerk signs in, and two made-up patients are registered through the API, in the clerk's session", async () => {
+      await authRoom(1);
+      await signInAs(page, seeded("frontdesk"), SEED_PASSWORD);
+      await atFrontDesk(page);
+      const { facilities } = await (await context.request.get(`${API_URL}/me/facilities`)).json() as { facilities: { id: string; name: string }[] };
+      facilityId = facilities.find(facility => facility.name === "Sample Hospital")?.id ?? "";
+      const registered = await context.request.post(`${API_URL}/patients`, {
+        headers: as(),
+        data: { givenName: "Asha", familyName, sex: "female", dateOfBirth: "1992-03-02", phone: "0700 000 001", identifiers: [{ type: "national_id", value: String(Date.now()).slice(-8) }], contacts: [{ name: kinName, relationship: "Brother", phone: "0700 000 002" }] },
+      });
+      expect("registering the patient", registered.status(), 201);
+      const record = await registered.json() as Patient & { id: string };
+      patientId = record.id;
+      opNumber = record.numbers.find(number => number.kind === "outpatient")?.number ?? "";
+      const other = await context.request.post(`${API_URL}/patients`, {
+        headers: as(),
+        data: { givenName: "Asha", middleNames: "Mwende", familyName, sex: "female", dateOfBirth: "1992-09-30", noPhoneReason: "no_phone", identifiers: [{ type: "passport", value: passport }] },
+      });
+      expect("registering the other patient", other.status(), 201);
+      const otherRecord = await other.json() as Patient & { id: string };
+      otherId = otherRecord.id;
+      otherOp = otherRecord.numbers.find(number => number.kind === "outpatient")?.number ?? "";
+    });
+
+    await step("Correct the details shows the record as a form, the phone as printed and the next of kin in a table, with nothing changed yet", async () => {
+      await search.fill(familyName);
+      await match.click();
+      await heading(page).filter({ hasText: name }).waitFor();
+      await correct.click();
+      expect("the first name", await page.getByLabel("First name").inputValue(), "Asha");
+      expect("the phone", await page.getByLabel("Phone", { exact: true }).inputValue(), "0700 000 001");
+      await page.getByRole("group", { name: "ID numbers" }).getByText("National ID").waitFor();
+      await page.getByRole("row").filter({ hasText: kinName }).getByText("Brother").waitFor();
+      await page.getByText("Nothing changed yet.").waitFor();
+    });
+
+    await step("a phone taken off is said at its field, and nothing is sent; Leave as it was keeps the record as it was", async () => {
+      const phone = page.getByLabel("Phone", { exact: true });
+      await phone.fill("");
+      await save.click();
+      expect("the phone, said kept", await readOut(phone), "Type the right number: a phone number cannot be taken off.");
+      expect("changes sent", sent, []);
+      await page.getByRole("button", { name: "Leave as it was" }).click();
+      await page.getByRole("definition").filter({ hasText: "0700 000 001" }).waitFor();
+    });
+
+    await step("the middle name, the phone and where they live are saved through a lost answer: Try again resends the one key, and only what changed is sent", async () => {
+      await correct.click();
+      await page.getByLabel(/^Middle names/).fill("Wanjiku");
+      await page.getByLabel("Phone", { exact: true }).fill("0700 000 009");
+      await page.getByLabel(/^Where they live/).fill(" Mlimani village ");
+      await page.getByText("Changed: the middle names, the phone number and where they live.").waitFor();
+      const keys: string[] = [];
+      let answerLost = false;
+      await page.route(`${API_URL}/patients/${patientId}`, async (route) => {
+        if (route.request().method() !== "PATCH")
+          return route.continue();
+        keys.push(route.request().headers()["idempotency-key"] ?? "");
+        if (answerLost)
+          return route.continue();
+        answerLost = true;
+        // Saved, but its answer never reaches the page.
+        await route.fetch();
+        await route.abort("connectionreset");
+      });
+      await save.click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("the form, held as sent", await page.getByLabel("Phone", { exact: true }).isDisabled(), true);
+      const replayed = page.waitForResponse(response => response.url() === `${API_URL}/patients/${patientId}` && response.request().method() === "PATCH");
+      await page.getByRole("button", { name: "Try again: save the changes" }).click();
+      expect("the answer, replayed", (await replayed).headers()["idempotent-replayed"], "true");
+      expect("one key, sent twice", keys.length === 2 && keys[0] === keys[1] && keys[0].endsWith(".details"), true);
+      await page.getByRole("status").filter({ hasText: "Saved: the middle names, the phone number and where they live." }).waitFor();
+      await page.unroute(`${API_URL}/patients/${patientId}`);
+      expect("what was sent", sent.map(change => [change.method, change.body]), [["PATCH", { middleNames: "Wanjiku", phone: "0700 000 009", residence: "Mlimani village" }], ["PATCH", { middleNames: "Wanjiku", phone: "0700 000 009", residence: "Mlimani village" }]]);
+      await heading(page).filter({ hasText: `Asha Wanjiku ${familyName}` }).waitFor();
+      const record = await recordOf(patientId);
+      expect("the record", [record.middleNames, record.phone, record.residence], ["Wanjiku", "+254700000009", "Mlimani village"]);
+    });
+
+    await step("a next of kin changed and two added: one refused at their phone is said there, and the next press adds only them", async () => {
+      sent.length = 0;
+      await correct.click();
+      await page.getByRole("button", { name: `Change ${kinName}'s details` }).click();
+      await page.getByRole("group", { name: `Change ${kinName}'s details` }).getByLabel("Phone").fill("0700 000 003");
+      await page.getByRole("button", { name: "Add another person" }).click();
+      await page.getByRole("button", { name: "Add another person" }).click();
+      const added = page.getByRole("group", { name: "Someone new" });
+      await added.nth(0).getByLabel("Name").fill(`Grace ${familyName}`);
+      await added.nth(0).getByLabel(/^Who they are/).fill("Sister");
+      await added.nth(1).getByLabel("Name").fill(`Peter ${familyName}`);
+      await added.nth(1).getByLabel("Phone").fill("0712");
+      await page.getByText(`Changed: ${kinName}'s details and 2 new next of kin.`).waitFor();
+      await save.click();
+      await alert(page, "Not done").filter({ hasText: "Some details are missing or need checking" }).waitFor();
+      // Grace was added before Peter was refused: on file now, a row of the table.
+      await page.getByRole("row").filter({ hasText: `Grace ${familyName}` }).getByRole("button", { name: `Change Grace ${familyName}'s details` }).waitFor();
+      expect("people still to add", await added.count(), 1);
+      const peterPhone = added.getByLabel("Phone");
+      expect("Peter's phone, said not accepted", await readOut(peterPhone), "Not a phone number we recognise. A number from outside Kenya needs its country code, starting with +.");
+      expect("what was sent", sent.map(change => [change.method, change.path.replace(patientId, "…").replace(/contacts\/[\w-]+/, "contacts/…")]), [["PATCH", "/patients/…/contacts/…"], ["POST", "/patients/…/contacts"], ["POST", "/patients/…/contacts"]]);
+      sent.length = 0;
+      await peterPhone.fill("0700 000 004");
+      await save.click();
+      await page.getByRole("status").filter({ hasText: `Saved: ${kinName}'s details and 2 new next of kin.` }).waitFor();
+      expect("what was sent again", sent.map(change => [change.method, change.body]), [["POST", { name: `Peter ${familyName}`, phone: "0700 000 004" }]]);
+      const { contacts } = await recordOf(patientId);
+      expect("the next of kin", contacts.map(contact => [contact.name, contact.phone]).sort(), [[`Grace ${familyName}`, null], [kinName, "+254700000003"], [`Peter ${familyName}`, "+254700000004"]]);
+    });
+
+    await step("a passport another record has is said, with that record; the two are marked as one person from there, the older kept", async () => {
+      await correct.click();
+      await page.getByRole("button", { name: "Add another number" }).click();
+      await page.getByLabel("Kind of ID").selectOption("passport");
+      await page.getByLabel("The new number").fill(passport);
+      await save.click();
+      const caution = page.getByRole("alert").filter({ hasText: "Another patient has this number" });
+      await caution.getByText(otherName).waitFor();
+      await caution.getByRole("button", { name: "This is the same person: mark the two" }).click();
+      await page.getByRole("heading", { name: "Registered twice" }).waitFor();
+      expect("the other record, chosen", await page.getByRole("list", { name: "Other records found" }).getByRole("button", { name: new RegExp(`^${otherName}`) }).getAttribute("aria-pressed"), "true");
+      await page.getByRole("button", { name: `Mark as the same person as ${otherOp}` }).click();
+      await page.getByRole("status").filter({ hasText: `${otherOp} is marked as the same person as ${opNumber}` }).waitFor();
+      expect("the record marked", (await recordOf(otherId)).sameAs?.id, patientId);
+      expect("the record kept", (await recordOf(patientId)).sameAs, null);
+    });
+
+    await step("the mark is undone with why, too short said at its field, and the other is a record of its own again", async () => {
+      await page.getByRole("button", { name: "Not the same person: undo" }).click();
+      const why = page.getByLabel("Why they are not the same person");
+      await why.fill("no");
+      await page.getByRole("button", { name: "Undo the mark" }).click();
+      expect("the reason, said too short", await readOut(why), "Say why, in 3 to 500 characters.");
+      await why.fill("Different mothers, checked with the patient");
+      await page.getByRole("button", { name: "Undo the mark" }).click();
+      await page.getByRole("status").filter({ hasText: `${otherOp} is a record of its own again` }).waitFor();
+      expect("the record marked before", (await recordOf(otherId)).sameAs, null);
+    });
+
+    await step("the passport is added anyway, as someone else's number too", async () => {
+      sent.length = 0;
+      await correct.click();
+      await page.getByRole("button", { name: "Add another number" }).click();
+      await page.getByLabel("Kind of ID").selectOption("passport");
+      await page.getByLabel("The new number").fill(passport);
+      await save.click();
+      const caution = page.getByRole("alert").filter({ hasText: "Another patient has this number" });
+      await caution.getByRole("button", { name: "Add it anyway: this is someone else" }).click();
+      await page.getByRole("status").filter({ hasText: "Saved: a new ID number." }).waitFor();
+      expect("what was sent", sent.map(change => change.body), [{ type: "passport", value: passport }, { type: "passport", value: passport, confirmNotDuplicate: true }]);
+      expect("the ID numbers", (await recordOf(patientId)).identifiers.map(identifier => identifier.type).sort(), ["national_id", "passport"]);
+    });
 
     await context.close();
   },
@@ -5731,7 +5928,7 @@ const pharmacyFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, waiversFlow];
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, waiversFlow];
 
 // ---------------------------------------------------------------------------
 // The run

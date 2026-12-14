@@ -11,7 +11,7 @@ import { en } from "@/strings/en";
  */
 export type RegisterBody = paths["/patients"]["post"]["requestBody"]["content"]["application/json"];
 export type IdentityDocument = "national_id" | "passport" | "birth_certificate" | "alien_id" | "refugee_id";
-type Sex = "female" | "male" | "intersex";
+export type Sex = "female" | "male" | "intersex";
 
 export interface GuardianDraft {
   name: string;
@@ -81,8 +81,8 @@ export type Field = "givenName" | "middleNames" | "familyName" | "sex" | "dateOf
 export type Problems = Partial<Record<Field, string>>;
 
 const words = en.register.problems;
-const filled = (text: string) => text.trim().length > 0;
-const longEnough = (text: string) => text.trim().length >= 2;
+export const filled = (text: string) => text.trim().length > 0;
+export const longEnough = (text: string) => text.trim().length >= 2;
 const pad = (n: number, width: number) => String(n).padStart(width, "0");
 
 /** The guardians that have anything typed, with where each sits in the form. */
@@ -97,7 +97,7 @@ function typedGuardians(draft: RegistrationDraft): { guardian: GuardianDraft; at
  * today; else null. The year is four digits, no more: dates are compared as
  * text, and "19900-06-14" comes before today.
  */
-function birthDate(draft: RegistrationDraft, today: string): string | null {
+export function birthDate(draft: Pick<RegistrationDraft, "day" | "month" | "year">, today: string): string | null {
   if (![draft.day, draft.month].every(part => /^\d+$/.test(part.trim())) || !/^\d{4}$/.test(draft.year.trim()))
     return null;
   const [day, month, year] = [draft.day, draft.month, draft.year].map(part => Number(part.trim()));
@@ -109,8 +109,26 @@ function birthDate(draft: RegistrationDraft, today: string): string | null {
 }
 
 /** How old, in whole years, from what was typed; null if it is not a whole number from 0 to 120. */
-function ageYears(text: string): number | null {
+export function ageYears(text: string): number | null {
   return /^\d{1,3}$/.test(text.trim()) && Number(text) <= 120 ? Number(text) : null;
+}
+
+/**
+ * The date of birth typed, or the age, or what must be put right first: one
+ * or the other is needed, never both.
+ */
+export function dateOrAge(draft: Pick<RegistrationDraft, "day" | "month" | "year" | "age">, today: string): { dateOfBirth: string } | { age: number } | { problem: { field: "dateOfBirth" | "age"; says: string } } {
+  const typedDate = [draft.day, draft.month, draft.year].some(filled);
+  if (typedDate && filled(draft.age))
+    return { problem: { field: "dateOfBirth", says: words.notBoth } };
+  if (typedDate) {
+    const dateOfBirth = birthDate(draft, today);
+    return dateOfBirth ? { dateOfBirth } : { problem: { field: "dateOfBirth", says: words.date } };
+  }
+  if (!filled(draft.age))
+    return { problem: { field: "dateOfBirth", says: words.dateOrAge } };
+  const age = ageYears(draft.age);
+  return age === null ? { problem: { field: "age", says: words.age } } : { age };
 }
 
 /**
@@ -150,17 +168,9 @@ export function registrationBody(draft: RegistrationDraft, today: string, confir
   if (!draft.sex)
     problems.sex = words.sex;
 
-  const typedDate = [draft.day, draft.month, draft.year].some(filled);
-  const dateOfBirth = typedDate ? birthDate(draft, today) : null;
-  const age = filled(draft.age) ? ageYears(draft.age) : null;
-  if (typedDate && filled(draft.age))
-    problems.dateOfBirth = words.notBoth;
-  else if (typedDate && !dateOfBirth)
-    problems.dateOfBirth = words.date;
-  else if (!typedDate && filled(draft.age) && age === null)
-    problems.age = words.age;
-  else if (!typedDate && !filled(draft.age))
-    problems.dateOfBirth = words.dateOrAge;
+  const born = dateOrAge(draft, today);
+  if ("problem" in born)
+    problems[born.problem.field] = born.problem.says;
 
   if (!draft.noPhone && !filled(draft.phone))
     problems.phone = words.phoneOrNone;
@@ -189,7 +199,7 @@ export function registrationBody(draft: RegistrationDraft, today: string, confir
       ...(filled(draft.middleNames) && { middleNames: draft.middleNames.trim() }),
       familyName: draft.familyName.trim(),
       sex: draft.sex,
-      ...(dateOfBirth ? { dateOfBirth } : { estimatedAgeYears: age ?? 0 }),
+      ...("dateOfBirth" in born ? { dateOfBirth: born.dateOfBirth } : { estimatedAgeYears: "age" in born ? born.age : 0 }),
       ...(draft.noPhone ? { noPhoneReason: "no_phone" as const } : { phone: draft.phone.trim() }),
       ...(draft.noId ? { noIdReason: draft.noId } : { identifiers: [{ type: draft.idType, value: draft.idNumber.trim() }] }),
       ...(filled(draft.residence) && { residence: draft.residence.trim() }),

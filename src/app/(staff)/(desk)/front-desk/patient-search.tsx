@@ -14,7 +14,7 @@ import { en } from "@/strings/en";
 import { FoundLine } from "./found-line";
 
 /** A pause in typing this long sends the search: each one is audited, and limited per person. */
-const TYPING_PAUSE_MS = 350;
+export const TYPING_PAUSE_MS = 350;
 
 interface Props {
   inputRef: React.Ref<HTMLInputElement>;

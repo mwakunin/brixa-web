@@ -407,7 +407,7 @@ export function RegisterPatient({ draft, onDraft, onBack, onRegistered, onOpen }
 }
 
 /** A choice pressed like a button: Female, Male, Intersex, and for an unidentified patient, Not known. */
-function SexChoice({ value, notKnown = false, onChange, problem }: { value: RegistrationDraft["sex"]; notKnown?: boolean; onChange: (sex: RegistrationDraft["sex"]) => void; problem?: string }) {
+export function SexChoice({ value, notKnown = false, onChange, problem }: { value: RegistrationDraft["sex"]; notKnown?: boolean; onChange: (sex: RegistrationDraft["sex"]) => void; problem?: string }) {
   const id = useId();
   const options: { sex: RegistrationDraft["sex"]; label: string }[] = [
     ...SEXES.map(sex => ({ sex, label: en.patients.sex[sex] })),
@@ -444,7 +444,9 @@ function SexChoice({ value, notKnown = false, onChange, problem }: { value: Regi
  * inputs line up along their bottoms, so their problems are said below them
  * both.
  */
-function BirthAndAge({ draft, change, problems }: { draft: RegistrationDraft; change: (patch: Partial<RegistrationDraft>) => void; problems: Problems }) {
+type BirthParts = Pick<RegistrationDraft, "day" | "month" | "year" | "age">;
+
+export function BirthAndAge({ draft, change, problems }: { draft: BirthParts; change: (patch: Partial<BirthParts>) => void; problems: { dateOfBirth?: string; age?: string } }) {
   const id = useId();
   const small = (label: string) => <span className="text-sm font-normal text-secondary-foreground">{label}</span>;
   // No length limit on the date's parts or the age: a number cut short is another number, and a valid one.
@@ -517,7 +519,7 @@ function Guardians({ guardians, problems, change, changeGuardian }: {
   );
 }
 
-function Tick({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
+export function Tick({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
   return (
     <label className="flex min-h-11 items-center gap-2.5">
       <input type="checkbox" checked={checked} onChange={event => onChange(event.target.checked)} className="size-[22px] accent-selected" />
