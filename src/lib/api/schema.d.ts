@@ -3558,6 +3558,8 @@ export interface paths {
                                 issuedAt: string;
                             }[];
                             identifiers: {
+                                /** Format: uuid */
+                                id: string;
                                 /** @enum {string} */
                                 type: "national_id" | "passport" | "birth_certificate" | "alien_id" | "refugee_id" | "sha_number" | "client_registry_id" | "other";
                                 value: string;
@@ -4324,6 +4326,8 @@ export interface paths {
                                 issuedAt: string;
                             }[];
                             identifiers: {
+                                /** Format: uuid */
+                                id: string;
                                 /** @enum {string} */
                                 type: "national_id" | "passport" | "birth_certificate" | "alien_id" | "refugee_id" | "sha_number" | "client_registry_id" | "other";
                                 value: string;
@@ -4514,6 +4518,8 @@ export interface paths {
                                 issuedAt: string;
                             }[];
                             identifiers: {
+                                /** Format: uuid */
+                                id: string;
                                 /** @enum {string} */
                                 type: "national_id" | "passport" | "birth_certificate" | "alien_id" | "refugee_id" | "sha_number" | "client_registry_id" | "other";
                                 value: string;
@@ -4710,6 +4716,8 @@ export interface paths {
                                 issuedAt: string;
                             }[];
                             identifiers: {
+                                /** Format: uuid */
+                                id: string;
                                 /** @enum {string} */
                                 type: "national_id" | "passport" | "birth_certificate" | "alien_id" | "refugee_id" | "sha_number" | "client_registry_id" | "other";
                                 value: string;
@@ -4869,6 +4877,245 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/patients/{id}/identifiers/{identifierId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Correct an ID number
+         * @description Its type, its number or both, in place; the old and new values are recorded in the audit log. Answers 409 with the other patient if someone else already has the new number (send again with `confirmNotDuplicate` to correct it anyway), and `already_on_file` if this patient has it already. An identity document corrected to another kind of number needs another one on file, or the reason there is none.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path: {
+                    id: string;
+                    identifierId: string;
+                };
+                cookie?: never;
+            };
+            /** @description What to correct */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        type?: "national_id" | "passport" | "birth_certificate" | "alien_id" | "refugee_id" | "sha_number" | "client_registry_id" | "other";
+                        value?: string;
+                        /** @default false */
+                        confirmNotDuplicate?: boolean;
+                    };
+                };
+            };
+            responses: {
+                /** @description Corrected */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            givenName: string;
+                            middleNames: string | null;
+                            familyName: string;
+                            /** @enum {string|null} */
+                            sex: "male" | "female" | "intersex" | null;
+                            dateOfBirth: string;
+                            age: number;
+                            dobIsEstimated: boolean;
+                            phone: string | null;
+                            residence: string | null;
+                            /** @description Registered twice: this record is marked as the same person as the one kept. Open that one; no new visit or booking starts on this. */
+                            sameAs: {
+                                /** Format: uuid */
+                                id: string;
+                                opNumber: string | null;
+                            } | null;
+                            /** @enum {string|null} */
+                            noPhoneReason: "no_phone" | "unidentified" | "not_recorded" | null;
+                            /** @enum {string|null} */
+                            noIdReason: "none_held" | "not_carried" | "unidentified" | "not_recorded" | null;
+                            unidentified: boolean;
+                            smsReminders: boolean | null;
+                            /** @enum {string|null} */
+                            recordLock: "staff" | "relative" | "known_person" | null;
+                            registeredAt: string;
+                            importedAt: string | null;
+                            numbers: {
+                                /** @enum {string} */
+                                kind: "outpatient" | "inpatient";
+                                number: string;
+                                issuedAt: string;
+                            }[];
+                            identifiers: {
+                                /** Format: uuid */
+                                id: string;
+                                /** @enum {string} */
+                                type: "national_id" | "passport" | "birth_certificate" | "alien_id" | "refugee_id" | "sha_number" | "client_registry_id" | "other";
+                                value: string;
+                                addedAt: string;
+                            }[];
+                            contacts: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                relationship: string | null;
+                                phone: string | null;
+                                idDocument: {
+                                    /** @enum {string} */
+                                    type: "national_id" | "passport" | "birth_certificate" | "alien_id" | "refugee_id";
+                                    value: string;
+                                } | null;
+                                addedAt: string;
+                            }[];
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Another patient has this number, this patient has it already, or an Idempotency-Key already used for another request; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            code: "possible_duplicate";
+                            message: string;
+                            candidates: {
+                                /** Format: uuid */
+                                id: string;
+                                opNumber: string | null;
+                                givenName: string;
+                                middleNames: string | null;
+                                familyName: string;
+                                /** @enum {string|null} */
+                                sex: "male" | "female" | "intersex" | null;
+                                dateOfBirth: string;
+                                age: number;
+                                dobIsEstimated: boolean;
+                                phone: string | null;
+                                residence: string | null;
+                                /** @description Registered twice: this record is marked as the same person as the one kept. Open that one; no new visit or booking starts on this. */
+                                sameAs: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    opNumber: string | null;
+                                } | null;
+                                /** @description The identity document added most recently; of several added together, as at one registration, the first of national ID, passport, birth certificate, alien ID and refugee ID. An SHA or registry number does not count. */
+                                idDocument: {
+                                    /** @enum {string} */
+                                    type: "national_id" | "passport" | "birth_certificate" | "alien_id" | "refugee_id";
+                                    value: string;
+                                } | null;
+                                reasons: ("same_id" | "same_name_and_phone" | "same_name_and_birth_date")[];
+                            }[];
+                        } | {
+                            message: string;
+                            /** @enum {string} */
+                            code: "already_on_file";
+                        } | {
+                            message: string;
+                            /** @enum {string} */
+                            code: "idempotency_key_reused";
+                        };
+                    };
+                };
+                /** @description Invalid correction */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "custom",
+                             *           "path": [],
+                             *           "message": "Nothing to change"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        trace?: never;
+    };
     "/patients/{id}/contacts": {
         parameters: {
             query?: never;
@@ -4954,6 +5201,8 @@ export interface paths {
                                 issuedAt: string;
                             }[];
                             identifiers: {
+                                /** Format: uuid */
+                                id: string;
                                 /** @enum {string} */
                                 type: "national_id" | "passport" | "birth_certificate" | "alien_id" | "refugee_id" | "sha_number" | "client_registry_id" | "other";
                                 value: string;
@@ -5164,6 +5413,8 @@ export interface paths {
                                 issuedAt: string;
                             }[];
                             identifiers: {
+                                /** Format: uuid */
+                                id: string;
                                 /** @enum {string} */
                                 type: "national_id" | "passport" | "birth_certificate" | "alien_id" | "refugee_id" | "sha_number" | "client_registry_id" | "other";
                                 value: string;
@@ -5520,6 +5771,8 @@ export interface paths {
                                 issuedAt: string;
                             }[];
                             identifiers: {
+                                /** Format: uuid */
+                                id: string;
                                 /** @enum {string} */
                                 type: "national_id" | "passport" | "birth_certificate" | "alien_id" | "refugee_id" | "sha_number" | "client_registry_id" | "other";
                                 value: string;
@@ -9114,7 +9367,7 @@ export interface paths {
         put?: never;
         /**
          * Book an appointment
-         * @description At a clinic, for a day from today to a year ahead, with a time and a clinician if wanted. A patient booked during a visit or admission has it recorded. The SMS reminder goes at 17:00 the day before, to a patient who said yes (`sms_answer_needed` until they have been asked).
+         * @description At a clinic, for a day from today to a year ahead, with a time and a clinician if wanted. A patient booked during a visit or admission has it recorded. The SMS reminder goes at 17:00 the day before, to a patient who said yes (`sms_answer_needed` until they have been asked). A doctor, clinical officer or nurse books without the answer, as a review from the consultation: the front desk asks later.
          */
         post: {
             parameters: {

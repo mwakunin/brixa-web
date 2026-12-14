@@ -41,7 +41,7 @@ const record: PatientRecord = {
   smsReminders: true,
   registeredAt: "2026-03-03T06:00:00.000Z",
   numbers: [{ kind: "outpatient", number: "OP-000412", issuedAt: "2026-03-03T06:00:00.000Z" }],
-  identifiers: [{ type: "national_id", value: "31204567", addedAt: "2026-03-03T06:00:00.000Z" }],
+  identifiers: [{ id: "i-1", type: "national_id", value: "31204567", addedAt: "2026-03-03T06:00:00.000Z" }],
   contacts: [],
 };
 
@@ -107,7 +107,7 @@ describe("a record's facts", () => {
   });
 
   it("list every document held", () => {
-    const facts = recordFacts({ ...record, identifiers: [...record.identifiers, { type: "sha_number", value: "SHA-77", addedAt: record.registeredAt }] }, today, lastHere);
+    const facts = recordFacts({ ...record, identifiers: [...record.identifiers, { id: "i-2", type: "sha_number", value: "SHA-77", addedAt: record.registeredAt }] }, today, lastHere);
 
     expect(facts.filter(fact => fact.label.includes("ID") || fact.label.includes("SHA"))).toEqual([
       { label: "National ID", value: "31204567" },

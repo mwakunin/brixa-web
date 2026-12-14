@@ -26,7 +26,7 @@ const record: PatientRecord = {
   smsReminders: true,
   registeredAt: "2026-03-03T06:00:00.000Z",
   numbers: [{ kind: "outpatient", number: "OP-000412", issuedAt: "2026-03-03T06:00:00.000Z" }],
-  identifiers: [{ type: "national_id", value: "31204567", addedAt: "2026-03-03T06:00:00.000Z" }],
+  identifiers: [{ id: "i-1", type: "national_id", value: "31204567", addedAt: "2026-03-03T06:00:00.000Z" }],
   contacts: [{ id: "c-1", name: "John Njeri", relationship: "Husband", phone: "+254733111222", idDocument: null, addedAt: "2026-03-03T06:00:00.000Z" }],
 };
 
