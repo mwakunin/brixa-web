@@ -12,8 +12,8 @@ import { useDebounced } from "@/hooks/use-debounced";
 import { patientKey, SEARCH_MAX_LENGTH, SEARCH_MIN_LENGTH, searchesKey, usePatientSearch } from "@/hooks/use-patients";
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
-import { failureText, unwrap } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER } from "@/lib/api/repeat-safe";
+import { failureText } from "@/lib/api/refusal";
+import { IDEMPOTENCY_HEADER, unwrapReplayed } from "@/lib/api/repeat-safe";
 import { type FoundPatient, fullName, type PatientRecord } from "@/lib/patients";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
@@ -59,11 +59,17 @@ export function SamePerson({ record, chosen: first, onMarked, onBack }: {
   const queryClient = useQueryClient();
   const main = useRef<HTMLButtonElement>(null);
   const mark = useRepeatSafe<Marking, Marked>(markAction(record.id), async ({ key, body }, signal) => {
-    const marked = await unwrap(api.POST("/patients/{id}/same-person", { params: { path: { id: body.patientId } }, body: { otherPatientId: body.other.id }, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
+    const { data: marked, replayed } = await unwrapReplayed(api.POST("/patients/{id}/same-person", { params: { path: { id: body.patientId } }, body: { otherPatientId: body.other.id }, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
     // The record marked now says which is kept, and searches say so too: they are asked again. A read of it begun before
-    // the answer would bring it back unmarked: it is stopped first.
-    await queryClient.cancelQueries({ queryKey: patientKey(marked.marked.id), exact: true });
-    queryClient.setQueryData<PatientRecord>(patientKey(marked.marked.id), known => known && { ...known, sameAs: marked.kept });
+    // the answer would bring it back unmarked: it is stopped first. An answer given again, from the first time the key
+    // was sent, may be older than a read made since (the mark undone elsewhere): the record is read again instead.
+    if (replayed) {
+      void queryClient.invalidateQueries({ queryKey: patientKey(marked.marked.id), exact: true });
+    }
+    else {
+      await queryClient.cancelQueries({ queryKey: patientKey(marked.marked.id), exact: true });
+      queryClient.setQueryData<PatientRecord>(patientKey(marked.marked.id), known => known && { ...known, sameAs: marked.kept });
+    }
     void queryClient.invalidateQueries({ queryKey: searchesKey });
     return marked;
   });
@@ -220,10 +226,16 @@ export function SameAsNote({ marked, kept, justNow, onUndone }: {
   const queryClient = useQueryClient();
   const main = useRef<HTMLButtonElement>(null);
   const undo = useRepeatSafe<Undoing, PatientRecord>(undoAction(marked.id), async ({ key, body }, signal) => {
-    const record = await unwrap(api.POST("/patients/{id}/same-person/undo", { params: { path: { id: body.markedId } }, body: { reason: body.reason }, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
-    // The record as it is now, kept: a read of it begun before the answer would bring the mark back, so it is stopped first.
-    await queryClient.cancelQueries({ queryKey: patientKey(record.id), exact: true });
-    queryClient.setQueryData(patientKey(record.id), record);
+    const { data: record, replayed } = await unwrapReplayed(api.POST("/patients/{id}/same-person/undo", { params: { path: { id: body.markedId } }, body: { reason: body.reason }, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
+    // The record as it is now, kept: a read of it begun before the answer would bring the mark back, so it is stopped
+    // first. One given again may be older than a read made since (corrected elsewhere): the record is read again instead.
+    if (replayed) {
+      void queryClient.invalidateQueries({ queryKey: patientKey(record.id), exact: true });
+    }
+    else {
+      await queryClient.cancelQueries({ queryKey: patientKey(record.id), exact: true });
+      queryClient.setQueryData(patientKey(record.id), record);
+    }
     void queryClient.invalidateQueries({ queryKey: searchesKey });
     return record;
   });

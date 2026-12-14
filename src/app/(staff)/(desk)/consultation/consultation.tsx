@@ -97,7 +97,7 @@ export function ConsultationDesk() {
   // Kept with the clinic they were seen in: another clinic chosen meanwhile shows its own patients.
   const [shown, setShown] = useState<{ entry: QueueEntry; clinicId: string } | null>(null);
   const finishAwaited = useAwaited(`finish:${shown?.entry.entryId ?? ""}`);
-  const goneAwaited = useAwaited(goneAction(shown?.entry.encounterId ?? ""));
+  const goneAwaited = useAwaited(goneAction(shown?.entry.encounterId ?? "", shown?.entry.entryId ?? ""));
   const shownAwaited = finishAwaited || goneAwaited;
   const chosen = mine.find(entry => entry.entryId === chosenId) ?? null;
   const kept = shown && shownAwaited && shown.clinicId === clinicId ? shown.entry : null;

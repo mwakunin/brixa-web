@@ -13,9 +13,10 @@ import { servicePointsKey } from "@/hooks/use-desk";
 import { visitsKey } from "@/hooks/use-patients";
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
-import { failureText, unwrap } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
+import { failureText } from "@/lib/api/refusal";
+import { IDEMPOTENCY_HEADER, unwrapReplayed, waitingIn } from "@/lib/api/repeat-safe";
 import { businessDate } from "@/lib/dates";
+import { dropDraft, keepDraft, keptDraft } from "@/lib/kept-drafts";
 import { cameWords, choicesFor, type How, type Left, type LeaveBody, leaveBody, NOTE_MAX, OPENED_REASONS, type OpenedPick, whereWords } from "@/lib/left-unseen";
 import { NO_REASON } from "@/lib/reasons";
 import { type Visit } from "@/lib/visits";
@@ -65,34 +66,42 @@ export function LeaveVisit({ patientId, name, visit, readFailure, onReadAgain, o
   const today = businessDate();
   const main = useRef<HTMLButtonElement>(null);
   const reason = useRef<HTMLDivElement>(null);
-  // A press still waiting for its answer, or refused while the clerk was away, shows its choice as it was sent.
+  // A press still waiting for its answer, or refused while the clerk was away, shows its choice as it was sent; one
+  // left unsent when the clerk was taken to another record, as it was left.
   const [sent] = useState(() => sentBody<LeaveBody>(leaveAction(patientId)));
-  const [how, setHow] = useState<How | null>(sent?.how ?? null);
-  const [pick, setPick] = useState<OpenedPick>(sent?.how === "opened" ? sent.pick : NO_REASON);
+  const [left] = useState(() => keptDraft<{ how: How; pick: OpenedPick }>(leaveAction(patientId)));
+  const [how, setHow] = useState<How | null>(sent?.how ?? left?.how ?? null);
+  const [pick, setPick] = useState<OpenedPick>(sent ? (sent.how === "opened" ? sent.pick : NO_REASON) : left?.pick ?? NO_REASON);
   const [problem, setProblem] = useState<ReasonProblem | null>(null);
 
   const leave = useRepeatSafe<LeaveBody, LeaveDone>(leaveAction(patientId), async ({ key, body }, signal) => {
     const headers = { [IDEMPOTENCY_HEADER]: key };
     // The visits already read take each answer, so the record need not be read again to show it. A read of them begun
-    // before the answer would bring them back as they were: it is stopped first.
-    const known = async (change: (visit: Visit) => Visit) => {
+    // before the answer would bring them back as they were: it is stopped first. An answer given again, from the first
+    // time the key was sent, may be older than a read made since: the visits are read again instead.
+    const known = async (replayed: boolean, change: (visit: Visit) => Visit) => {
+      if (replayed) {
+        void queryClient.invalidateQueries({ queryKey: visitsKey(patientId), exact: true });
+        return;
+      }
       await queryClient.cancelQueries({ queryKey: visitsKey(patientId), exact: true });
       queryClient.setQueryData<Visit[]>(visitsKey(patientId), visits => visits?.map(one => (one.id === body.visit.id ? change(one) : one)));
     };
     let done: LeaveDone;
     if (body.how === "left") {
-      const left = await unwrap(api.POST("/encounters/{id}/left-unseen", { params: { path: { id: body.visit.id } }, headers, signal }));
-      await known(() => left.encounter);
+      const { data: left, replayed } = await unwrapReplayed(api.POST("/encounters/{id}/left-unseen", { params: { path: { id: body.visit.id } }, headers, signal }));
+      await known(replayed, () => left.encounter);
       done = { how: "left", left };
     }
     else if (body.how === "queued") {
-      await unwrap(api.POST("/queue-entries/{id}/remove", { params: { path: { id: body.entryId } }, body: { outcome: "cancelled" }, headers, signal }));
-      await known(one => ({ ...one, queue: null }));
+      const { replayed } = await unwrapReplayed(api.POST("/queue-entries/{id}/remove", { params: { path: { id: body.entryId } }, body: { outcome: "cancelled" }, headers, signal }));
+      // Out of that queue only: one joined since stays.
+      await known(replayed, one => (one.queue?.entryId === body.entryId ? { ...one, queue: null } : one));
       done = { how: "queued", point: body.point };
     }
     else {
-      const cancelled = await unwrap(api.POST("/encounters/{id}/cancel", { params: { path: { id: body.visit.id } }, body: { reason: body.reason }, headers, signal }));
-      await known(() => cancelled);
+      const { data: cancelled, replayed } = await unwrapReplayed(api.POST("/encounters/{id}/cancel", { params: { path: { id: body.visit.id } }, body: { reason: body.reason }, headers, signal }));
+      await known(replayed, () => cancelled);
       done = { how: "opened" };
     }
     // Someone fewer waits where they were.
@@ -106,11 +115,26 @@ export function LeaveVisit({ patientId, name, visit, readFailure, onReadAgain, o
   // shows with it too once the visit is no longer open, closed meanwhile elsewhere.
   const shown = waiting?.body.visit ?? visit ?? (state.kind === "refused" ? state.action.body.visit : null);
 
-  // An answer that came while the clerk was away is shown once they are back, as one that comes now is.
+  // An answer that came while the clerk was away is shown once they are back, as one that comes now is. The form kept goes.
   useEffect(() => {
-    if (state.kind === "done")
-      onDone(state.result);
-  }, [state, onDone]);
+    if (state.kind !== "done")
+      return;
+    dropDraft(leaveAction(patientId));
+    onDone(state.result);
+  }, [state, onDone, patientId]);
+  // The choice made and not yet sent is kept, for the form to open as it was left if the clerk is taken to another
+  // record; Back drops it.
+  useEffect(() => {
+    if (how === null)
+      dropDraft(leaveAction(patientId));
+    else
+      keepDraft(leaveAction(patientId), { how, pick });
+  }, [how, pick, patientId]);
+
+  function back() {
+    dropDraft(leaveAction(patientId));
+    onBack();
+  }
   // The button that pressed may be gone once an answer comes: the main one takes the keyboard's place.
   useEffect(() => {
     if (state.kind === "no_answer" || state.kind === "refused")
@@ -136,7 +160,7 @@ export function LeaveVisit({ patientId, name, visit, readFailure, onReadAgain, o
             : <p role="status" className="text-muted-foreground">{visit === null ? words.noneOpen(name) : en.frontDesk.opening}</p>}
         </div>
         <div className="flex flex-none flex-col gap-2 border-t border-border bg-card px-6 py-3.5 shadow-[0_-6px_16px_rgba(15,23,42,0.06)]">
-          <Button variant="second" disabled={held} onClick={onBack}>{words.backToRecord(name)}</Button>
+          <Button variant="second" disabled={held} onClick={back}>{words.backToRecord(name)}</Button>
         </div>
       </>
     );
@@ -250,14 +274,14 @@ export function LeaveVisit({ patientId, name, visit, readFailure, onReadAgain, o
           </Alert>
         )}
         {serving || !chosen
-          ? <Button ref={main} onClick={onBack}>{words.backToRecord(name)}</Button>
+          ? <Button ref={main} onClick={back}>{words.backToRecord(name)}</Button>
           : (
               <>
                 <div className="flex flex-wrap gap-3">
                   <Button ref={main} disabled={state.kind === "sending"} onClick={() => void press()} className="flex-[999_1_300px]">
                     {state.kind === "sending" ? words.sending : state.kind === "no_answer" ? words.tryAgain(pressLabel) : pressLabel}
                   </Button>
-                  {!held && <Button variant="second" onClick={onBack} className="flex-[1_1_240px]">{words.back}</Button>}
+                  {!held && <Button variant="second" onClick={back} className="flex-[1_1_240px]">{words.back}</Button>}
                 </div>
                 <p className="text-sm text-muted-foreground">{chosen === "left" ? words.underLeft : chosen === "queued" ? words.underQueued : words.underOpened}</p>
               </>

@@ -152,9 +152,9 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
   const queryClient = useQueryClient();
   const encounterId = entry.encounterId;
   const name = entry.patient.name;
-  const gone = useMarkGone(encounterId);
+  const gone = useMarkGone(encounterId, entry.entryId);
   // Asking whether the patient has gone; asked already, and waiting for its answer, when shown again.
-  const [asking, setAsking] = useState(() => hasAction(goneAction(encounterId)));
+  const [asking, setAsking] = useState(() => hasAction(goneAction(encounterId, entry.entryId)));
   const askedOnce = useRef(asking);
   const today = businessDate();
   const complaint = consultation.complaint?.text ?? null;
@@ -293,13 +293,20 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
     askedOnce.current = asking;
   }, [asking]);
 
+  // The Done said already, so the press and the effect below say it once between them.
+  const goneSaid = useRef<unknown>(null);
+
   async function pressGone() {
-    await gone.press({ encounterId });
+    const ended = await gone.press({ encounterId });
+    // Said from here too: the queue read since may drop the patient as the answer comes, and this panel with them.
+    if (ended.kind === "done" && goneSaid.current !== ended) {
+      goneSaid.current = ended;
+      onGone({ entryId: entry.entryId, name, left: ended.result });
+    }
   }
 
   // The mark's Done, whichever press sent it: one answered while another patient was shown is said once this one is shown
   // again, never offered as a mark to make.
-  const goneSaid = useRef<unknown>(null);
   useEffect(() => {
     if (gone.state.kind !== "done" || goneSaid.current === gone.state)
       return;

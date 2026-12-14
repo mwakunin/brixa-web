@@ -69,19 +69,26 @@ export interface CorrectDraft {
   why: ReasonPick<CorrectionReason>;
   /** The values typed, the release's reason and who was told, as for a first result (`lib/lab-press.ts`). */
   result: ResultDraft;
+  /** The result as read when the draft began: one read further on overtakes it, until this desk enters one of its own. */
+  from: Pick<LabResult, "version" | "status"> | null;
 }
 
-export const emptyCorrectDraft: CorrectDraft = { test: null, why: NO_REASON, result: emptyResultDraft };
+export const emptyCorrectDraft: CorrectDraft = { test: null, why: NO_REASON, result: emptyResultDraft, from: null };
 
 /** The draft for a test chosen: its values as sent, to correct from. */
-export const begun = (test: SpecimenTest, result: LabResult): CorrectDraft => ({ test: test.orderItemId, why: NO_REASON, result: { ...emptyResultDraft, typed: asSent(result) } });
+export const begun = (test: SpecimenTest, result: LabResult): CorrectDraft => ({
+  test: test.orderItemId,
+  why: NO_REASON,
+  result: { ...emptyResultDraft, typed: asSent(result) },
+  from: { version: result.version, status: result.status },
+});
 
 /**
  * The draft to correct the chosen test from, as the specimen is read now:
  * begun from its result when the draft was for another test, and begun
- * again when what this desk entered for it has been overtaken since,
- * corrected again or verified by someone else, so it is never shown as it
- * was. A read from before what this desk entered overtakes nothing, and a
+ * again when the result it began from, or what this desk entered for it
+ * since, has been overtaken: corrected again or verified by someone else,
+ * so it is never shown as it was. A read from before what this desk entered overtakes nothing, and a
  * press waiting for its answer keeps its draft.
  */
 export function draftFor(draft: CorrectDraft, chosen: { test: SpecimenTest; result: LabResult } | null, waits: boolean): CorrectDraft {
@@ -89,7 +96,7 @@ export function draftFor(draft: CorrectDraft, chosen: { test: SpecimenTest; resu
     return draft;
   if (draft.test !== chosen.test.orderItemId)
     return begun(chosen.test, chosen.result);
-  const known = draft.result.results[chosen.test.orderItemId];
+  const known = draft.result.results[chosen.test.orderItemId] ?? draft.from;
   const read = chosen.result;
   const overtaken = known !== undefined && (read.version > known.version || (read.version === known.version && RANK[read.status] > RANK[known.status]));
   return overtaken && !waits && !draft.result.pressing ? begun(chosen.test, read) : draft;

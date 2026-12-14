@@ -2,7 +2,7 @@ import type { LabResult, SpecimenTest } from "@/lib/lab";
 
 import { describe, expect, it } from "vitest";
 
-import { asSent, correctionLine, correctionProblems, draftFor, emptyCorrectDraft, foundStatus, reviewWords, tellWords, unchanged } from "./correction";
+import { asSent, begun, correctionLine, correctionProblems, draftFor, emptyCorrectDraft, foundStatus, reviewWords, tellWords, unchanged } from "./correction";
 import { emptyResultDraft } from "./lab-press";
 
 const test: SpecimenTest = {
@@ -62,7 +62,7 @@ describe("correcting a finished result", () => {
   it("keeps what was entered here until the result read is further on, corrected again or verified elsewhere; then begins again from it, unless a press waits", () => {
     const read = (version: number, status: LabResult["status"], hb = 10.9) => ({ id: `r-${version}`, version, status, values: [value("hb", hb)] }) as LabResult;
     const entered = { ...emptyCorrectDraft, test: test.orderItemId, result: { ...emptyResultDraft, typed: { hb: "11.2" }, results: { [test.orderItemId]: read(2, "entered", 11.2) } } };
-    const afresh = (hb: string) => ({ test: test.orderItemId, why: emptyCorrectDraft.why, result: { ...emptyResultDraft, typed: { hb } } });
+    const afresh = (hb: string, version = 2, status: LabResult["status"] = "entered") => ({ test: test.orderItemId, why: emptyCorrectDraft.why, result: { ...emptyResultDraft, typed: { hb } }, from: { version, status } });
     expect([
       draftFor(emptyCorrectDraft, { test, result: read(1, "released") }, false),
       draftFor(entered, { test, result: read(2, "entered", 11.2) }, false),
@@ -71,7 +71,19 @@ describe("correcting a finished result", () => {
       draftFor(entered, { test, result: read(3, "entered", 11.5) }, false),
       draftFor(entered, { test, result: read(2, "verified", 11.2) }, true),
       draftFor({ ...entered, result: { ...entered.result, pressing: true } }, { test, result: read(3, "entered", 11.5) }, false).result.pressing,
-    ]).toEqual([afresh("10.9"), entered, entered, afresh("11.2"), afresh("11.5"), entered, true]);
+    ]).toEqual([afresh("10.9", 1, "released"), entered, entered, afresh("11.2", 2, "verified"), afresh("11.5", 3), entered, true]);
+  });
+
+  it("begins again when the result a draft began from is overtaken before anything is sent, unless a press waits", () => {
+    const read = (version: number, status: LabResult["status"], hb = 10.9) => ({ id: `r-${version}`, version, status, values: [value("hb", hb)] }) as LabResult;
+    const typing = begun(test, read(1, "released"));
+    const edited = { ...typing, why: { code: "readWrong" as const, note: "" }, result: { ...typing.result, typed: { hb: "8.4" } } };
+    expect([
+      draftFor(edited, { test, result: read(1, "released") }, false),
+      draftFor(edited, { test, result: read(1, "verified") }, false),
+      draftFor(edited, { test, result: read(2, "entered", 11.5) }, false),
+      draftFor(edited, { test, result: read(2, "entered", 11.5) }, true),
+    ]).toEqual([edited, begun(test, read(1, "verified")), begun(test, read(2, "entered", 11.5)), edited]);
   });
 
   it("asks why before a correction is sent, and for a change", () => {

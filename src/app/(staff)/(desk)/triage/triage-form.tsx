@@ -92,9 +92,9 @@ export function TriageForm({ entry, clinics, clinicsRead, draft, setDraft, onSen
     unwrap(api.POST("/queue-entries/{id}/triage", { params: { path: { id: entry.entryId } }, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
   const { state } = triage;
   const waiting = waitingIn(state);
-  const gone = useMarkGone(entry.encounterId);
+  const gone = useMarkGone(entry.encounterId, entry.entryId);
   // Asking whether the patient has gone; asked already, and waiting for its answer, when shown again.
-  const [asking, setAsking] = useState(() => hasAction(goneAction(entry.encounterId)));
+  const [asking, setAsking] = useState(() => hasAction(goneAction(entry.encounterId, entry.entryId)));
   // A refusal shows at its fields whichever form pressed: it may have come while the nurse was with another patient, before
   // this form was shown again (the first state), or after, while it was being sent (a later one).
   const [problems, setProblems] = useState<TriageProblems>(() => refusedFields(state));
@@ -152,13 +152,20 @@ export function TriageForm({ entry, clinics, clinicsRead, draft, setDraft, onSen
     }
   }
 
+  // The Done said already, so the press and the effect below say it once between them.
+  const goneSaid = useRef<unknown>(null);
+
   async function pressGone() {
-    await gone.press({ encounterId: entry.encounterId });
+    const ended = await gone.press({ encounterId: entry.encounterId });
+    // Said from here too: the queue read since may drop the patient as the answer comes, and this form with them.
+    if (ended.kind === "done" && goneSaid.current !== ended) {
+      goneSaid.current = ended;
+      onGone({ entryId: entry.entryId, name, left: ended.result });
+    }
   }
 
   // The mark's Done, whichever press sent it: one answered while another patient was shown is said once this one is shown
   // again, never offered as a mark to make.
-  const goneSaid = useRef<unknown>(null);
   useEffect(() => {
     if (gone.state.kind !== "done" || goneSaid.current === gone.state)
       return;

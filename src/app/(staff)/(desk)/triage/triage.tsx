@@ -66,7 +66,7 @@ export function Triage() {
   // read may already have dropped them, so Try again is still there.
   const [shown, setShown] = useState<QueueEntry | null>(null);
   const triageAwaited = useAwaited(`triage:${shown?.entryId ?? ""}`);
-  const goneAwaited = useAwaited(goneAction(shown?.encounterId ?? ""));
+  const goneAwaited = useAwaited(goneAction(shown?.encounterId ?? "", shown?.entryId ?? ""));
   const shownAwaited = triageAwaited || goneAwaited;
   const chosen = mine.find(entry => entry.entryId === chosenId) ?? null;
   const withYou = chosen ?? (shown && shownAwaited ? shown : null) ?? mine[0] ?? null;

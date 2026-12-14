@@ -193,8 +193,8 @@ export function correction(record: PatientRecord, draft: DetailsDraft, today: st
   const newId = filled(draft.newIdNumber) ? { type: draft.newIdType, value: draft.newIdNumber.trim() } : null;
   if (newId)
     changed.push(words.changes.newId);
-  // A document added says why there was none; until then the reason may be put right.
-  else if (!holdsIdentityDocument(record) && draft.noId !== null && draft.noId !== record.noIdReason) {
+  // A document added says why there was none; until then the reason may be put right, beside another number too.
+  if (!holdsIdentityDocument(record) && !(newId && IDENTITY_DOCUMENTS.includes(newId.type)) && draft.noId !== null && draft.noId !== record.noIdReason) {
     details.noIdReason = draft.noId;
     changed.push(words.changes.noId);
   }
@@ -263,65 +263,138 @@ export function addedContact(draft: DetailsDraft, answer: PatientRecord, name: s
   return answer.contacts.find(contact => !known.has(contact.id) && contact.name === name) ?? null;
 }
 
-/** The fields of the form each field of the details sets. */
-const SET_BY: Partial<Record<keyof DetailsBody, (keyof DetailsDraft)[]>> = {
-  givenName: ["givenName"],
-  middleNames: ["middleNames"],
-  familyName: ["familyName"],
-  sex: ["sex"],
-  dateOfBirth: ["day", "month", "year", "age"],
-  estimatedAgeYears: ["day", "month", "year", "age"],
-  phone: ["phone"],
-  residence: ["residence"],
-  noIdReason: ["noId"],
-};
-
-/**
- * The form as it was sent (`draft`, sent as `sent`), once what a press
- * refused part way saved is known: each field saved shows as the answer
- * has it (a phone as printed), the new ID number is on the record and no
- * longer typed, and each next of kin saved is on file by their id, so the
- * next press sends none of it again. Put into the form once, when the
- * refusal comes: what is typed after it stays.
- */
-export function afterProgress(draft: DetailsDraft, sent: Correction, progress: Progress): DetailsDraft {
-  const saved = progress.details && sent.details ? detailsDraft(progress.details) : null;
-  const fields = saved && sent.details ? Object.keys(sent.details).flatMap(key => SET_BY[key as keyof DetailsBody] ?? []) : [];
-  return {
-    ...draft,
-    ...(saved && Object.fromEntries(fields.map(field => [field, saved[field]]))),
-    ...(progress.idAdded && { newIdNumber: "" }),
-    contacts: draft.contacts.map((contact, at) => {
-      const known = progress.contacts.find(one => one.at === at);
-      return known ? contactDraft(known.contact) : contact;
-    }),
-  };
-}
-
 const ALONE = ["givenName", "middleNames", "familyName", "sex", "phone", "residence", "noId"] as const;
 const BORN = ["day", "month", "year", "age"] as const;
 const CONTACT_FIELDS = ["name", "relationship", "phone", "idNumber"] as const;
 
 /**
- * The form as the record now stands: what the clerk has not changed since
- * the form opened (`opened`) follows the record as read since (`now`), so a
- * correction made meanwhile at another desk shows, and is never sent back
- * as it was. The date of birth and the age go together.
+ * A part of the form the clerk changes as one: each field on its own, the
+ * date of birth and the age together, and each field of a next of kin on
+ * file, by their id. A new ID number and someone added are only ever typed.
  */
-export function rebased(draft: DetailsDraft, opened: DetailsDraft, now: DetailsDraft): DetailsDraft {
-  const follow = (fields: readonly (keyof DetailsDraft)[]) =>
-    fields.every(field => draft[field] === opened[field]) ? Object.fromEntries(fields.map(field => [field, now[field]])) : {};
+export type EditKey = typeof ALONE[number] | "born" | `contact.${string}.${ContactField}`;
+
+/**
+ * The form as the clerk has it: what is typed, the parts they changed since
+ * it opened, and the parts a press saved since. A part neither changed nor
+ * saved since follows the record as it is read again; one saved follows it
+ * too, until the clerk changes it once more.
+ */
+export interface CorrectionForm {
+  draft: DetailsDraft;
+  edited: EditKey[];
+  saved: EditKey[];
+}
+
+/** The form as it opens on the record. */
+export const openedForm = (record: PatientRecord): CorrectionForm => ({ draft: detailsDraft(record), edited: [], saved: [] });
+
+/** `draft` with the parts `keys` holds as typed, and the rest from `rest`; a new ID number and those added stay as typed. */
+function taking(draft: DetailsDraft, keys: ReadonlySet<string>, rest: DetailsDraft): DetailsDraft {
   return {
     ...draft,
-    ...Object.assign({}, ...ALONE.map(field => follow([field]))),
-    ...follow(BORN),
+    ...Object.fromEntries(ALONE.map(field => [field, keys.has(field) ? draft[field] : rest[field]])),
+    ...Object.fromEntries(BORN.map(field => [field, keys.has("born") ? draft[field] : rest[field]])),
     contacts: draft.contacts.map((contact) => {
-      const was = contact.id === null ? undefined : opened.contacts.find(one => one.id === contact.id);
-      const is = contact.id === null ? undefined : now.contacts.find(one => one.id === contact.id);
-      if (!was || !is)
+      const is = contact.id === null ? undefined : rest.contacts.find(one => one.id === contact.id);
+      if (!is)
         return contact;
-      return { ...contact, ...Object.fromEntries(CONTACT_FIELDS.filter(field => contact[field] === was[field]).map(field => [field, is[field]])) };
+      return { ...contact, ...Object.fromEntries(CONTACT_FIELDS.map(field => [field, keys.has(`contact.${contact.id}.${field}`) ? contact[field] : is[field]])) };
     }),
+  };
+}
+
+/**
+ * The form as shown, and sent: what the clerk changed as typed, the rest as
+ * the record is read now (`now`), so a correction made meanwhile at another
+ * desk shows, and is never sent back as it was.
+ */
+export const shownForm = (form: CorrectionForm, now: DetailsDraft): DetailsDraft => taking(form.draft, new Set(form.edited), now);
+
+/** The form as the clerk changed and saved it since it opened (`opened`): for the Done message to list it all, over several presses. */
+export const sinceOpened = (form: CorrectionForm, opened: DetailsDraft): DetailsDraft => taking(form.draft, new Set([...form.edited, ...form.saved]), opened);
+
+/** The parts a change to the form changes. */
+function editsOf(patch: Partial<DetailsDraft>): EditKey[] {
+  return Object.keys(patch).flatMap((key) => {
+    if ((BORN as readonly string[]).includes(key))
+      return ["born" as const];
+    return (ALONE as readonly string[]).includes(key) ? [key as typeof ALONE[number]] : [];
+  });
+}
+
+const withKeys = (known: EditKey[], more: EditKey[]) => [...new Set([...known, ...more])];
+
+/**
+ * The form once the clerk changes it (`patch`), as shown (`shown`): a date
+ * of birth begun to be changed starts from the one shown, so a part typed
+ * keeps the rest of it as read since the form opened.
+ */
+export function edited(form: CorrectionForm, shown: DetailsDraft, patch: Partial<DetailsDraft>): CorrectionForm {
+  const keys = editsOf(patch);
+  const born = keys.includes("born") && !form.edited.includes("born") ? Object.fromEntries(BORN.map(field => [field, shown[field]])) : {};
+  return { ...form, draft: { ...form.draft, ...born, ...patch }, edited: withKeys(form.edited, keys) };
+}
+
+/** The form once the clerk changes the next of kin at `at`: one on file is changed field by field, one added only typed. */
+export function contactEdited(form: CorrectionForm, at: number, patch: Partial<ContactDraft>): CorrectionForm {
+  const id = form.draft.contacts[at]?.id ?? null;
+  const keys = id === null ? [] : CONTACT_FIELDS.filter(field => field in patch).map(field => `contact.${id}.${field}` as const);
+  return {
+    ...form,
+    draft: { ...form.draft, contacts: form.draft.contacts.map((contact, index) => (index === at ? { ...contact, ...patch } : contact)) },
+    edited: withKeys(form.edited, keys),
+  };
+}
+
+/** The form with the next of kin on file `id` put back: they follow the record again. */
+export function contactKept(form: CorrectionForm, id: string): CorrectionForm {
+  return { ...form, edited: form.edited.filter(key => !key.startsWith(`contact.${id}.`)) };
+}
+
+/** The parts of the form each field of the details saves. */
+const SAVES: Partial<Record<keyof DetailsBody, EditKey>> = {
+  givenName: "givenName",
+  middleNames: "middleNames",
+  familyName: "familyName",
+  sex: "sex",
+  dateOfBirth: "born",
+  estimatedAgeYears: "born",
+  phone: "phone",
+  residence: "residence",
+  noIdReason: "noId",
+};
+
+/**
+ * The form as it was sent, once what a press refused part way saved is
+ * known: each part saved is the clerk's no longer, and follows the record,
+ * which has it, until they change it again; it keeps the value saved (a
+ * phone as printed) for the Done message. The new ID number is on the
+ * record and no longer typed, and each next of kin added is on file by
+ * their id, so the next press sends none of it again. Put into the form
+ * once, when the refusal comes: what is typed after it stays.
+ */
+export function afterProgress(form: CorrectionForm, sent: Correction, progress: Progress): CorrectionForm {
+  const answer = progress.details && detailsDraft(progress.details);
+  const details = answer && sent.details ? Object.keys(sent.details).flatMap(key => SAVES[key as keyof DetailsBody] ?? []) : [];
+  const contacts = progress.contacts.flatMap(({ at }) => {
+    const id = form.draft.contacts[at]?.id;
+    return id ? CONTACT_FIELDS.map(field => `contact.${id}.${field}` as const) : [];
+  });
+  const saved: EditKey[] = [...details, ...contacts];
+  const keys = new Set(saved);
+  return {
+    draft: {
+      ...form.draft,
+      ...(answer && Object.fromEntries(details.flatMap(key => (key === "born" ? BORN : [key as typeof ALONE[number]]).map(field => [field, answer[field]])))),
+      ...(progress.idAdded && { newIdNumber: "" }),
+      contacts: form.draft.contacts.map((contact, at) => {
+        const known = progress.contacts.find(one => one.at === at);
+        return known ? contactDraft(known.contact) : contact;
+      }),
+    },
+    edited: form.edited.filter(key => !keys.has(key)),
+    saved: withKeys(form.saved, saved),
   };
 }
 

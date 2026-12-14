@@ -19,8 +19,11 @@ export interface Gone {
   left: Left;
 }
 
-/** The action that marks the patient of a visit as having left, by its name: for a desk to find it again once shown again. */
-export const goneAction = (encounterId: string) => `left:${encounterId}`;
+/**
+ * The action that marks the patient of a queue turn as having left, by its name: for a desk to find it again once shown
+ * again. Of the turn, not the visit: a visit kept open by the mark may join a queue again, and its new turn is asked afresh.
+ */
+export const goneAction = (encounterId: string, entryId: string) => `left:${encounterId}:${entryId}`;
 
 /**
  * Marking a patient called in who has not come as having left without
@@ -29,8 +32,8 @@ export const goneAction = (encounterId: string) => `left:${encounterId}`;
  * under the same key. The API refuses once something was recorded for the
  * patient since the call: they were seen.
  */
-export function useMarkGone(encounterId: string) {
-  return useRepeatSafe<{ encounterId: string }, Left>(goneAction(encounterId), async ({ key, body }, signal) =>
+export function useMarkGone(encounterId: string, entryId: string) {
+  return useRepeatSafe<{ encounterId: string }, Left>(goneAction(encounterId, entryId), async ({ key, body }, signal) =>
     unwrap(api.POST("/encounters/{id}/left-unseen", { params: { path: { id: body.encounterId } }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
 }
 

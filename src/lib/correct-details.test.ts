@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { PatientRecord } from "./patients";
 
-import { addedContact, afterProgress, changesAnything, correction, detailsDraft, detailsProblem, emptyContact, rebased } from "./correct-details";
+import { addedContact, afterProgress, changesAnything, contactEdited, contactKept, correction, type CorrectionForm, detailsDraft, detailsProblem, edited, emptyContact, openedForm, shownForm, sinceOpened } from "./correct-details";
 
 const today = "2026-12-14";
 
@@ -93,6 +93,8 @@ describe("what changed", () => {
 
     expect(correction(none, { ...detailsDraft(none), noId: "none_held" }, today)).toMatchObject({ ok: true, correction: { details: { noIdReason: "none_held" } }, changed: ["why there is no ID"] });
     expect(correction(none, { ...detailsDraft(none), noId: "none_held", newIdNumber: "31204567" }, today)).toMatchObject({ ok: true, correction: { details: null, newId: { type: "national_id" } }, changed: ["a new ID number"] });
+    // An SHA number is no identity document: the reason put right goes with it.
+    expect(correction(none, { ...detailsDraft(none), noId: "none_held", newIdType: "sha_number", newIdNumber: "SHA-55" }, today)).toMatchObject({ ok: true, correction: { details: { noIdReason: "none_held" }, newId: { type: "sha_number" } }, changed: ["a new ID number", "why there is no ID"] });
     expect(correction(record, { ...draft, noId: "none_held" }, today)).toMatchObject({ ok: true, changed: [] });
   });
 
@@ -125,10 +127,12 @@ describe("a press refused part way", () => {
     newIdNumber: "A123",
     contacts: [{ ...draft.contacts[0], phone: "0733111223" }, { ...emptyContact, name: "Grace Njeri" }, { ...emptyContact, name: "Peter Njeri" }],
   };
+  const form: CorrectionForm = { draft: typed, edited: ["phone", "contact.c-1.phone"], saved: [] };
   const grace = { id: "c-2", name: "Grace Njeri", relationship: null, phone: null, idDocument: null, addedAt: "2026-12-14T06:00:00.000Z" };
   const john = { ...record.contacts[0], phone: "+254733111223" };
   const answer = { ...record, phone: "+254712345679", contacts: [john, grace] };
   const sent = correction(record, typed, today);
+  const progress = { details: answer, idAdded: true, contacts: [{ at: 0, contact: john }, { at: 1, contact: grace }] };
 
   it("finds the next of kin just added by the name sent", () => {
     expect(addedContact(typed, answer, "Grace Njeri", [])).toEqual(grace);
@@ -136,49 +140,77 @@ describe("a press refused part way", () => {
     expect(addedContact(typed, answer, "John Njeri", [])).toBeNull();
   });
 
-  it("shows what was saved as the answers have it, so the next press sends only what was not", () => {
+  it("follows the record in what was saved, so the next press sends only what was not, and lists it all once done", () => {
     if (!sent.ok)
       throw new Error("the correction typed is not valid");
-    const after = afterProgress(typed, sent.correction, { details: answer, idAdded: true, contacts: [{ at: 0, contact: john }, { at: 1, contact: grace }] });
+    const after = afterProgress(form, sent.correction, progress);
 
-    expect(after.phone).toBe("0712 345 679");
-    expect(after.newIdNumber).toBe("");
-    expect(after.contacts.map(contact => [contact.id, contact.phone])).toEqual([["c-1", "0733 111 223"], ["c-2", ""], [null, ""]]);
-    expect(correction(answer, after, today)).toMatchObject({ ok: true, correction: { details: null, newId: null, contacts: [], newContacts: [{ at: 2, body: { name: "Peter Njeri" } }] } });
+    expect([after.edited, after.saved]).toEqual([[], ["phone", "contact.c-1.name", "contact.c-1.relationship", "contact.c-1.phone", "contact.c-1.idNumber"]]);
+    expect(after.draft.newIdNumber).toBe("");
+    expect(after.draft.contacts.map(contact => contact.id)).toEqual(["c-1", "c-2", null]);
+    const shown = shownForm(after, detailsDraft(answer));
+    expect([shown.phone, shown.contacts[0].phone]).toEqual(["0712 345 679", "0733 111 223"]);
+    expect(correction(answer, shown, today)).toMatchObject({ ok: true, correction: { details: null, newId: null, contacts: [], newContacts: [{ at: 2, body: { name: "Peter Njeri" } }] } });
+    expect(correction(record, sinceOpened(after, draft), today).changed).toEqual(["the phone number", "John Njeri's details", "2 new next of kin"]);
+  });
+
+  it("never sends again what was saved, once changed at another desk: only a change of the clerk's own", () => {
+    if (!sent.ok)
+      throw new Error("the correction typed is not valid");
+    const after = afterProgress(form, sent.correction, progress);
+    const elsewhere = { ...answer, phone: "+254700000002", contacts: [{ ...john, phone: "+254733000000" }, grace] };
+    const shown = shownForm(after, detailsDraft(elsewhere));
+
+    expect([shown.phone, shown.contacts[0].phone]).toEqual(["0700 000 002", "0733 000 000"]);
+    expect(correction(elsewhere, shown, today)).toMatchObject({ ok: true, correction: { details: null, contacts: [] } });
+    const again = edited(after, shown, { phone: "0712 345 679" });
+    expect(correction(elsewhere, shownForm(again, detailsDraft(elsewhere)), today)).toMatchObject({ ok: true, correction: { details: { phone: "0712 345 679" } } });
   });
 
   it("leaves alone the fields the saved details did not send", () => {
     if (!sent.ok)
       throw new Error("the correction typed is not valid");
-    const after = afterProgress({ ...typed, residence: "typed, not sent" }, sent.correction, { details: { ...answer, residence: "Soko" }, idAdded: false, contacts: [] });
+    const after = afterProgress({ draft: { ...typed, residence: "typed, not sent" }, edited: ["phone", "residence"], saved: [] }, sent.correction, { details: { ...answer, residence: "Soko" }, idAdded: false, contacts: [] });
 
-    expect([after.phone, after.residence, after.newIdNumber]).toEqual(["0712 345 679", "typed, not sent", "A123"]);
+    expect([after.draft.phone, after.draft.residence, after.draft.newIdNumber, after.edited]).toEqual(["0712 345 679", "typed, not sent", "A123", ["residence"]]);
   });
 });
 
 describe("a correction made at another desk while the form is open", () => {
   const elsewhere = { ...record, residence: "Soko", phone: "+254700000001", contacts: [{ ...record.contacts[0], relationship: "Brother" }] };
+  const opened = openedForm(record);
 
   it("shows in what the clerk did not change, and is not sent back", () => {
-    const typed = { ...draft, phone: "0712 345 679", contacts: [{ ...draft.contacts[0], name: "John Kamau Njeri" }] };
-    const form = rebased(typed, draft, detailsDraft(elsewhere));
+    const typed = contactEdited(edited(opened, draft, { phone: "0712 345 679" }), 0, { name: "John Kamau Njeri" });
+    const form = shownForm(typed, detailsDraft(elsewhere));
 
     expect([form.phone, form.residence]).toEqual(["0712 345 679", "Soko"]);
     expect(form.contacts[0]).toMatchObject({ name: "John Kamau Njeri", relationship: "Brother" });
     expect(correction(elsewhere, form, today)).toMatchObject({ ok: true, correction: { details: { phone: "0712 345 679" }, contacts: [{ at: 0, body: { name: "John Kamau Njeri" } }] } });
+    expect(shownForm(contactKept(typed, "c-1"), detailsDraft(elsewhere)).contacts[0]).toMatchObject({ name: "John Njeri", relationship: "Brother" });
   });
 
-  it("takes the date of birth and the age together", () => {
-    const born = { ...record, dobIsEstimated: true, age: 30 };
+  it("keeps a change of the clerk's that puts back what the form opened with", () => {
+    const typed = edited(opened, detailsDraft(elsewhere), { residence: "" });
 
-    expect(rebased({ ...draft, year: "1996" }, draft, detailsDraft(born))).toMatchObject({ day: "14", month: "6", year: "1996", age: "" });
-    expect(rebased(draft, draft, detailsDraft(born))).toMatchObject({ day: "", month: "", year: "", age: "30" });
+    expect(shownForm(typed, detailsDraft(elsewhere)).residence).toBe("");
+    expect(correction(elsewhere, shownForm(typed, detailsDraft(elsewhere)), today)).toMatchObject({ ok: true, correction: { details: { residence: null } } });
+  });
+
+  it("takes the date of birth and the age together, a part typed changing the date shown", () => {
+    const born = { ...record, dateOfBirth: "1997-03-02" };
+    const shown = detailsDraft(born);
+    const typed = edited(opened, shown, { year: "1996" });
+
+    expect(shownForm(typed, shown)).toMatchObject({ day: "2", month: "3", year: "1996", age: "" });
+    expect(correction(born, shownForm(typed, shown), today)).toMatchObject({ ok: true, correction: { details: { dateOfBirth: "1996-03-02" } } });
+    expect(shownForm(opened, detailsDraft({ ...record, dobIsEstimated: true, age: 30 }))).toMatchObject({ day: "", month: "", year: "", age: "30" });
   });
 
   it("keeps someone being added, and a number being added, as typed", () => {
-    const typed = { ...draft, newIdNumber: "A123", contacts: [...draft.contacts, { ...emptyContact, name: "Grace Njeri" }] };
+    const typed = edited(opened, draft, { newIdNumber: "A123", contacts: [...draft.contacts, { ...emptyContact, name: "Grace Njeri" }] });
 
-    expect(rebased(typed, draft, detailsDraft(elsewhere))).toMatchObject({ newIdNumber: "A123", contacts: [{ relationship: "Brother" }, { id: null, name: "Grace Njeri" }] });
+    expect(shownForm(typed, detailsDraft(elsewhere))).toMatchObject({ newIdNumber: "A123", contacts: [{ relationship: "Brother" }, { id: null, name: "Grace Njeri" }] });
   });
 });
 

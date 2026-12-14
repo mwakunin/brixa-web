@@ -32,12 +32,16 @@ interface Closing {
  * itself.
  *
  * The press marks each visit ticked in turn, each under its own key derived
- * from the press's, so Try again after a dropped connection sends again
- * only what did not get through, and a refusal of one does not stop the
- * rest: the Done says each that did not close, and why. Each waits for its
- * own answer as long as one write does, so a long list on a slow
- * connection is not cut short.
+ * from the press's, and a refusal of one does not stop the rest: the Done
+ * says each that did not close, and why. Each answer is kept with the
+ * press, so Try again after a dropped connection sends only the visits
+ * that had none: one refused stays refused, as the clerk will be told.
+ * Each waits for its own answer as long as one write does, so a long list
+ * on a slow connection is not cut short.
  */
+/** Each visit's answer to a press, by the press's key, kept in memory until the press ends: also across leaving the screen. */
+const answeredIn = new Map<string, Map<string, ClosedOne>>();
+
 export function OpenVisits({ onBack }: { onBack: () => void }) {
   const queryClient = useQueryClient();
   const visits = useOpenVisits();
@@ -49,12 +53,15 @@ export function OpenVisits({ onBack }: { onBack: () => void }) {
   const [problem, setProblem] = useState(false);
 
   const close = useRepeatSafe<Closing, ClosedOne[]>("close-left", async ({ key, body }) => {
-    const outcomes: ClosedOne[] = [];
+    const answered = answeredIn.get(key) ?? new Map<string, ClosedOne>();
+    answeredIn.set(key, answered);
     try {
       for (const { encounterId, name } of body.visits) {
+        if (answered.has(encounterId))
+          continue;
         try {
           const left = await unwrap(api.POST("/encounters/{id}/left-unseen", { params: { path: { id: encounterId } }, headers: { [IDEMPOTENCY_HEADER]: `${key}.${encounterId}` }, signal: AbortSignal.timeout(ANSWER_WAIT_MS) }));
-          outcomes.push(left.encounter.status === "open"
+          answered.set(encounterId, left.encounter.status === "open"
             ? { encounterId, name, kind: "open", what: stillToDo(left.unfinished, left.owedCents) }
             : { encounterId, name, kind: "closed" });
         }
@@ -62,7 +69,7 @@ export function OpenVisits({ onBack }: { onBack: () => void }) {
           // A refusal of one is said with the rest; no answer stops the press, for Try again.
           if (noAnswer(error) || !(error instanceof ApiError))
             throw error;
-          outcomes.push({ encounterId, name, kind: "refused", why: failureText(error) });
+          answered.set(encounterId, { encounterId, name, kind: "refused", why: failureText(error) });
         }
       }
     }
@@ -71,7 +78,8 @@ export function OpenVisits({ onBack }: { onBack: () => void }) {
       void queryClient.invalidateQueries({ queryKey: openVisitsKey });
       void queryClient.invalidateQueries({ queryKey: servicePointsKey });
     }
-    return outcomes;
+    answeredIn.delete(key);
+    return body.visits.map(({ encounterId }) => answered.get(encounterId)!);
   });
   const { state } = close;
   const waiting = waitingIn(state);
@@ -111,8 +119,8 @@ export function OpenVisits({ onBack }: { onBack: () => void }) {
       setProblem(true);
       return;
     }
+    // Those unticked stay so: still here, they are not ticked again by the press.
     await close.press({ visits: ticked.map(visit => ({ encounterId: visit.encounterId, name: visit.patient.name })) });
-    setUnticked(new Set());
   }
 
   const total = visits.data?.length ?? 0;

@@ -26,7 +26,7 @@ import { hasOpenOutpatientVisit, type Visit, visitFact } from "@/lib/visits";
 import { emptyWalkIn, type WalkInDraft } from "@/lib/walk-in";
 import { en } from "@/strings/en";
 
-import { type Corrected, CorrectDetails } from "./correct-details";
+import { type Corrected, CorrectDetails, dropCorrection } from "./correct-details";
 import { leaveAction, type LeaveDone, LeaveVisit } from "./leave-visit";
 import { OutsideTests, sentOutsideTests, type WalkInOrder } from "./outside-tests";
 import { type Marked, SameAsNote, SamePerson } from "./same-person";
@@ -124,10 +124,12 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
   const [marked, setMarked] = useState<Marked | null>(null);
   const [undone, setUndone] = useState<PatientRecord | null>(null);
   const markedNow = useCallback((done: Marked) => {
+    // A correction left to mark the two, as one with the number another record has, is done with.
+    dropCorrection(id);
     setMarked(done);
     setUndone(null);
     setMode("record");
-  }, []);
+  }, [id]);
   const undoneNow = useCallback((record: PatientRecord) => {
     setMarked(null);
     setUndone(record);
@@ -176,9 +178,12 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
   // The record once read, as it may have been corrected since the search found it.
   const name = record.data ? fullName(record.data) : found ? fullName(found) : null;
   const opNumber = record.data ? opNumberOf(record.data) : found?.opNumber ?? null;
-  // Marked just now, or found marked on opening: shown with the one kept, and an undo.
-  const sameAs = marked
-    ? { marked: marked.marked, kept: marked.kept, justNow: true }
+  // Marked just now, or found marked on opening: shown with the one kept, and an undo. Marked just now holds only while
+  // the record open still says so, as one undone at another desk does not; the other record, marked onto this one, is
+  // not read here, and its mark is shown as made.
+  const markedHere = marked && (marked.marked.id !== id || record.data?.sameAs?.id === marked.kept.id) ? marked : null;
+  const sameAs = markedHere
+    ? { marked: markedHere.marked, kept: markedHere.kept, justNow: true }
     : record.data?.sameAs ? { marked: { id, opNumber }, kept: record.data.sameAs, justNow: false } : null;
   const visit: Fact = visits.data
     ? visitFact(visits.data, today)
