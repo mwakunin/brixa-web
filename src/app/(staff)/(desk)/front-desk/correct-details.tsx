@@ -152,8 +152,8 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
     // time its key was sent may be older than a read made since: it is not kept. Once the answers are in, the record is
     // read again: one read while they were awaited may know more than they do. Each request waits for its own answer as
     // long as one write does, so several on a slow connection are not cut short together.
-    async function step(which: Step, call: () => Promise<{ data?: PatientRecord; error?: unknown; response: Response }>): Promise<PatientRecord> {
-      let answer: { data: PatientRecord; replayed: boolean };
+    async function step<Answer extends PatientRecord>(which: Step, call: () => Promise<{ data?: Answer; error?: unknown; response: Response }>): Promise<Answer> {
+      let answer: { data: Answer; replayed: boolean };
       try {
         answer = await unwrapReplayed(call());
       }
@@ -188,7 +188,7 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
       }
       for (const { at, body: contact } of change.newContacts) {
         const answer = await step({ contact: at }, () => api.POST("/patients/{id}/contacts", { params: { path: { id } }, body: contact, headers: headers(`new.${at}`), signal: AbortSignal.timeout(ANSWER_WAIT_MS) }));
-        const added = addedContact(body.form.draft, answer, contact.name, progress.contacts.map(known => known.contact.id));
+        const added = addedContact(answer);
         if (added)
           progress.contacts.push({ at, contact: added });
         now = answer;

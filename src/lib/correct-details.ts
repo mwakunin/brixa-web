@@ -15,6 +15,7 @@ export type DetailsBody = paths["/patients/{id}"]["patch"]["requestBody"]["conte
 export type NewIdBody = paths["/patients/{id}/identifiers"]["post"]["requestBody"]["content"]["application/json"];
 export type ContactBody = paths["/patients/{id}/contacts"]["post"]["requestBody"]["content"]["application/json"];
 export type ContactChange = paths["/patients/{id}/contacts/{contactId}"]["patch"]["requestBody"]["content"]["application/json"];
+type AddedContactAnswer = paths["/patients/{id}/contacts"]["post"]["responses"][200]["content"]["application/json"];
 export type IdentifierType = NewIdBody["type"];
 
 /** A next of kin or guardian as typed: one on file has its id, one being added has none. */
@@ -256,14 +257,9 @@ export function correction(record: PatientRecord, draft: DetailsDraft, today: st
   };
 }
 
-/**
- * The next of kin an answer holds that the form did not know of: the one
- * just added, found by the name sent. Those added before it in the same
- * press are passed as `taken`.
- */
-export function addedContact(draft: DetailsDraft, answer: PatientRecord, name: string, taken: string[]): PatientRecord["contacts"][number] | null {
-  const known = new Set([...draft.contacts.flatMap(contact => (contact.id === null ? [] : [contact.id])), ...taken]);
-  return answer.contacts.find(contact => !known.has(contact.id) && contact.name === name) ?? null;
+/** The next of kin just added, by the id the answer names: another may have the same name. */
+export function addedContact(answer: AddedContactAnswer): PatientRecord["contacts"][number] | null {
+  return answer.contacts.find(contact => contact.id === answer.addedContactId) ?? null;
 }
 
 const ALONE = ["givenName", "middleNames", "familyName", "sex", "phone", "residence", "noId"] as const;

@@ -61,8 +61,9 @@ export function keyFacility(key: string): string | null {
 
 /**
  * A gateway's answer in front of the API (502, 503, 504): it cannot say whether the write behind it was done.
- * The API itself answers none of these from a route; its only 503, from its startup gate, comes before any route
- * runs, so a resend under the same key runs afresh. If a route ever answers one of them, this needs revisiting.
+ * The API's own 503s are held the same way, and safely: its startup gate's comes before any route runs, and a
+ * route's `try_again` (a write that met another) kept nothing, its key's claim included. Either way the resend
+ * under the same key runs afresh.
  */
 const GATEWAY_FAILURES = new Set([502, 503, 504]);
 

@@ -1400,6 +1400,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         put?: never;
@@ -1552,6 +1567,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         trace?: never;
@@ -1647,6 +1677,21 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
                             message: string;
                         };
                     };
@@ -1826,6 +1871,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -1964,6 +2024,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -2069,6 +2144,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         put?: never;
@@ -2159,6 +2249,21 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
                             message: string;
                         };
                     };
@@ -2329,6 +2434,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         post?: never;
@@ -2490,6 +2610,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         post?: never;
@@ -2628,6 +2763,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -2778,6 +2928,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         post?: never;
@@ -2863,6 +3028,21 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
                             message: string;
                         };
                     };
@@ -3022,6 +3202,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -3158,6 +3353,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -3281,6 +3491,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -3446,6 +3671,21 @@ export interface paths {
                         "application/json": {
                             message: string;
                             retryAfterSeconds: number;
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -3722,6 +3962,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -3900,6 +4155,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -4063,6 +4333,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -4247,6 +4532,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         put?: never;
@@ -4424,6 +4724,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -4627,6 +4942,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -4866,6 +5196,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -5112,6 +5457,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         trace?: never;
@@ -5221,6 +5581,11 @@ export interface paths {
                                 } | null;
                                 addedAt: string;
                             }[];
+                            /**
+                             * Format: uuid
+                             * @description Which of the record's contacts this request added: another may have the same name
+                             */
+                            addedContactId: string;
                         };
                     };
                 };
@@ -5312,6 +5677,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -5525,6 +5905,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         trace?: never;
@@ -5681,6 +6076,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -5889,6 +6299,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -6061,6 +6486,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -6262,6 +6702,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -6418,6 +6873,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -6589,6 +7059,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -6791,6 +7276,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -6974,6 +7474,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -7164,6 +7679,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -7370,6 +7900,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -7558,6 +8103,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -7752,6 +8312,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -7849,6 +8424,21 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
                             message: string;
                         };
                     };
@@ -7998,6 +8588,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -8164,6 +8769,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         trace?: never;
@@ -8323,6 +8943,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -8490,6 +9125,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -8645,6 +9295,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -8835,6 +9500,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -9045,6 +9725,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -9204,6 +9899,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -9277,6 +9987,13 @@ export interface paths {
                                 status: "booked" | "checked_in" | "cancelled";
                                 missed: boolean;
                                 bookedAt: string;
+                                bookedBy: {
+                                    /** Format: uuid */
+                                    membershipId: string;
+                                    name: string;
+                                };
+                                /** Format: uuid */
+                                bookedDuring: string | null;
                                 /** Format: uuid */
                                 encounterId: string | null;
                             }[];
@@ -9359,6 +10076,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -9543,6 +10275,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -9710,6 +10457,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -9869,6 +10631,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -10055,6 +10832,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -10127,6 +10919,13 @@ export interface paths {
                                 status: "booked" | "checked_in" | "cancelled";
                                 missed: boolean;
                                 bookedAt: string;
+                                bookedBy: {
+                                    /** Format: uuid */
+                                    membershipId: string;
+                                    name: string;
+                                };
+                                /** Format: uuid */
+                                bookedDuring: string | null;
                                 /** Format: uuid */
                                 encounterId: string | null;
                             }[];
@@ -10209,6 +11008,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -10356,6 +11170,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -10513,6 +11342,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -10677,6 +11521,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         put?: never;
@@ -10824,6 +11683,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -10985,6 +11859,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         post?: never;
@@ -11125,6 +12014,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -11287,6 +12191,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -11441,6 +12360,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -11583,6 +12517,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -11742,6 +12691,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -11909,6 +12873,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -12326,6 +13305,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         put?: never;
@@ -12484,6 +13478,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         post?: never;
@@ -12611,6 +13620,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -12761,6 +13785,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -12928,6 +13967,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -13089,6 +14143,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -13247,6 +14316,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -13419,6 +14503,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -13584,6 +14683,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -13766,6 +14880,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -13960,6 +15089,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         post?: never;
@@ -14142,6 +15286,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -14280,6 +15439,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -14471,6 +15645,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -14656,6 +15845,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -14848,6 +16052,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -14966,6 +16185,21 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
                             message: string;
                         };
                     };
@@ -15188,6 +16422,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -15366,6 +16615,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -15577,6 +16841,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -15759,6 +17038,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -15945,6 +17239,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -16135,6 +17444,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -16339,6 +17663,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -16557,6 +17896,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -16765,6 +18119,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -16967,6 +18336,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -17099,6 +18483,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -17330,6 +18729,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -17532,6 +18946,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -17934,6 +19363,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         put?: never;
@@ -18142,6 +19586,21 @@ export interface paths {
                         "application/json": {
                             message: string;
                             retryAfterSeconds: number;
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -18410,6 +19869,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         put?: never;
@@ -18629,6 +20103,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -18831,6 +20320,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -19051,6 +20555,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -19256,6 +20775,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -19488,6 +21022,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -19712,6 +21261,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -19941,6 +21505,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -20145,6 +21724,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         put?: never;
@@ -20279,6 +21873,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         put?: never;
@@ -20372,6 +21981,21 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
                             message: string;
                         };
                     };
@@ -20513,6 +22137,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -20669,6 +22308,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         trace?: never;
@@ -20808,6 +22462,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         put?: never;
@@ -20938,6 +22607,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -21079,6 +22763,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -21226,6 +22925,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -21393,6 +23107,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -21575,6 +23304,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -21741,6 +23485,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -21912,6 +23671,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         trace?: never;
@@ -22047,6 +23821,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -22257,6 +24046,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -22408,6 +24212,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -22592,6 +24411,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -22763,6 +24597,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -22967,6 +24816,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -23111,6 +24975,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -23330,6 +25209,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -23508,6 +25402,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -23748,6 +25657,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -23967,6 +25891,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -24182,6 +26121,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -24387,6 +26341,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -24600,6 +26569,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -24807,6 +26791,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -25049,6 +27048,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         put?: never;
@@ -25267,6 +27281,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         put?: never;
@@ -25452,6 +27481,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -25686,6 +27730,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -25867,6 +27926,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -26079,6 +28153,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -26287,6 +28376,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -26432,6 +28536,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -26616,6 +28735,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -26756,6 +28890,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -26915,6 +29064,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -27066,6 +29230,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -27230,6 +29409,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -27428,6 +29622,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -27600,6 +29809,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -27787,6 +30011,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -27962,6 +30201,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -28050,6 +30304,21 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
                             message: string;
                         };
                     };
@@ -28195,6 +30464,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -28384,6 +30668,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         put?: never;
@@ -28485,6 +30784,21 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
                             message: string;
                         };
                     };
@@ -28635,6 +30949,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -28772,6 +31101,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -28935,6 +31279,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -29081,6 +31440,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -29263,6 +31637,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         post?: never;
@@ -29436,6 +31825,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -29613,6 +32017,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -29781,6 +32200,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         put?: never;
@@ -29937,6 +32371,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -30103,6 +32552,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -30201,6 +32665,21 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
                             message: string;
                         };
                     };
@@ -30333,6 +32812,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -30478,6 +32972,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -30636,6 +33145,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         trace?: never;
@@ -30723,6 +33247,21 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
                             message: string;
                         };
                     };
@@ -30882,6 +33421,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -31026,6 +33580,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -31176,6 +33745,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -31352,6 +33936,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -31510,6 +34109,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -31683,6 +34297,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -31844,6 +34473,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -31981,6 +34625,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -32147,6 +34806,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -32291,6 +34965,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -32424,6 +35113,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -32599,6 +35303,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -32757,6 +35476,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -32937,6 +35671,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -33125,6 +35874,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -33303,6 +36067,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -33440,6 +36219,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -33642,6 +36436,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -33801,6 +36610,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -33976,6 +36800,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -34161,6 +37000,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -34331,6 +37185,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -34496,6 +37365,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -34640,6 +37524,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -34797,6 +37696,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -34967,6 +37881,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -35122,6 +38051,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -35224,6 +38168,21 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
                             message: string;
                         };
                     };
@@ -35370,6 +38329,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -35469,6 +38443,21 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
                             message: string;
                         };
                     };
@@ -35612,6 +38601,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -35778,6 +38782,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -35938,6 +38957,21 @@ export interface paths {
                         "application/json": {
                             message: string;
                             retryAfterSeconds: number;
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -36142,6 +39176,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -36309,6 +39358,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -36508,6 +39572,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -36698,6 +39777,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -36895,6 +39989,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -37034,6 +40143,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -37220,6 +40344,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -37378,6 +40517,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -37552,6 +40706,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -37736,6 +40905,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -37902,6 +41086,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -38088,6 +41287,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -38249,6 +41463,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -38426,6 +41655,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -38613,6 +41857,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -38782,6 +42041,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -38969,6 +42243,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -39151,6 +42440,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -39282,6 +42586,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         put?: never;
@@ -39381,6 +42700,21 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
                             message: string;
                         };
                     };
@@ -39550,6 +42884,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         post?: never;
@@ -39697,6 +43046,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -39849,6 +43213,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -39940,6 +43319,21 @@ export interface paths {
                     };
                     content: {
                         "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
                             message: string;
                         };
                     };
@@ -40085,6 +43479,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -40224,6 +43633,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -40393,6 +43817,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -40549,6 +43988,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -40733,6 +44187,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
             };
         };
         delete?: never;
@@ -40868,6 +44337,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };
@@ -41072,6 +44556,21 @@ export interface paths {
                                 }[];
                                 name: string;
                             };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
                         };
                     };
                 };

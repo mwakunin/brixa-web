@@ -134,10 +134,11 @@ describe("a press refused part way", () => {
   const sent = correction(record, typed, today);
   const progress = { details: answer, idAdded: true, contacts: [{ at: 0, contact: john }, { at: 1, contact: grace }] };
 
-  it("finds the next of kin just added by the name sent", () => {
-    expect(addedContact(typed, answer, "Grace Njeri", [])).toEqual(grace);
-    expect(addedContact(typed, answer, "Grace Njeri", ["c-2"])).toBeNull();
-    expect(addedContact(typed, answer, "John Njeri", [])).toBeNull();
+  it("finds the next of kin just added by the id the answer names, though another has the same name", () => {
+    const another = { ...grace, id: "c-3" };
+    expect(addedContact({ ...answer, contacts: [john, grace, another], addedContactId: "c-3" })).toEqual(another);
+    expect(addedContact({ ...answer, contacts: [john, another, grace], addedContactId: "c-2" })).toEqual(grace);
+    expect(addedContact({ ...answer, addedContactId: "c-9" })).toBeNull();
   });
 
   it("follows the record in what was saved, so the next press sends only what was not, and lists it all once done", () => {
