@@ -1412,7 +1412,7 @@ const registerFlow: Flow = {
 
 const detailsFlow: Flow = {
   name: "details",
-  about: "the clerk corrects a made-up patient's middle name, phone and where they live through a lost answer under one key, sending only what changed, and keeps the record as read since, not as the answer given again; is stopped from taking a phone off; changes the middle name and a next of kin and adds two, one refused at their phone, and the next press, after a blank row is removed, adds only that one; adds a passport another record has and marks the two as one person from there; finds the record marked through the one kept, undoes the mark there with why through a read under way, and adds the number anyway; keeps a correction made at another desk meanwhile; and marks the two again from the newer record through a read under way; someone added while another record is open is said Done on coming back, and not added again; and the searches shown take a mark or an undo from its answer",
+  about: "the clerk corrects a made-up patient's middle name, phone and where they live through a lost answer under one key, sending only what changed, and keeps the record as read since, not as the answer given again; is stopped from taking a phone off; changes the middle name and a next of kin and adds two, one refused at their phone, and the next press, after a blank row is removed, adds only that one; adds a passport another record has and marks the two as one person from there; finds the record marked through the one kept, undoes the mark there with why through a read under way, and adds the number anyway; corrects the national ID number on file, and is told at the number when it is corrected to one the record has; corrects the other record's passport to that national ID anyway, then to an SHA number, asked first why there is no ID; keeps a correction made at another desk meanwhile; and marks the two again from the newer record through a read under way; someone added while another record is open is said Done on coming back, and not added again; and the searches shown take a mark or an undo from its answer",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -1434,7 +1434,7 @@ const detailsFlow: Flow = {
     let opNumber = "";
     let otherOp = "";
 
-    interface Patient { phone: string | null; residence: string | null; middleNames: string | null; sameAs: { id: string } | null; identifiers: { type: string; value: string }[]; contacts: { id: string; name: string; phone: string | null; relationship: string | null }[]; numbers: { kind: string; number: string }[] }
+    interface Patient { phone: string | null; residence: string | null; middleNames: string | null; sameAs: { id: string } | null; noIdReason: string | null; identifiers: { id: string; type: string; value: string }[]; contacts: { id: string; name: string; phone: string | null; relationship: string | null }[]; numbers: { kind: string; number: string }[] }
     const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
     const recordOf = async (id: string) => await (await context.request.get(`${API_URL}/patients/${id}`, { headers: { "x-facility-id": facilityId } })).json() as Patient;
     /** A record's read, held back while the page writes (`holdRead`). */
@@ -1723,6 +1723,69 @@ const detailsFlow: Flow = {
       await page.getByRole("status").filter({ hasText: "Saved: a new ID number." }).waitFor();
       expect("what was sent", sent.map(change => change.body), [{ type: "passport", value: passport }, { type: "passport", value: passport, confirmNotDuplicate: true }]);
       expect("the ID numbers", (await recordOf(patientId)).identifiers.map(identifier => identifier.type).sort(), ["national_id", "passport"]);
+    });
+
+    const nationalId = `N${RUN}`.toUpperCase();
+    await step("an ID number on file is corrected in place, alone; corrected to one the record has already, that is said at the number", async () => {
+      sent.length = 0;
+      const onFile = (await recordOf(patientId)).identifiers.find(identifier => identifier.type === "national_id")!;
+      await correct.click();
+      await page.getByRole("button", { name: "Change the National ID" }).click();
+      const changing = page.getByRole("group", { name: "Change the National ID" });
+      await changing.getByLabel("Number", { exact: true }).fill(nationalId);
+      await save.click();
+      await page.getByRole("status").filter({ hasText: "Saved: the National ID on file." }).waitFor();
+      expect("what was sent", sent.map(change => [change.method, change.path, change.body]), [["PATCH", `/patients/${patientId}/identifiers/${onFile.id}`, { value: nationalId }]]);
+      expect("the ID number", (await recordOf(patientId)).identifiers.find(identifier => identifier.id === onFile.id)?.value, nationalId);
+
+      sent.length = 0;
+      await correct.click();
+      await page.getByRole("button", { name: "Change the National ID" }).click();
+      await changing.getByLabel("Kind of ID").selectOption("passport");
+      await changing.getByLabel("Number", { exact: true }).fill(passport);
+      await save.click();
+      const number = changing.getByLabel("Number", { exact: true });
+      await page.getByText("This patient already has this number", { exact: true }).waitFor();
+      expect("the number, said not right", await readOut(number), "This patient already has this number");
+      expect("what was sent", sent.map(change => change.body), [{ type: "passport", value: passport }]);
+      await changing.getByRole("button", { name: "Leave the National ID as it was" }).click();
+      expect("the number, as on file", await page.getByRole("listitem").filter({ hasText: "National ID" }).getByText(nationalId, { exact: true }).count(), 1);
+      await page.getByRole("button", { name: "Leave as it was" }).click();
+    });
+
+    await step("corrected to another record's number, that record is said and it is corrected anyway; the only identity document corrected to another kind asks why there is none, sent first", async () => {
+      sent.length = 0;
+      const onFile = (await recordOf(otherId)).identifiers[0];
+      await search.fill(otherName);
+      await otherRow.click();
+      await heading(page).filter({ hasText: otherName }).waitFor();
+      await correct.click();
+      await page.getByRole("button", { name: "Change the Passport" }).click();
+      const changing = page.getByRole("group", { name: "Change the Passport" });
+      await changing.getByLabel("Kind of ID").selectOption("national_id");
+      await changing.getByLabel("Number", { exact: true }).fill(nationalId);
+      await save.click();
+      const caution = changing.getByRole("alert").filter({ hasText: "Another patient has this number" });
+      await caution.getByText(/^Asha Wanjiku /).waitFor();
+      await caution.getByRole("button", { name: "Correct it anyway: this is someone else" }).click();
+      await page.getByRole("status").filter({ hasText: "Saved: the Passport on file." }).waitFor();
+      const asSent = { type: "national_id", value: nationalId };
+      expect("what was sent", sent.map(change => [change.path, change.body]), [[`/patients/${otherId}/identifiers/${onFile.id}`, asSent], [`/patients/${otherId}/identifiers/${onFile.id}`, { ...asSent, confirmNotDuplicate: true }]]);
+
+      sent.length = 0;
+      await correct.click();
+      await page.getByRole("button", { name: "Change the National ID" }).click();
+      await page.getByRole("group", { name: "Change the National ID" }).getByLabel("Kind of ID").selectOption("sha_number");
+      await save.click();
+      await page.getByText("No identity document would be left on file: choose why there is none.", { exact: true }).waitFor();
+      expect("what was sent", sent.length, 0);
+      await page.getByRole("group", { name: "Why there is none" }).getByRole("button", { name: "Not carrying it today" }).click();
+      await save.click();
+      await page.getByRole("status").filter({ hasText: "Saved: the National ID on file and why there is no ID." }).waitFor();
+      expect("what was sent, the reason first", sent.map(change => [change.path, change.body]), [[`/patients/${otherId}`, { noIdReason: "not_carried" }], [`/patients/${otherId}/identifiers/${onFile.id}`, { type: "sha_number" }]]);
+      const record = await recordOf(otherId);
+      expect("the record", [record.noIdReason, record.identifiers.map(identifier => [identifier.type, identifier.value])], ["not_carried", [["sha_number", nationalId]]]);
+      await search.fill(familyName);
     });
 
     await step("a correction made at another desk, read once the form is open, shows in it and is kept: only what this clerk changed is sent", async () => {

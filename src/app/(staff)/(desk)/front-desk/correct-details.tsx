@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -29,13 +29,16 @@ import {
   type DetailsProblems,
   edited,
   emptyContact,
-  holdsIdentityDocument,
-  ID_TYPES,
-  IDENTITY_DOCUMENTS,
+  formHoldsDocument,
+  type IdDraft,
+  idEdited,
   type IdentifierType,
+  idKept,
+  ID_TYPES,
   NO_ID_REASONS,
   openedForm,
   type Progress,
+  refusedAt,
   shownForm,
   sinceOpened,
   type Step,
@@ -72,8 +75,9 @@ export interface Corrected {
   changed: string[];
 }
 
-/** A number another patient has, as the API said when it was added. */
+/** A number another patient has, as the API said when it was added (`newId`) or an ID number on file corrected to it. */
 interface DuplicateCheck {
+  step: "newId" | { identifier: number };
   message: string;
   candidates: FoundPatient[];
   sent: { type: IdentifierType; value: string };
@@ -93,14 +97,27 @@ function sentCorrection(patientId: string): Resumed | null {
 
 /** The number another patient has that a correction was refused for, if that is what `state` holds. */
 function duplicateIn(state: WriteState<Correcting, Corrected>): DuplicateCheck | null {
-  if (state.kind !== "refused" || !(state.error instanceof CorrectionRefused) || state.error.step !== "newId")
+  if (state.kind !== "refused" || !(state.error instanceof CorrectionRefused))
     return null;
-  const { refusal } = state.error;
-  const sent = state.action.body.correction.newId;
-  if (refusal.kind !== "refused" || refusal.code !== "possible_duplicate" || !sent)
+  const { refusal, step } = state.error;
+  if (refusal.kind !== "refused" || refusal.code !== "possible_duplicate")
     return null;
   const candidates = Array.isArray(refusal.fields.candidates) ? refusal.fields.candidates as FoundPatient[] : [];
-  return { message: refusal.message, candidates, sent: { type: sent.type, value: sent.value } };
+  const { correction: sent, form: { draft } } = state.action.body;
+  if (step === "newId")
+    return sent.newId && { step, message: refusal.message, candidates, sent: { type: sent.newId.type, value: sent.newId.value } };
+  if (typeof step !== "object" || !("identifier" in step))
+    return null;
+  // The number as it was sent: its kind and number as corrected, or as they were on file.
+  const corrected = sent.ids.find(one => one.at === step.identifier);
+  const typed = draft.ids[step.identifier];
+  return corrected && typed ? { step, message: refusal.message, candidates, sent: { type: corrected.body.type ?? typed.type, value: corrected.body.value ?? typed.value.trim() } } : null;
+}
+
+/** Whether the number warned of is still the one typed: a change is checked again. */
+function stillTyped(duplicate: DuplicateCheck, form: DetailsDraft): boolean {
+  const typed = duplicate.step === "newId" ? { type: form.newIdType, value: form.newIdNumber } : form.ids[duplicate.step.identifier];
+  return typed !== undefined && typed.type === duplicate.sent.type && typed.value.trim() === duplicate.sent.value;
 }
 
 /** The fields a change to the form may have put right. */
@@ -120,14 +137,13 @@ function fieldsOf(patch: Partial<DetailsDraft>): string[] {
  *
  * Only what changed is sent, and the API keeps what was there before. A
  * save may be several requests, one press and one key: the details as
- * `<key>.details`, a new ID number as `<key>.id`, each next of kin changed
- * as `<key>.contact.<n>` and each added as `<key>.new.<n>`. Each answer is
+ * `<key>.details`, each ID number on file corrected as `<key>.identifier.<n>`,
+ * a new ID number as `<key>.id`, each next of kin changed as
+ * `<key>.contact.<n>` and each added as `<key>.new.<n>`. Each answer is
  * the record, kept at once, so a refusal part way leaves what was saved on
  * the record; the form then shows it as saved, and the next press sends
  * only the rest. A field the clerk has not changed follows the record as it
  * is read again, so a correction made meanwhile elsewhere is not undone.
- *
- * An ID number on file is shown, not changed, until the API can correct one.
  */
 export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
   record: PatientRecord;
@@ -140,11 +156,12 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
   const today = businessDate();
   const main = useRef<HTMLButtonElement>(null);
   const fields = useRef<HTMLFieldSetElement>(null);
+  const noIdProblem = useId();
 
   const save = useRepeatSafe<Correcting, Corrected>(action(record.id), async ({ key, body }) => {
     const id = body.patientId;
     const { correction: change } = body;
-    const progress: Progress = { details: null, idAdded: false, contacts: [] };
+    const progress: Progress = { details: null, identifiers: [], idAdded: false, contacts: [] };
     const headers = (part: string) => ({ [IDEMPOTENCY_HEADER]: `${key}.${part}` });
     let answered = false;
     // Each answer is the whole record, kept as it comes: a later request refused finds the earlier ones' work on it. A read
@@ -174,6 +191,13 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
       if (details) {
         now = await step("details", () => api.PATCH("/patients/{id}", { params: { path: { id } }, body: details, headers: headers("details"), signal: AbortSignal.timeout(ANSWER_WAIT_MS) }));
         progress.details = now;
+      }
+      for (const { at, id: identifierId, body: idChange } of change.ids) {
+        const answer = await step({ identifier: at }, () => api.PATCH("/patients/{id}/identifiers/{identifierId}", { params: { path: { id, identifierId } }, body: idChange, headers: headers(`identifier.${at}`), signal: AbortSignal.timeout(ANSWER_WAIT_MS) }));
+        const saved = answer.identifiers.find(known => known.id === identifierId);
+        if (saved)
+          progress.identifiers.push({ at, identifier: saved });
+        now = answer;
       }
       if (newId) {
         now = await step("newId", () => api.POST("/patients/{id}/identifiers", { params: { path: { id } }, body: newId, headers: headers("id"), signal: AbortSignal.timeout(ANSWER_WAIT_MS) }));
@@ -216,8 +240,10 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
   // Done message lists it, over several presses, and across the form left and opened again.
   const [opened] = useState(() => resumed?.opened ?? record);
   const [openedDraft] = useState(() => detailsDraft(opened));
-  // Next of kin opened to be changed, by id; one added, or one changed in a form shown again, is open already.
+  // Next of kin and ID numbers on file opened to be changed, by id; one added, or one changed in a form shown again, is
+  // open already.
   const [changing, setChanging] = useState<Set<string>>(() => new Set(typed.edited.flatMap(key => (key.startsWith("contact.") ? [key.split(".")[1]] : []))));
+  const [changingIds, setChangingIds] = useState<Set<string>>(() => new Set(typed.edited.flatMap(key => (key.startsWith("identifier.") ? [key.slice("identifier.".length)] : []))));
   const [problems, setProblems] = useState<DetailsProblems>({});
   const [refused, setRefused] = useState<string | null>(null);
   const [addingId, setAddingId] = useState(typed.draft.newIdNumber !== "");
@@ -266,7 +292,7 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
   const now = correction(record, form, today);
   const duplicate = duplicateIn(state);
   // The other patient's number stands while the number typed is the one checked: a change is checked again.
-  const stillChecked = duplicate !== null && form.newIdType === duplicate.sent.type && form.newIdNumber.trim() === duplicate.sent.value;
+  const stillChecked = duplicate !== null && stillTyped(duplicate, form);
 
   function change(patch: Partial<DetailsDraft>) {
     setTyped(edited(typed, form, patch));
@@ -277,6 +303,18 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
   function changeContact(at: number, patch: Partial<ContactDraft>) {
     setTyped(contactEdited(typed, at, patch));
     setProblems(known => Object.fromEntries(Object.entries(known).filter(([field]) => !Object.keys(patch).some(key => field === `contacts.${at}.${key}`))));
+  }
+
+  function changeId(at: number, patch: Partial<Pick<IdDraft, "type" | "value">>) {
+    setTyped(idEdited(typed, form, at, patch));
+    setProblems(known => Object.fromEntries(Object.entries(known).filter(([field]) => field !== `identifiers.${at}.value` && !("type" in patch && field === "noId"))));
+  }
+
+  /** An ID number on file put back as it is on the record, and closed. */
+  function keepId(at: number, id: string) {
+    setTyped(idKept(typed, id));
+    setChangingIds(known => new Set([...known].filter(open => open !== id)));
+    setProblems(known => Object.fromEntries(Object.entries(known).filter(([field]) => field !== `identifiers.${at}.value` && field !== "noId")));
   }
 
   /** A next of kin on file put back as they are on the record, and closed. */
@@ -297,6 +335,13 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
     if (ended.kind !== "refused" || duplicateIn(ended))
       return;
     const { error } = ended;
+    const atField = error instanceof CorrectionRefused ? refusedAt(error) : null;
+    if (atField) {
+      setProblems({ [atField.field]: atField.problem });
+      setRefused(en.register.checkFields);
+      setChecked(times => times + 1);
+      return;
+    }
     const refusal = error instanceof ApiError ? error.refusal : null;
     if (refusal?.kind === "invalid" && error instanceof CorrectionRefused) {
       const found = refusal.issues.map(issue => detailsProblem(error.step, issue.path)).filter(found => found !== null);
@@ -308,7 +353,8 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
     setRefused(failureText(error));
   }
 
-  async function send(confirmNotDuplicate = false) {
+  /** Saves the form; `confirm` names the number another patient has that the clerk says is still right. */
+  async function send(confirm: DuplicateCheck["step"] | null = null) {
     setRefused(null);
     if (state.kind === "no_answer") {
       answered(await save.press(state.action.body));
@@ -325,8 +371,12 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
       setRefused(words.nothingToSave);
       return;
     }
-    const { newId } = now.correction;
-    const request = { ...now.correction, newId: newId && confirmNotDuplicate ? { ...newId, confirmNotDuplicate: true } : newId };
+    const { newId, ids } = now.correction;
+    const request = {
+      ...now.correction,
+      ids: ids.map(one => (confirm !== null && confirm !== "newId" && one.at === confirm.identifier ? { ...one, body: { ...one.body, confirmNotDuplicate: true } } : one)),
+      newId: newId && confirm === "newId" ? { ...newId, confirmNotDuplicate: true } : newId,
+    };
     answered(await save.press({ patientId: record.id, correction: request, changed: correction(opened, sinceOpened(typed, openedDraft), today).changed, form: typed, opened }));
   }
 
@@ -335,7 +385,9 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
   const shownRefusal = refused !== null
     ? (refused === en.register.checkFields && Object.keys(problems).length === 0 ? null : refused)
     : state.kind === "refused" && duplicate === null ? failureText(state.error) : null;
-  const holdsDocument = holdsIdentityDocument(record);
+  const warning = (step: DuplicateCheck["step"]) => duplicate && stillChecked && (step === "newId" ? duplicate.step === "newId" : duplicate.step !== "newId" && duplicate.step.identifier === step.identifier)
+    ? <DuplicateWarning duplicate={duplicate} held={held} onSamePerson={onSamePerson} onAnyway={() => void send(duplicate.step)} />
+    : null;
 
   return (
     <>
@@ -366,21 +418,48 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
           <TextField label={en.register.phone} type="tel" autoComplete="off" maxLength={LIMITS.phone} value={form.phone} onChange={event => change({ phone: event.target.value })} problem={problems.phone} />
           <fieldset className="flex min-w-0 flex-col gap-1.5">
             <legend className="pb-1.5 font-semibold">{words.idNumbers}</legend>
-            {record.identifiers.length === 0
+            {form.ids.length === 0
               ? <p className="text-secondary-foreground">{words.noIdOnFile}</p>
               : (
-                  <ul className="flex flex-col gap-1">
-                    {record.identifiers.map(identifier => (
-                      <li key={`${identifier.type}-${identifier.value}`} className="flex min-h-12 items-center gap-3 rounded-lg border border-border bg-muted px-3.5">
-                        <span className="text-sm text-muted-foreground">{en.patients.documents[identifier.type]}</span>
-                        <span className="font-semibold">{identifier.value}</span>
-                      </li>
-                    ))}
+                  <ul className="flex flex-col gap-2">
+                    {form.ids.map((identifier, at) => {
+                      // Named as on file: the kind typed may be another.
+                      const kind = en.patients.documents[record.identifiers.find(known => known.id === identifier.id)?.type ?? identifier.type];
+                      const problem = problems[`identifiers.${at}.value`];
+                      if (!changingIds.has(identifier.id) && !problem) {
+                        return (
+                          <li key={identifier.id} className="flex min-h-12 items-center gap-3 rounded-lg border border-border bg-muted py-1 pr-1 pl-3.5">
+                            <span className="text-sm text-muted-foreground">{en.patients.documents[identifier.type]}</span>
+                            <span className="flex-1 font-semibold">{identifier.value}</span>
+                            <Button variant="quiet" aria-label={words.changeId(kind)} onClick={() => setChangingIds(known => new Set([...known, identifier.id]))}>{words.change}</Button>
+                          </li>
+                        );
+                      }
+                      return (
+                        <li key={identifier.id} className="@container">
+                          <fieldset className="flex flex-col gap-3 rounded-lg border border-border p-4">
+                            <legend className="px-1 font-semibold">{words.changeId(kind)}</legend>
+                            <div className="grid grid-cols-1 items-start gap-3 @md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+                              <label className="flex min-w-0 flex-col gap-1.5">
+                                <span className="font-semibold">{words.idType}</span>
+                                <select value={identifier.type} onChange={event => changeId(at, { type: event.target.value as IdentifierType })} className="h-12 rounded-lg border border-input bg-card px-3 text-base">
+                                  {ID_TYPES.map(type => <option key={type} value={type}>{en.patients.documents[type]}</option>)}
+                                </select>
+                              </label>
+                              <TextField label={words.idNumber} autoComplete="off" maxLength={LIMITS.idNumber} value={identifier.value} onChange={event => changeId(at, { value: event.target.value })} problem={problem} />
+                            </div>
+                            {warning({ identifier: at })}
+                            <Button variant="link" onClick={() => keepId(at, identifier.id)} className="self-start">{words.keepId(kind)}</Button>
+                          </fieldset>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
-            {/* A document added says why there was none: the reason is asked only without one, and is put right, never taken off. */}
-            {!holdsDocument && !(addingId && IDENTITY_DOCUMENTS.includes(form.newIdType)) && (
-              <div role="group" aria-label={words.whyNoId} className="flex flex-wrap gap-2 pt-1">
+            {/* A document added says why there was none: the reason is asked only without one, and is put right, never taken
+                off. The only document corrected to another kind of number asks for it. */}
+            {!formHoldsDocument(form, addingId ? { type: form.newIdType } : null) && (
+              <div role="group" aria-label={words.whyNoId} aria-describedby={problems.noId ? noIdProblem : undefined} className="flex flex-wrap gap-2 pt-1">
                 {NO_ID_REASONS.map(reason => (
                   <button
                     key={reason}
@@ -395,12 +474,13 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
                     {reason === "not_carried" ? en.register.notCarried : en.register.noneHeld}
                   </button>
                 ))}
+                {problems.noId && <p id={noIdProblem} data-problem className="basis-full text-sm font-semibold text-problem-foreground">{problems.noId}</p>}
               </div>
             )}
             {addingId
               ? (
-                  <div className="flex flex-col gap-3 pt-2">
-                    <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+                  <div className="@container flex flex-col gap-3 pt-2">
+                    <div className="grid grid-cols-1 items-start gap-3 @md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
                       <label className="flex min-w-0 flex-col gap-1.5">
                         <span className="font-semibold">{words.newIdType}</span>
                         <select value={form.newIdType} onChange={event => change({ newIdType: event.target.value as IdentifierType })} className="h-12 rounded-lg border border-input bg-card px-3 text-base">
@@ -409,24 +489,7 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
                       </label>
                       <TextField label={words.newIdNumber} autoComplete="off" autoFocus={form.newIdNumber === ""} maxLength={LIMITS.idNumber} value={form.newIdNumber} onChange={event => change({ newIdNumber: event.target.value })} problem={problems.newIdNumber} />
                     </div>
-                    {duplicate && stillChecked && (
-                      <Alert variant="caution" role="alert">
-                        <div className="flex flex-col gap-3">
-                          <AlertTitle>{words.duplicateTitle}</AlertTitle>
-                          <AlertDescription>{duplicate.message}</AlertDescription>
-                          {duplicate.candidates.map(candidate => (
-                            <div key={candidate.id} className="flex flex-col gap-2 rounded-lg border border-caution-border bg-card p-3.5 text-foreground">
-                              <span className="flex flex-col gap-0.5">
-                                <span className="font-bold">{fullName(candidate)}</span>
-                                <FoundLine patient={candidate} />
-                              </span>
-                              <Button variant="quiet" disabled={held} onClick={() => onSamePerson(candidate)} className="self-start">{words.sameInstead}</Button>
-                            </div>
-                          ))}
-                          <Button variant="quiet" disabled={held} onClick={() => void send(true)} className="self-start border-caution-border text-caution-foreground">{words.addAnyway}</Button>
-                        </div>
-                      </Alert>
-                    )}
+                    {warning("newId")}
                   </div>
                 )
               : <Button variant="link" onClick={() => setAddingId(true)} className="self-start">{words.addId}</Button>}
@@ -499,6 +562,38 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
             )}
       </div>
     </>
+  );
+}
+
+/**
+ * Another patient has the number added, or an ID number on file corrected
+ * to: the clerk marks the two as one person, or says it is still right.
+ */
+function DuplicateWarning({ duplicate, held, onSamePerson, onAnyway }: {
+  duplicate: DuplicateCheck;
+  held: boolean;
+  onSamePerson: (other: FoundPatient) => void;
+  onAnyway: () => void;
+}) {
+  return (
+    <Alert variant="caution" role="alert">
+      <div className="flex flex-col gap-3">
+        <AlertTitle>{words.duplicateTitle}</AlertTitle>
+        <AlertDescription>{duplicate.message}</AlertDescription>
+        {duplicate.candidates.map(candidate => (
+          <div key={candidate.id} className="flex flex-col gap-2 rounded-lg border border-caution-border bg-card p-3.5 text-foreground">
+            <span className="flex flex-col gap-0.5">
+              <span className="font-bold">{fullName(candidate)}</span>
+              <FoundLine patient={candidate} />
+            </span>
+            <Button variant="quiet" disabled={held} onClick={() => onSamePerson(candidate)} className="self-start">{words.sameInstead}</Button>
+          </div>
+        ))}
+        <Button variant="quiet" disabled={held} onClick={onAnyway} className="self-start border-caution-border text-caution-foreground">
+          {duplicate.step === "newId" ? words.addAnyway : words.correctAnyway}
+        </Button>
+      </div>
+    </Alert>
   );
 }
 
