@@ -64,6 +64,16 @@ export function chosenDay(pick: DayPick, today: string): { day: string } | { pro
   return { day: pick.day };
 }
 
+/**
+ * The day a form held for its answer shows: as it was chosen while that is
+ * still the day sent, else the day sent, typed. Tomorrow sent just before
+ * midnight is the day after the next by the time the answer comes.
+ */
+export function heldPick(pick: DayPick, sent: string, today: string): DayPick {
+  const day = chosenDay(pick, today);
+  return "day" in day && day.day === sent ? pick : { when: "another", day: sent };
+}
+
 /** The bounds of the date field, for its calendar. */
 export function dayBounds(today: string): { min: string; max: string } {
   return { min: today, max: addDays(today, BOOK_AHEAD_DAYS) };
@@ -82,12 +92,13 @@ export interface BookDraft {
 
 export const EMPTY_BOOKING: BookDraft = { clinicId: null, pick: NO_DAY, phoneChecked: null };
 
-/** What a booking sends, with the clinic's name for its Done. */
+/** What a booking sends, with the clinic's name and the answer about texts for its Done. */
 export interface BookBody {
   patientId: string;
   servicePointId: string;
   date: string;
   clinic: string;
+  texts: boolean;
 }
 
 export type BookProblems = Partial<Record<"clinic" | "day" | "phone" | "texts", string>>;
@@ -96,12 +107,15 @@ export type BookProblems = Partial<Record<"clinic" | "day" | "phone" | "texts", 
  * What booking sends, or what must be put right first: the clinic, the day,
  * and, for a patient with a phone, the number checked with them and their
  * answer about texts, which the API needs before a first booking at the desk.
+ * An answer still being saved (`textsAwaited`) is waited for: until it is in,
+ * the record may still hold the one it replaces, and the Done would say that.
  */
 export function bookBody(
   draft: BookDraft,
   record: Pick<PatientRecord, "id" | "phone" | "smsReminders">,
   clinics: readonly Pick<ServicePoint, "id" | "name">[],
   today: string,
+  textsAwaited: boolean,
 ): { ok: true; body: BookBody } | { ok: false; problems: BookProblems } {
   const problems: BookProblems = {};
   const clinic = clinics.find(known => known.id === draft.clinicId);
@@ -112,11 +126,13 @@ export function bookBody(
     problems.day = day.problem;
   if (record.phone && draft.phoneChecked !== record.phone)
     problems.phone = words.checkPhone;
-  if (record.phone && record.smsReminders === null)
+  if (record.phone && textsAwaited)
+    problems.texts = words.waitForTexts;
+  else if (record.phone && record.smsReminders === null)
     problems.texts = words.askTexts;
   if (!clinic || "problem" in day || problems.phone || problems.texts)
     return { ok: false, problems };
-  return { ok: true, body: { patientId: record.id, servicePointId: clinic.id, date: day.day, clinic: clinic.name } };
+  return { ok: true, body: { patientId: record.id, servicePointId: clinic.id, date: day.day, clinic: clinic.name, texts: record.phone !== null && record.smsReminders === true } };
 }
 
 // ---------------------------------------------------------------------------

@@ -15,7 +15,7 @@ import { visitsKey } from "@/hooks/use-patients";
 import { useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER } from "@/lib/api/repeat-safe";
+import { IDEMPOTENCY_HEADER, putAnswer } from "@/lib/api/repeat-safe";
 import { keptRecordOf } from "@/lib/patients";
 import { en } from "@/strings/en";
 
@@ -71,8 +71,7 @@ function Booking({ appointment, date, onOpenKept }: { appointment: Appointment; 
     const answer = await unwrap(api.POST("/appointments/{id}/check-in", { params: { path: { id: body.id } }, body: {}, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
     // A read of the list begun before the check-in would mark the row booked again, so it is stopped first. The row takes
     // the answer at once, and the list is then read again: one read while the answer was awaited may know more than it.
-    await queryClient.cancelQueries({ queryKey: appointmentsKey(date), exact: true });
-    queryClient.setQueryData<Appointment[]>(appointmentsKey(date), list => list?.map(listed => (listed.id === body.id ? { ...listed, status: answer.appointment.status, encounterId: answer.encounterId } : listed)));
+    await putAnswer<Appointment[]>(queryClient, key, appointmentsKey(date), list => list?.map(listed => (listed.id === body.id ? { ...listed, status: answer.appointment.status, encounterId: answer.encounterId } : listed)));
     void queryClient.invalidateQueries({ queryKey: appointmentsKey(date), exact: true });
     // Someone now waits at triage, and the patient has a visit open.
     void queryClient.invalidateQueries({ queryKey: servicePointsKey });

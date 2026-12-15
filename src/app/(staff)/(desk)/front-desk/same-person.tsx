@@ -13,7 +13,7 @@ import { patientKey, SEARCH_MAX_LENGTH, SEARCH_MIN_LENGTH, searchesKey, usePatie
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER, unwrapReplayed } from "@/lib/api/repeat-safe";
+import { IDEMPOTENCY_HEADER, madeHere, putAnswer, unwrapReplayed } from "@/lib/api/repeat-safe";
 import { chosenFacilityId } from "@/lib/facility";
 import { dropDraft, keepDraft, keptDraft } from "@/lib/kept-drafts";
 import { type FoundPatient, fullName, type PatientRecord } from "@/lib/patients";
@@ -31,9 +31,13 @@ type RecordRef = Marked["kept"];
  * The searches on screen say at once which record a record marked leads to, or that it leads to none now, while they
  * are asked again: a row read before the answer would open the record it led to before.
  */
-async function rowsSay(queryClient: QueryClient, id: string, sameAs: FoundPatient["sameAs"]) {
+async function rowsSay(queryClient: QueryClient, key: string, id: string, sameAs: FoundPatient["sameAs"]) {
+  // Only at the facility the action was made at, as with any answer (`putAnswer`).
+  if (!madeHere(key))
+    return;
   await queryClient.cancelQueries({ queryKey: searchesKey });
-  queryClient.setQueriesData<FoundPatient[]>({ queryKey: searchesKey }, rows => rows?.map(row => (row.id === id ? { ...row, sameAs } : row)));
+  if (madeHere(key))
+    queryClient.setQueriesData<FoundPatient[]>({ queryKey: searchesKey }, rows => rows?.map(row => (row.id === id ? { ...row, sameAs } : row)));
 }
 
 interface Marking {
@@ -76,9 +80,8 @@ export function SamePerson({ record, chosen: first, onMarked, onBack }: {
     // before the answer would bring it back unmarked: it is stopped first. An answer given again, from the first time the
     // key was sent, may be older than a read made since: it is not put in.
     if (!replayed) {
-      await queryClient.cancelQueries({ queryKey: patientKey(marked.marked.id), exact: true });
-      queryClient.setQueryData<PatientRecord>(patientKey(marked.marked.id), known => known && { ...known, sameAs: marked.kept });
-      await rowsSay(queryClient, marked.marked.id, marked.kept);
+      await putAnswer<PatientRecord>(queryClient, key, patientKey(marked.marked.id), known => known && { ...known, sameAs: marked.kept });
+      await rowsSay(queryClient, key, marked.marked.id, marked.kept);
     }
     void queryClient.invalidateQueries({ queryKey: patientKey(marked.marked.id), exact: true });
     void queryClient.invalidateQueries({ queryKey: searchesKey });
@@ -241,9 +244,8 @@ export function useUndoSame(markedId: string) {
     // does (marked again elsewhere). A read of it begun before the answer would bring the mark back, so it is stopped
     // first. One given again may be older than a read made since: it is not kept.
     if (!replayed) {
-      await queryClient.cancelQueries({ queryKey: patientKey(record.id), exact: true });
-      queryClient.setQueryData(patientKey(record.id), record);
-      await rowsSay(queryClient, record.id, record.sameAs);
+      await putAnswer<PatientRecord>(queryClient, key, patientKey(record.id), record);
+      await rowsSay(queryClient, key, record.id, record.sameAs);
     }
     void queryClient.invalidateQueries({ queryKey: patientKey(record.id), exact: true });
     void queryClient.invalidateQueries({ queryKey: searchesKey });

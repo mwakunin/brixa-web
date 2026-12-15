@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Consultation } from "@/lib/consultation";
 
+import { chooseFacility, workIn } from "@/lib/facility";
+
 import { changeConsultation, readConsultation } from "./use-consultation";
 import { endLapsed, mayShow, readAnswered, readBegins, readStart } from "./use-openings";
 
@@ -46,7 +48,7 @@ describe("the consultation read", () => {
 
     const again = readConsultation(queryClient, "e-c1", sends(
       async () => {
-        changeConsultation(queryClient, "e-c1", known => ({ ...known }));
+        changeConsultation(queryClient, "e-c1", known => ({ ...known }), null);
         return readOf(null);
       },
       async () => {
@@ -62,7 +64,7 @@ describe("the consultation read", () => {
     const { cache, queryClient } = cached();
     const read = readConsultation(queryClient, "e-c1", sends(
       async () => {
-        changeConsultation(queryClient, "e-c1", known => ({ ...known }));
+        changeConsultation(queryClient, "e-c1", known => ({ ...known }), null);
         // Meanwhile a read of another of the patient's visits says the doctor has no opening: then they open the record again.
         readAnswered(queryClient, { ...readOf(null, "p-c2"), encounter: { id: "e-c2", status: "open" } } as Consultation, readBegins());
         return readOf(open, "p-c2");
@@ -73,7 +75,24 @@ describe("the consultation read", () => {
     expect(mayShow(cache.read, new Date(), readStart(cache.read))).toBe(true);
 
     const begun = readStart(cache.read);
-    changeConsultation(queryClient, "e-c1", known => ({ ...known }));
+    changeConsultation(queryClient, "e-c1", known => ({ ...known }), null);
     expect([readStart(cache.read), mayShow(cache.read, new Date(), readStart(cache.read))]).toEqual([begun, true]);
+  });
+
+  it("takes no answer to a write made at a facility the tab has left since, and takes them again once it is back", async () => {
+    workIn("f-main");
+    try {
+      const { cache, queryClient } = cached();
+      cache.read = await readConsultation(queryClient, "e-c1", sends(async () => readOf(open)));
+      workIn("f-west");
+      changeConsultation(queryClient, "e-c1", known => ({ ...known, breakGlass: null }), "f-main");
+      expect(cache.read.breakGlass).toEqual(open);
+      workIn("f-main");
+      changeConsultation(queryClient, "e-c1", known => ({ ...known, breakGlass: null }), "f-main");
+      expect(cache.read.breakGlass).toBeNull();
+    }
+    finally {
+      chooseFacility(null);
+    }
   });
 });

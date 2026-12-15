@@ -106,7 +106,7 @@ export function useNoteDraft({ encounterId, saved, start, draft }: {
           pendingCreates.delete(encounterId);
           const made = note;
           savedNow.current = made;
-          changeConsultation(queryClient, encounterId, known => withNote(known, made));
+          changeConsultation(queryClient, encounterId, known => withNote(known, made), facility);
         }
         // A replacement still awaiting its answer goes first, as it was sent; then the words typed now, if they differ.
         for (let round = 0; round < 2; round++) {
@@ -127,7 +127,7 @@ export function useNoteDraft({ encounterId, saved, start, draft }: {
           pendingReplacements.delete(id);
           const replaced = note;
           savedNow.current = replaced;
-          changeConsultation(queryClient, encounterId, known => withNote(known, replaced));
+          changeConsultation(queryClient, encounterId, known => withNote(known, replaced), facility);
         }
         setStatus({ kind: "saved", at: note.updatedAt });
         return { note, saved: true };

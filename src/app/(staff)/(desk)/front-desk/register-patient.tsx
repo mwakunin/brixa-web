@@ -10,7 +10,7 @@ import { patientKey } from "@/hooks/use-patients";
 import { useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { ApiError, failureText, unwrap } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER, type WriteState } from "@/lib/api/repeat-safe";
+import { IDEMPOTENCY_HEADER, putAnswer, type WriteState } from "@/lib/api/repeat-safe";
 import { businessDate } from "@/lib/dates";
 import { type FoundPatient, fullName, type PatientRecord } from "@/lib/patients";
 import {
@@ -143,7 +143,7 @@ export function RegisterPatient({ draft, onDraft, onBack, onRegistered, onOpen }
     const record = await unwrap(api.POST("/patients", { body: body.request, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
     // The answer is the whole record, shown at once as the patient's panel opens; that opening then reads it
     // again, as every opening of a record is read and recorded, with their visits.
-    queryClient.setQueryData(patientKey(record.id), record);
+    await putAnswer<PatientRecord>(queryClient, key, patientKey(record.id), record);
     return { record, then: body.then };
   });
   const { state } = register;

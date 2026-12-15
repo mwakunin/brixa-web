@@ -10,10 +10,11 @@ import { patientKey, searchesKey } from "@/hooks/use-patients";
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { ApiError, failureText } from "@/lib/api/refusal";
-import { ANSWER_WAIT_MS, IDEMPOTENCY_HEADER, unwrapReplayed, type WriteState } from "@/lib/api/repeat-safe";
+import { ANSWER_WAIT_MS, IDEMPOTENCY_HEADER, putAnswer, unwrapReplayed, type WriteState } from "@/lib/api/repeat-safe";
 import {
   addedContact,
   afterProgress,
+  asksWhyNoId,
   changesAnything,
   type ContactDraft,
   contactEdited,
@@ -29,7 +30,6 @@ import {
   type DetailsProblems,
   edited,
   emptyContact,
-  formHoldsDocument,
   type IdDraft,
   idEdited,
   type IdentifierType,
@@ -178,10 +178,8 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
         throw error instanceof ApiError ? new CorrectionRefused(error, which, progress) : error;
       }
       answered = true;
-      if (!answer.replayed) {
-        await queryClient.cancelQueries({ queryKey: patientKey(id), exact: true });
-        queryClient.setQueryData(patientKey(id), answer.data);
-      }
+      if (!answer.replayed)
+        await putAnswer<PatientRecord>(queryClient, key, patientKey(id), answer.data);
       return answer.data;
     }
 
@@ -192,17 +190,23 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
         now = await step("details", () => api.PATCH("/patients/{id}", { params: { path: { id } }, body: details, headers: headers("details"), signal: AbortSignal.timeout(ANSWER_WAIT_MS) }));
         progress.details = now;
       }
-      for (const { at, id: identifierId, body: idChange } of change.ids) {
+      const correctId = async ({ at, id: identifierId, body: idChange }: Correction["ids"][number]) => {
         const answer = await step({ identifier: at }, () => api.PATCH("/patients/{id}/identifiers/{identifierId}", { params: { path: { id, identifierId } }, body: idChange, headers: headers(`identifier.${at}`), signal: AbortSignal.timeout(ANSWER_WAIT_MS) }));
         const saved = answer.identifiers.find(known => known.id === identifierId);
         if (saved)
           progress.identifiers.push({ at, identifier: saved });
         now = answer;
-      }
+      };
+      // A document corrected to another kind of number goes last: by then the new number, or another corrected to a
+      // document, is on file, as the API needs.
+      for (const one of change.ids.filter(one => !one.demotes))
+        await correctId(one);
       if (newId) {
         now = await step("newId", () => api.POST("/patients/{id}/identifiers", { params: { path: { id } }, body: newId, headers: headers("id"), signal: AbortSignal.timeout(ANSWER_WAIT_MS) }));
         progress.idAdded = true;
       }
+      for (const one of change.ids.filter(one => one.demotes))
+        await correctId(one);
       for (const { at, id: contactId, body: contact } of change.contacts) {
         const answer = await step({ contact: at }, () => api.PATCH("/patients/{id}/contacts/{contactId}", { params: { path: { id, contactId } }, body: contact, headers: headers(`contact.${at}`), signal: AbortSignal.timeout(ANSWER_WAIT_MS) }));
         const saved = answer.contacts.find(known => known.id === contactId);
@@ -220,7 +224,7 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
     }
     finally {
       // A name or number saved shows in the searches on screen, though a later request was refused.
-      if (progress.details || progress.idAdded)
+      if (progress.details || progress.idAdded || progress.identifiers.length > 0)
         void queryClient.invalidateQueries({ queryKey: searchesKey });
       if (answered)
         void queryClient.invalidateQueries({ queryKey: patientKey(id), exact: true });
@@ -458,7 +462,7 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
                 )}
             {/* A document added says why there was none: the reason is asked only without one, and is put right, never taken
                 off. The only document corrected to another kind of number asks for it. */}
-            {!formHoldsDocument(form, addingId ? { type: form.newIdType } : null) && (
+            {asksWhyNoId(form) && (
               <div role="group" aria-label={words.whyNoId} aria-describedby={problems.noId ? noIdProblem : undefined} className="flex flex-wrap gap-2 pt-1">
                 {NO_ID_REASONS.map(reason => (
                   <button

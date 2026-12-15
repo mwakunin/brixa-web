@@ -14,7 +14,7 @@ import { visitsKey } from "@/hooks/use-patients";
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER, unwrapReplayed, waitingIn } from "@/lib/api/repeat-safe";
+import { IDEMPOTENCY_HEADER, putAnswer, unwrapReplayed, waitingIn } from "@/lib/api/repeat-safe";
 import { businessDate } from "@/lib/dates";
 import { dropDraft, keepDraft, keptDraft } from "@/lib/kept-drafts";
 import { cameWords, choicesFor, type How, type Left, type LeaveBody, leaveBody, NOTE_MAX, OPENED_REASONS, type OpenedPick, whereWords } from "@/lib/left-unseen";
@@ -81,10 +81,8 @@ export function LeaveVisit({ patientId, name, visit, readFailure, onReadAgain, o
     // the answer would bring them back as they were: it is stopped first. An answer given again, from the first time the
     // key was sent, may be older than a read made since: it is not put in, and the visits are only read again.
     const known = async (replayed: boolean, change: (visit: Visit) => Visit) => {
-      if (!replayed) {
-        await queryClient.cancelQueries({ queryKey: visitsKey(patientId), exact: true });
-        queryClient.setQueryData<Visit[]>(visitsKey(patientId), visits => visits?.map(one => (one.id === body.visit.id ? change(one) : one)));
-      }
+      if (!replayed)
+        await putAnswer<Visit[]>(queryClient, key, visitsKey(patientId), visits => visits?.map(one => (one.id === body.visit.id ? change(one) : one)));
       void queryClient.invalidateQueries({ queryKey: visitsKey(patientId), exact: true });
     };
     let done: LeaveDone;

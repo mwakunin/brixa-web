@@ -8,12 +8,13 @@ import { ReasonChoice } from "@/components/reason-choice";
 import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { useBusinessDate } from "@/hooks/use-business-date";
 import { appointmentsKey, useServicePoints } from "@/hooks/use-desk";
 import { patientAppointmentsKey, patientKey, usePatientAppointments } from "@/hooks/use-patients";
-import { hasAction, useRepeatSafe } from "@/hooks/use-repeat-safe";
+import { hasAction, useAwaited, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER, unwrapReplayed, waitingIn } from "@/lib/api/repeat-safe";
+import { IDEMPOTENCY_HEADER, madeHere, putAnswer, unwrapReplayed, waitingIn } from "@/lib/api/repeat-safe";
 import {
   type Appointment,
   type AppointmentDone,
@@ -33,12 +34,13 @@ import {
   dayBounds,
   type DayPick,
   EMPTY_BOOKING,
+  heldPick,
   NO_DAY,
   NOTE_MAX,
   standing,
   WHENS,
 } from "@/lib/appointments";
-import { businessDate, printedWeekday } from "@/lib/dates";
+import { printedWeekday } from "@/lib/dates";
 import { dropDraft, keepDraft, keptDraft } from "@/lib/kept-drafts";
 import { type PatientRecord } from "@/lib/patients";
 import { printedPhone } from "@/lib/phone";
@@ -60,9 +62,6 @@ const draftName = (patientId: string) => `appointments:${patientId}`;
 const bookAction = (patientId: string) => `book:${patientId}`;
 const textsAction = (patientId: string) => `texts:${patientId}`;
 const changeAction = (appointmentId: string) => `appointment:${appointmentId}`;
-
-/** What a booking sends: with whether a reminder text goes, for its Done. */
-type Booking = BookBody & { texts: boolean };
 
 /**
  * Whether the patient's appointments have a write waiting for its answer,
@@ -148,7 +147,7 @@ function BookAppointment({ record, saved, draft, onDraft, onChange, onDone, onBa
   onCorrect: () => void;
 }) {
   const queryClient = useQueryClient();
-  const today = businessDate();
+  const today = useBusinessDate();
   const points = useServicePoints();
   const clinics = points.data ? bookableClinics(points.data) : null;
   const id = useId();
@@ -158,7 +157,7 @@ function BookAppointment({ record, saved, draft, onDraft, onChange, onDone, onBa
   // Each press that finds something to put right shows the first of it.
   const [tries, setTries] = useState(0);
 
-  const book = useRepeatSafe<Booking, AppointmentDone>(bookAction(record.id), async ({ key, body }, signal) => {
+  const book = useRepeatSafe<BookBody, AppointmentDone>(bookAction(record.id), async ({ key, body }, signal) => {
     const booked = await unwrap(api.POST("/appointments", { body: { patientId: body.patientId, servicePointId: body.servicePointId, date: body.date }, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
     // The patient's list and that day's bookings, the desk's own for today, are read again when next shown.
     void queryClient.invalidateQueries({ queryKey: patientAppointmentsKey(body.patientId), exact: true });
@@ -168,6 +167,8 @@ function BookAppointment({ record, saved, draft, onDraft, onChange, onDone, onBa
   const { state } = book;
   const waiting = waitingIn(state);
   const held = waiting !== null;
+  // An answer about texts not saved yet is waited for: the Done says the one saved.
+  const textsAwaited = useAwaited(textsAction(record.id));
 
   // An answer that came while the clerk was away is shown once they are back, as one that comes now is. The form kept goes.
   useEffect(() => {
@@ -196,14 +197,14 @@ function BookAppointment({ record, saved, draft, onDraft, onChange, onDone, onBa
       await book.press(waiting.body);
       return;
     }
-    const built = bookBody(draft, record, clinics ?? [], today);
+    const built = bookBody(draft, record, clinics ?? [], today, textsAwaited);
     if (!built.ok) {
       setProblems(built.problems);
       setTries(count => count + 1);
       return;
     }
     setProblems({});
-    await book.press({ ...built.body, texts: record.phone !== null && record.smsReminders === true });
+    await book.press(built.body);
   }
 
   const clinic = clinics?.find(known => known.id === draft.clinicId);
@@ -248,7 +249,7 @@ function BookAppointment({ record, saved, draft, onDraft, onChange, onDone, onBa
                     : <p role="status" className="text-muted-foreground">{words.clinicsChecking}</p>}
                 <ChoiceProblem id={`${id}-clinic`} text={problems.clinic} />
               </fieldset>
-              <DayChoice legend={words.when} pick={draft.pick} today={today} problem={problems.day} held={held} onChange={pick => change({ pick }, "day")} />
+              <DayChoice legend={words.when} pick={draft.pick} sent={waiting?.body.date ?? null} today={today} problem={problems.day} onChange={pick => change({ pick }, "day")} />
               {record.phone
                 ? (
                     <fieldset disabled={held} className="flex min-w-0 flex-col">
@@ -343,17 +344,24 @@ function BookedList({ patientId, given, today, held, onChange }: {
   );
 }
 
-/** When: a day in one press, or Another day, typed or chosen from the calendar. The day chosen is said in words. */
-function DayChoice({ legend, pick, today, problem, held, onChange }: {
+/**
+ * When: a day in one press, or Another day, typed or chosen from the
+ * calendar. The day chosen is said in words. Held for its answer (`sent`),
+ * it shows the day sent, though midnight has moved the day chosen on since.
+ */
+function DayChoice({ legend, pick: chosen, sent, today, problem, onChange }: {
   legend: string;
   pick: DayPick;
+  sent: string | null;
   today: string;
   problem: string | undefined;
-  held: boolean;
   onChange: (pick: DayPick) => void;
 }) {
   const id = useId();
+  const held = sent !== null;
+  const pick = sent === null ? chosen : heldPick(chosen, sent, today);
   const day = chosenDay(pick, today);
+  const said = sent ?? ("day" in day ? day.day : null);
   const bounds = dayBounds(today);
   const typed = pick.when === "another";
   return (
@@ -375,7 +383,7 @@ function DayChoice({ legend, pick, today, problem, held, onChange }: {
       {typed && (
         <TextField type="date" label={words.day} min={bounds.min} max={bounds.max} value={pick.day} problem={problem} onChange={event => onChange({ ...pick, day: event.target.value })} className="w-64" />
       )}
-      {"day" in day && <p aria-live="polite" className="text-lg font-semibold">{printedWeekday(day.day, today)}</p>}
+      {said !== null && <p aria-live="polite" className="text-lg font-semibold">{printedWeekday(said, today)}</p>}
       {!typed && <ChoiceProblem id={`${id}-problem`} text={problem} />}
     </fieldset>
   );
@@ -397,14 +405,13 @@ function TextsAnswer({ record, problem, held, onAnswered }: {
   const texts = useRepeatSafe<{ patientId: string; wanted: boolean }, boolean>(textsAction(record.id), async ({ key, body }, signal) => {
     const { data, replayed } = await unwrapReplayed(api.PUT("/patients/{id}/sms-reminders", { params: { path: { id: body.patientId } }, body: { wanted: body.wanted }, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
     // The record takes the answer. One given again, from the first time the key was sent, may be older than a read made
-    // since: the record is read again instead.
-    if (replayed) {
-      void queryClient.invalidateQueries({ queryKey: patientKey(body.patientId), exact: true });
-    }
-    else {
-      await queryClient.cancelQueries({ queryKey: patientKey(body.patientId), exact: true });
-      queryClient.setQueryData<PatientRecord>(patientKey(body.patientId), known => known && { ...known, smsReminders: data.smsReminders });
-    }
+    // since: the record is read again instead, before the answer stands, so the Yes or No it shows meanwhile is never
+    // taken for the one saved. A read with no answer leaves the answer awaited too: Try again sends the same key, answered
+    // the same way, and reads again. An answer at a facility the tab has left reads nothing here.
+    if (!replayed)
+      await putAnswer<PatientRecord>(queryClient, key, patientKey(body.patientId), known => known && { ...known, smsReminders: data.smsReminders });
+    else if (madeHere(key))
+      await queryClient.fetchQuery({ queryKey: patientKey(body.patientId), queryFn: () => unwrap(api.GET("/patients/{id}", { params: { path: { id: body.patientId } }, signal })), staleTime: 0 });
     return data.smsReminders;
   });
   const { state } = texts;
@@ -465,7 +472,7 @@ function ChangeAppointment({ patientId, draft, onDraft, onDone, onBack }: {
   onBack: () => void;
 }) {
   const queryClient = useQueryClient();
-  const today = businessDate();
+  const today = useBusinessDate();
   const id = useId();
   const work = useRef<HTMLDivElement>(null);
   const main = useRef<HTMLButtonElement>(null);
@@ -484,7 +491,7 @@ function ChangeAppointment({ patientId, draft, onDraft, onDone, onBack }: {
     void queryClient.invalidateQueries({ queryKey: patientAppointmentsKey(patientId), exact: true });
     void queryClient.invalidateQueries({ queryKey: appointmentsKey(body.appointment.date), exact: true });
     void queryClient.invalidateQueries({ queryKey: appointmentsKey(changed.date), exact: true });
-    return body.how === "move" ? { how: "moved", clinic, date: changed.date } : { how: "cancelled", clinic, date: body.appointment.date };
+    return body.how === "move" ? { how: "moved", clinic, date: changed.date } : { how: "cancelled", clinic, date: changed.date };
   });
   const { state } = change;
   const waiting = waitingIn(state);
@@ -568,9 +575,9 @@ function ChangeAppointment({ patientId, draft, onDraft, onDone, onBack }: {
           <DayChoice
             legend={words.moveTo}
             pick={draft.pick}
+            sent={waiting?.body.how === "move" ? waiting.body.date : null}
             today={today}
             problem={problems.day}
-            held={held}
             onChange={(pick) => {
               onDraft({ ...draft, pick });
               setProblems({});

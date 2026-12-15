@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { PatientRecord } from "./patients";
 
 import { ApiError } from "./api/refusal";
-import { addedContact, afterProgress, changesAnything, contactEdited, contactKept, correction, type CorrectionForm, CorrectionRefused, detailsDraft, detailsProblem, edited, emptyContact, idEdited, idKept, openedForm, refusedAt, shownForm, sinceOpened } from "./correct-details";
+import { addedContact, afterProgress, asksWhyNoId, changesAnything, contactEdited, contactKept, correction, type CorrectionForm, CorrectionRefused, detailsDraft, detailsProblem, edited, emptyContact, idEdited, idKept, openedForm, refusedAt, shownForm, sinceOpened } from "./correct-details";
 
 const today = "2026-12-14";
 
@@ -107,10 +107,10 @@ describe("what changed", () => {
 
     expect(correction(two, { ...typed, ids: [{ ...typed.ids[0], value: " 31204568 " }, typed.ids[1]] }, today)).toEqual({
       ok: true,
-      correction: { details: null, ids: [{ at: 0, id: "i-1", body: { value: "31204568" } }], newId: null, contacts: [], newContacts: [] },
+      correction: { details: null, ids: [{ at: 0, id: "i-1", body: { value: "31204568" }, demotes: false }], newId: null, contacts: [], newContacts: [] },
       changed: ["the National ID on file"],
     });
-    expect(changesAnything({ details: null, ids: [{ at: 0, id: "i-1", body: { value: "31204568" } }], newId: null, contacts: [], newContacts: [] })).toBe(true);
+    expect(changesAnything({ details: null, ids: [{ at: 0, id: "i-1", body: { value: "31204568" }, demotes: false }], newId: null, contacts: [], newContacts: [] })).toBe(true);
     expect(correction(two, { ...typed, ids: [{ ...typed.ids[0], type: "passport" }, { ...typed.ids[1], type: "other", value: "SHA-56" }] }, today)).toMatchObject({
       ok: true,
       correction: { details: null, ids: [{ at: 0, id: "i-1", body: { type: "passport" } }, { at: 1, id: "i-2", body: { type: "other", value: "SHA-56" } }] },
@@ -131,6 +131,29 @@ describe("what changed", () => {
     });
     // A passport added at the same time is a document still.
     expect(correction(record, { ...toSha, newIdType: "passport", newIdNumber: "A123" }, today)).toMatchObject({ ok: true, correction: { details: null } });
+  });
+
+  it("asks why there is none while the number being added is empty, as the press does, and not once a document's is typed", () => {
+    const toSha = { ...draft, ids: [{ ...draft.ids[0], type: "sha_number" as const }] };
+
+    expect([asksWhyNoId(draft), asksWhyNoId(toSha), asksWhyNoId({ ...toSha, newIdNumber: " " })]).toEqual([false, true, true]);
+    expect([asksWhyNoId({ ...toSha, newIdNumber: "31204999" }), asksWhyNoId({ ...toSha, newIdType: "sha_number", newIdNumber: "SHA-9" })]).toEqual([false, true]);
+  });
+
+  it("sends a document corrected to another kind of number after the new number and the other corrections: another is on file by then", () => {
+    const sha = { id: "i-2", type: "sha_number" as const, value: "SHA-55", addedAt: "2026-03-03T06:00:00.000Z" };
+    const two = detailsDraft({ ...record, identifiers: [...record.identifiers, sha] });
+    const swapped = { ...two, ids: [{ ...two.ids[0], type: "sha_number" as const }, { ...two.ids[1], type: "passport" as const, value: "A55" }] };
+
+    expect(correction({ ...record, identifiers: [...record.identifiers, sha] }, swapped, today)).toMatchObject({
+      ok: true,
+      correction: { details: null, ids: [{ at: 0, demotes: true }, { at: 1, demotes: false }] },
+    });
+    expect(correction(record, { ...draft, ids: [{ ...draft.ids[0], type: "sha_number" }], newIdType: "passport", newIdNumber: "A123" }, today)).toMatchObject({
+      ok: true,
+      correction: { ids: [{ at: 0, demotes: true }], newId: { type: "passport", value: "A123" } },
+    });
+    expect(correction(record, { ...draft, ids: [{ ...draft.ids[0], type: "passport" }] }, today)).toMatchObject({ ok: true, correction: { ids: [{ at: 0, demotes: false }] } });
   });
 
   it("is a next of kin's changed fields, cleared ones as null, and someone added", () => {
@@ -269,6 +292,30 @@ describe("a correction made at another desk while the form is open", () => {
     expect(shownForm(typed, shown).ids).toEqual([{ id: "i-1", type: "passport", value: "A31204568" }]);
     expect(correction(there, shownForm(typed, shown), today)).toMatchObject({ ok: true, correction: { ids: [{ at: 0, body: { value: "A31204568" } }] } });
     expect(shownForm(idKept(typed, "i-1"), shown).ids).toEqual(shown.ids);
+  });
+
+  it("shows an ID number added since it opened after those it showed, and counts it as a document", () => {
+    // The passport a press added before a next of kin was refused, or one added at another desk.
+    const passport = { id: "i-3", type: "passport" as const, value: "A123", addedAt: "2026-12-14T06:00:00.000Z" };
+    const now = { ...record, identifiers: [...record.identifiers, passport] };
+    const shown = shownForm(opened, detailsDraft(now));
+
+    expect(shown.ids).toEqual([{ id: "i-1", type: "national_id", value: "31204567" }, { id: "i-3", type: "passport", value: "A123" }]);
+    const toSha = idEdited(opened, shown, 0, { type: "sha_number" });
+    expect(correction(now, shownForm(toSha, detailsDraft(now)), today)).toMatchObject({ ok: true, correction: { details: null, ids: [{ at: 0, body: { type: "sha_number" } }] } });
+  });
+
+  it("keeps a change to an ID number added since it opened, each row where it was, the rest as the record is now", () => {
+    const passport = { id: "i-3", type: "passport" as const, value: "A123", addedAt: "2026-12-14T06:00:00.000Z" };
+    const birth = { id: "i-4", type: "birth_certificate" as const, value: "B1", addedAt: "2026-12-14T06:00:00.000Z" };
+    const now = { ...record, identifiers: [...record.identifiers, passport, birth] };
+    const typed = idEdited(opened, shownForm(opened, detailsDraft(now)), 2, { value: "B2" });
+    const shown = shownForm(typed, detailsDraft(now));
+
+    expect(shown.ids.map(one => one.value)).toEqual(["31204567", "A123", "B2"]);
+    expect(correction(now, shown, today)).toMatchObject({ ok: true, correction: { ids: [{ at: 2, id: "i-4", body: { value: "B2" } }] } });
+    const later = { ...now, identifiers: [record.identifiers[0], { ...passport, value: "A124" }, birth] };
+    expect(shownForm(typed, detailsDraft(later)).ids.map(one => one.value)).toEqual(["31204567", "A124", "B2"]);
   });
 
   it("keeps someone being added, and a number being added, as typed", () => {

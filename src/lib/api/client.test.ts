@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chooseFacility, type MyFacility, settle } from "@/lib/facility";
 
 import { FACILITY_HEADER, facilityHeader } from "./client";
-import { IDEMPOTENCY_HEADER, toSend } from "./repeat-safe";
+import { IDEMPOTENCY_HEADER, madeHere, toSend } from "./repeat-safe";
 
 const main: MyFacility = { id: "f-main", name: "Sample Hospital", status: "active", membershipId: "m-main", roles: ["records_clerk"], standingIn: [] };
 const westside: MyFacility = { id: "f-west", name: "Sample Hospital, Westside", status: "active", membershipId: "m-west", roles: ["records_clerk", "cashier"], standingIn: [] };
@@ -58,6 +58,17 @@ describe("the facility a request names", () => {
 
       expect(await facilityNamed(keyed(key))).toBe("f-main");
       expect(await facilityNamed(keyed(`${key}.contact-1`))).toBe("f-main");
+    });
+
+    it("lets its answer into what the screens have read only while the tab is still at that facility", () => {
+      chooseFacility("f-main");
+      const { key } = toSend(null, {}, "f-main");
+
+      expect([madeHere(key), madeHere(`${key}.details`)]).toEqual([true, true]);
+      chooseFacility("f-west");
+      expect([madeHere(key), madeHere(`${key}.details`)]).toEqual([false, false]);
+      chooseFacility("f-main");
+      expect(madeHere(key)).toBe(true);
     });
 
     it("is the one this tab shows for a key made at no facility, or not made here", async () => {

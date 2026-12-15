@@ -451,6 +451,7 @@ export const en = {
     dayOutOfRange: "Choose a day from today to a year ahead.",
     checkPhone: "Check the phone number with the patient first.",
     askTexts: "Ask whether the patient wants reminder texts first.",
+    waitForTexts: "The answer about texts is not saved yet: wait for it, or try it again.",
     press: (day: string, clinic: string) => `Book ${day}, ${clinic}`,
     pressNone: "Book the appointment",
     booking: "Booking…",

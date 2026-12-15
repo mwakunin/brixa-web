@@ -1,7 +1,11 @@
-import { describe, expect, it } from "vitest";
+import type { QueryClient } from "@tanstack/react-query";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { chooseFacility } from "@/lib/facility";
 
 import { ApiError, EmptyAnswer, refusalOf } from "./refusal";
-import { ActionStore, inTurn, noAnswer, sentIn, settle, toSend, waitingIn } from "./repeat-safe";
+import { ActionStore, inTurn, noAnswer, putAnswer, sentIn, settle, toSend, waitingIn } from "./repeat-safe";
 
 const visit: { patientId: string; kind: "opd" | "emergency" } = { patientId: "p-1", kind: "opd" };
 
@@ -291,5 +295,52 @@ describe("writes to one record, in turn", () => {
     await Promise.resolve();
 
     expect(runs.size).toBe(0);
+  });
+});
+
+describe("an answer put into what the screens have read", () => {
+  /** A query client holding reads by key, which records the reads it stops. */
+  function cached() {
+    const reads = new Map<string, unknown>([["p-1", { name: "read" }]]);
+    const stopped: string[] = [];
+    const queryClient = {
+      cancelQueries: async ({ queryKey }: { queryKey: string[] }) => void stopped.push(queryKey[0]),
+      setQueryData: (queryKey: string[], update: (known: unknown) => unknown) => void reads.set(queryKey[0], update(reads.get(queryKey[0]))),
+    } as unknown as QueryClient;
+    return { reads, stopped, queryClient };
+  }
+
+  afterEach(() => chooseFacility(null));
+
+  it("goes in at once, a read of it begun before stopped first, while the tab is at the facility its action was made at", async () => {
+    chooseFacility("f-main");
+    const { key } = toSend(null, visit, "f-main");
+    const { reads, stopped, queryClient } = cached();
+
+    await putAnswer(queryClient, key, ["p-1"], () => ({ name: "answered" }));
+
+    expect([reads.get("p-1"), stopped]).toEqual([{ name: "answered" }, ["p-1"]]);
+  });
+
+  it("goes nowhere once the tab has moved to another facility, and stops none of its reads there", async () => {
+    chooseFacility("f-main");
+    const { key } = toSend(null, visit, "f-main");
+    const { reads, stopped, queryClient } = cached();
+    chooseFacility("f-west");
+
+    await putAnswer(queryClient, key, ["p-1"], () => ({ name: "answered" }));
+
+    expect([reads.get("p-1"), stopped]).toEqual([{ name: "read" }, []]);
+  });
+
+  it("goes nowhere when the tab moves while the read before it is being stopped", async () => {
+    chooseFacility("f-main");
+    const { key } = toSend(null, visit, "f-main");
+    const { reads, queryClient } = cached();
+    queryClient.cancelQueries = async () => chooseFacility("f-west");
+
+    await putAnswer(queryClient, key, ["p-1"], () => ({ name: "answered" }));
+
+    expect(reads.get("p-1")).toEqual({ name: "read" });
   });
 });

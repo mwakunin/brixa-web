@@ -17,6 +17,7 @@ import { type Gone, goneAction, GoneFoot, useMarkGone } from "@/components/patie
 import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { useBusinessDate } from "@/hooks/use-business-date";
 import { changeConsultation, consultationKey, useConsultation, useIcdCodes } from "@/hooks/use-consultation";
 import { useDebounced } from "@/hooks/use-debounced";
 import { useLabTests, usePriceList } from "@/hooks/use-desk";
@@ -52,7 +53,7 @@ import {
   testStatus,
   vitalsShown,
 } from "@/lib/consultation";
-import { businessDate, clockTime, printedWeekday } from "@/lib/dates";
+import { clockTime, printedWeekday } from "@/lib/dates";
 import { formatKes } from "@/lib/money";
 import { datesWords, glassProblem, glassReason, openWords, withheld } from "@/lib/private-records";
 import { NO_REASON } from "@/lib/reasons";
@@ -165,7 +166,7 @@ function Consult({ entry, clinic, details, consultation, onReadAgain, draft, set
   // Asking whether the patient has gone; asked already, and waiting for its answer, when shown again.
   const [asking, setAsking] = useState(() => hasAction(goneAction(encounterId, entry.entryId)));
   const askedOnce = useRef(asking);
-  const today = businessDate();
+  const today = useBusinessDate();
   const complaint = consultation.complaint?.text ?? null;
   const { progress } = draft;
   const mine = myDraft(consultation.notes, facility.membershipId);
@@ -336,8 +337,14 @@ function Consult({ entry, clinic, details, consultation, onReadAgain, draft, set
       // Words typed are the API's to weigh: kept, they may say the patient was seen, and the mark is refused. Not saved,
       // the gone foot says why, and nothing is marked. The note as it started from the complaint is not the doctor's.
       const typed = mine ? !sameNote(note, draftFrom(mine, null)) : !sameNote(note, start) && hasWords(note);
-      if (typed && !progress.signed && (await saving.flush()) === null)
-        return;
+      if (typed && !progress.signed) {
+        // Held while it is saved, as the main button holds the panel: what it saves, and the mark, stay as pressed.
+        setDraft(known => ({ ...known, pressing: true }));
+        const saved = await saving.flush();
+        setDraft(known => ({ ...known, pressing: false }));
+        if (saved === null)
+          return;
+      }
     }
     const ended = await gone.press({ encounterId });
     // Said from here too: the queue read since may drop the patient as the answer comes, and this panel with them.
@@ -492,7 +499,7 @@ function Consult({ entry, clinic, details, consultation, onReadAgain, draft, set
     const { target } = body;
     const ended = await cancel.press(body);
     if (ended.kind === "done") {
-      changeConsultation(queryClient, encounterId, known => withCancelled(known, ended.result));
+      changeConsultation(queryClient, encounterId, known => withCancelled(known, ended.result), facility.id);
       setDraft(known => ({ ...known, cancel: null, progress: afterCancelled(known.progress, target) }));
       setCancelledNow(cancelledWords(target));
     }
@@ -562,9 +569,9 @@ function Consult({ entry, clinic, details, consultation, onReadAgain, draft, set
         { send, draft, shown: consultation.results, prescription, review, entryId: entry.entryId, keepsNote: hasWords(note) || mine !== null, noteToSign },
         { save: async () => (await saving.flush()) !== null, read: step(read), order: step(order), procedures: step(procedures), record: step(record), prescribe: step(prescribe), book: step(book), sign: step(sign), finish: step(finish) },
         {
-          placed: placed => changeConsultation(queryClient, encounterId, known => withOrder(known, placed)),
-          recorded: (answered, itemId) => changeConsultation(queryClient, encounterId, known => withRecorded(known, answered, itemId)),
-          signed: signed => changeConsultation(queryClient, encounterId, known => withSigned(known, signed)),
+          placed: placed => changeConsultation(queryClient, encounterId, known => withOrder(known, placed), facility.id),
+          recorded: (answered, itemId) => changeConsultation(queryClient, encounterId, known => withRecorded(known, answered, itemId), facility.id),
+          signed: signed => changeConsultation(queryClient, encounterId, known => withSigned(known, signed), facility.id),
           draftNote: () => myDraft(queryClient.getQueryData<Consultation>(consultationKey(encounterId))?.notes ?? [], facility.membershipId),
         },
         setDraft,
@@ -626,7 +633,8 @@ function Consult({ entry, clinic, details, consultation, onReadAgain, draft, set
   );
   const notePart = <NoteSection name={name} note={note} saving={saving.status} signedNow={progress.signed} held={held} signed={consultation.notes.filter(written => written.status === "signed" && written.kind === "consultation" && !written.enteredInError)} onChange={changeNote} />;
   // Keyed, so what is typed in their search boxes stays as the first result out moves them.
-  const diagnosesPart = <Diagnoses key="diagnoses" encounterId={encounterId} diagnoses={consultation.diagnoses} held={goneWaiting} />;
+  // Held from the moment the patient is marked as gone, the note saved first included.
+  const diagnosesPart = <Diagnoses key="diagnoses" encounterId={encounterId} diagnoses={consultation.diagnoses} held={goneWaiting || (asking && running)} />;
   const testsPart = (
     <Tests
       key="tests"
@@ -883,6 +891,7 @@ function Consult({ entry, clinic, details, consultation, onReadAgain, draft, set
                 onPress={() => void pressGone()}
                 onBack={() => setAsking(false)}
                 mainRef={main}
+                preparing={running}
                 first={saving.status.kind === "unsaved" ? { title: words.noteNotSaved, why: saving.status.why } : null}
               />
             )
@@ -1016,6 +1025,7 @@ function NotePart({ label, value, disabled, onChange }: { label: string; value: 
  */
 function Diagnoses({ encounterId, diagnoses, held }: { encounterId: string; diagnoses: Diagnosis[]; held: boolean }) {
   const queryClient = useQueryClient();
+  const { facility } = useWorking();
   const [find, setFind] = useState("");
   const typed = useDebounced(find, 300);
   const codes = useIcdCodes(typed);
@@ -1038,7 +1048,7 @@ function Diagnoses({ encounterId, diagnoses, held }: { encounterId: string; diag
   const mainRowGone = mainFor !== null && !standing.some(diagnosis => diagnosis.id === mainFor);
 
   /** Shows a diagnosis as the API answered. */
-  const put = (change: (known: Consultation) => Consultation) => changeConsultation(queryClient, encounterId, change);
+  const put = (change: (known: Consultation) => Consultation) => changeConsultation(queryClient, encounterId, change, facility.id);
 
   async function makeMain(diagnosisId: string) {
     const ended = await principal.press({ diagnosisId });

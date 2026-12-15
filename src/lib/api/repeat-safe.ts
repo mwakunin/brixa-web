@@ -9,6 +9,10 @@
  * could repeat a write that did go through. Once any answer arrives, done or
  * refused, the action is over, and the next press makes a new key.
  */
+import type { QueryClient, QueryKey, Updater } from "@tanstack/react-query";
+
+import { stillAt } from "@/lib/facility";
+
 import { ApiError, EmptyAnswer, unwrap } from "./refusal";
 
 export const IDEMPOTENCY_HEADER = "Idempotency-Key";
@@ -57,6 +61,31 @@ export function toSend<Body>(waiting: Action<Body> | null, body: Body, facility:
 /** The facility the action was made at, for a request under its key, or a step's (`<key>.<step>`); null if none. */
 export function keyFacility(key: string): string | null {
   return madeAt.get(key.split(".")[0]) ?? null;
+}
+
+/**
+ * Whether the answer to a request under `key` may go into what the screens
+ * have read: only while this tab still works at the facility its action was
+ * made at (`stillAt`). One that comes after the tab has moved is the other
+ * facility's, kept with the action for its screen there.
+ */
+export function madeHere(key: string): boolean {
+  return stillAt(keyFacility(key));
+}
+
+/**
+ * Puts the answer to the action under `key` into the read `queryKey` at
+ * once, a read of it begun before the answer stopped first so it does not
+ * bring back what was there. Only while the tab still works at the facility
+ * the action was made at (`madeHere`): one that comes after it has moved is
+ * put into nothing read at the other, nor stops a read there.
+ */
+export async function putAnswer<Data>(queryClient: QueryClient, key: string, queryKey: QueryKey, update: Updater<Data | undefined, Data | undefined>): Promise<void> {
+  if (!madeHere(key))
+    return;
+  await queryClient.cancelQueries({ queryKey, exact: true });
+  if (madeHere(key))
+    queryClient.setQueryData<Data>(queryKey, update);
 }
 
 /**

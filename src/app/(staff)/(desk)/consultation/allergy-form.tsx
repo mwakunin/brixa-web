@@ -9,6 +9,7 @@ import type { paths } from "@/lib/api/schema";
 import type { Allergy } from "@/lib/consultation";
 import type { AllergyDraft } from "@/lib/triage";
 
+import { useWorking } from "@/components/facility-gate";
 import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -51,6 +52,7 @@ export function AllergyForm({ patientId, encounterId, allergy, onChange, onDone,
   first: string | null;
 }) {
   const queryClient = useQueryClient();
+  const { facility } = useWorking();
   const { allergen, category, reaction, severity } = allergy;
   const [problem, setProblem] = useState<string | undefined>();
   const record = useRepeatSafe<AllergyBody, Allergy>(`allergy:${patientId}`, async ({ key, body }, signal) =>
@@ -70,7 +72,7 @@ export function AllergyForm({ patientId, encounterId, allergy, onChange, onDone,
     if (ended.kind !== "done")
       return;
     const allergy = ended.result;
-    changeConsultation(queryClient, encounterId, known => withAllergy(known, allergy));
+    changeConsultation(queryClient, encounterId, known => withAllergy(known, allergy), facility.id);
     void queryClient.invalidateQueries({ queryKey: allergiesKey(patientId) });
     onDone();
   }

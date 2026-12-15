@@ -15,7 +15,7 @@ import { usePatient, usePatientVisits, visitsKey } from "@/hooks/use-patients";
 import { hasAction, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER } from "@/lib/api/repeat-safe";
+import { IDEMPOTENCY_HEADER, putAnswer } from "@/lib/api/repeat-safe";
 import { type AppointmentDone, doneTitle } from "@/lib/appointments";
 import { mayReadAccount } from "@/lib/cashier";
 import { businessDate, clockTime } from "@/lib/dates";
@@ -45,6 +45,9 @@ export interface Arrival {
   registeredAs: string;
   then: Start["kind"] | null;
 }
+
+/** Where the patient's correction goes back to, when not the record: kept while the correction is. */
+const correctReturns = (patientId: string) => `correct-returns:${patientId}`;
 
 /** What starting the visit led to, in the words the Done message uses. */
 function startedText(name: string, visit: Visit): string {
@@ -125,8 +128,9 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
     setTestsDraft(emptyWalkIn);
     setMode("record");
   }, []);
-  // Where a correction goes back to: the appointments when the phone number was corrected from them.
-  const [afterCorrect, setAfterCorrect] = useState<"record" | "appointments">("record");
+  // Where a correction goes back to: the appointments when the phone number was corrected from them. Kept with the
+  // correction's form, so a correction found again on coming back to the patient goes back there too.
+  const [afterCorrect, setAfterCorrect] = useState<"record" | "appointments">(() => keptDraft<"appointments">(correctReturns(id)) ?? "record");
   // What a correction saved, for the Done message.
   const [saved, setSaved] = useState<string[] | null>(null);
   const corrected = useCallback((done: Corrected) => {
@@ -169,6 +173,7 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
     setLeft(null);
     setBooked(null);
     setAfterCorrect("record");
+    dropDraft(correctReturns(id));
     setSamePersonWith(other);
     setMode(next);
   }
@@ -177,6 +182,7 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
   function correctFromAppointments() {
     setSaved(null);
     setAfterCorrect("appointments");
+    keepDraft(correctReturns(id), "appointments");
     setMode("correct");
   }
 
@@ -184,9 +190,8 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
     const opened = await unwrap(api.POST("/encounters", { body, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
     // Kept even when the list was never read: an outside request goes on this visit rather than opening another.
     // A read of the visits begun before it opened would not have it, so it is stopped first.
-    await queryClient.cancelQueries({ queryKey: visitsKey(body.patientId), exact: true });
     // A visit already known by its id is kept as known: a replayed answer may be older than it.
-    queryClient.setQueryData<Visit[]>(visitsKey(body.patientId), known => (known?.some(visit => visit.id === opened.id) ? known : [opened, ...(known ?? [])]));
+    await putAnswer<Visit[]>(queryClient, key, visitsKey(body.patientId), known => (known?.some(visit => visit.id === opened.id) ? known : [opened, ...(known ?? [])]));
     void queryClient.invalidateQueries({ queryKey: servicePointsKey });
     return opened;
   });
