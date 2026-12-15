@@ -4,7 +4,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 
 import type { CancelSent, CancelTarget } from "@/lib/cancel-order";
-import type { ConsultDraft, Finished, FinishSent, OrderBody } from "@/lib/consult-press";
+import type { ReviewDraft } from "@/lib/appointments";
+import type { Booked, ConsultDraft, Finished, FinishSent, OrderBody, ReviewBody } from "@/lib/consult-press";
 import type { Consultation, Diagnosis, MedicineProblems, Note, NoteDraft, Order, Orderable, PrescriptionBody, Result } from "@/lib/consultation";
 import type { Grant } from "@/lib/private-records";
 import type { ReasonProblem } from "@/lib/reasons";
@@ -26,6 +27,7 @@ import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { apiNow } from "@/lib/api/clock";
 import { IDEMPOTENCY_HEADER, READY, sentIn, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
+import { reviewDay } from "@/lib/appointments";
 import { afterCancelled, cancellableTest, cancelledIn, cancelledWords, cancelOver, cancelProblem, cancelReason, sameTarget, takenByLab } from "@/lib/cancel-order";
 import { withCancelled, withDiagnosis, withMain, withNewDiagnosis, withOrder, withRecorded, withSigned } from "@/lib/consult-answers";
 import { finishShown, pressConsult, readShown, sentAgain, type SentTo, type Step } from "@/lib/consult-press";
@@ -50,7 +52,7 @@ import {
   testStatus,
   vitalsShown,
 } from "@/lib/consultation";
-import { businessDate, clockTime } from "@/lib/dates";
+import { businessDate, clockTime, printedWeekday } from "@/lib/dates";
 import { formatKes } from "@/lib/money";
 import { datesWords, glassProblem, glassReason, openWords, withheld } from "@/lib/private-records";
 import { NO_REASON } from "@/lib/reasons";
@@ -65,6 +67,7 @@ import { EarlierVisits } from "./earlier-visits";
 import { Prescription } from "./prescription";
 import { GlassFoot, PrivateRecords } from "./private-records";
 import { type Checking, Results } from "./results";
+import { ReviewIn } from "./review";
 
 const words = en.consultation;
 
@@ -74,6 +77,8 @@ export interface Sent {
   name: string;
   kind: SentTo;
   prescription: string | null;
+  /** The review booked: its day, and the clinic. */
+  review: { date: string; clinic: string } | null;
   /** Whether they come back with a result, though nothing on the screen was still to come. */
   comesBack: boolean;
   savedAt: string;
@@ -101,8 +106,10 @@ function NameLine({ name, details }: { name: string; details: string }) {
  * A patient called in who does not come is marked as having left from the
  * foot ("Patient has gone"), after one more call (board 12c).
  */
-export function PatientPanel({ entry, draft, setDraft, onSent, onGone }: {
+export function PatientPanel({ entry, clinic, draft, setDraft, onSent, onGone }: {
   entry: QueueEntry;
+  /** The clinic the patient is seen in, where a review is booked. */
+  clinic: { id: string; name: string };
   draft: ConsultDraft;
   setDraft: (update: (known: ConsultDraft) => ConsultDraft) => void;
   onSent: (sent: Sent) => void;
@@ -127,7 +134,7 @@ export function PatientPanel({ entry, draft, setDraft, onSent, onGone }: {
       </Shell>
     );
   }
-  return <Consult entry={entry} details={details} consultation={consultation.data} onReadAgain={consultation.refetch} draft={draft} setDraft={setDraft} onSent={onSent} onGone={onGone} />;
+  return <Consult entry={entry} clinic={clinic} details={details} consultation={consultation.data} onReadAgain={consultation.refetch} draft={draft} setDraft={setDraft} onSent={onSent} onGone={onGone} />;
 }
 
 /** The problem a step met, beside the main button: none, no answer yet (Try again), or a refusal in the API's words. */
@@ -138,8 +145,9 @@ function stepProblem(states: WriteState<unknown, unknown>[]): WriteState<unknown
 /** One repeat-safe write, as the press sends it. */
 const step = <Body, Done>(action: { state: WriteState<Body, Done>; press: (body: Body) => Promise<WriteState<Body, Done>> }): Step<Body, Done> => ({ waiting: waitingIn(action.state)?.body ?? null, press: action.press });
 
-function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, onSent, onGone }: {
+function Consult({ entry, clinic, details, consultation, onReadAgain, draft, setDraft, onSent, onGone }: {
   entry: QueueEntry;
+  clinic: { id: string; name: string };
   details: string;
   consultation: Consultation;
   /** Reads the consultation again (audited), for results that have come since. */
@@ -205,7 +213,9 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
     unwrap(api.POST("/queue-entries/{id}/finish", { params: { path: { id: body.entryId } }, body: body.comeBack === null ? {} : { comeBackWithResults: body.comeBack }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
   const read = useRepeatSafe<{ resultId: string }, unknown>(`read:${encounterId}`, async ({ key, body }, signal) =>
     unwrap(api.POST("/lab-results/{id}/reviewed", { params: { path: { id: body.resultId } }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
-  const steps = [readShown(read.state), order.state, procedures.state, record.state, prescribe.state, sign.state, finishShown(finish.state)] as WriteState<unknown, unknown>[];
+  const book = useRepeatSafe<ReviewBody, Booked>(`book-review:${encounterId}`, async ({ key, body }, signal) =>
+    unwrap(api.POST("/appointments", { body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
+  const steps = [readShown(read.state), order.state, procedures.state, record.state, prescribe.state, book.state, sign.state, finishShown(finish.state)] as WriteState<unknown, unknown>[];
   const sending = running || steps.some(state => state.kind === "sending");
   // While a step waits for its answer, what it sent is held as sent: the note, the tests and the medicines cannot change.
   // So while the patient is marked as gone: what was typed meanwhile would be lost with the visit.
@@ -269,12 +279,18 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
     progress.recorded > 0 ? words.doneSteps.recorded(progress.recorded) : null,
     progress.toRecord.length > 0 ? words.doneSteps.toRecord : null,
     progress.prescribed ? (progress.prescribed.number ? words.doneSteps.prescribedAs(progress.prescribed.number) : words.doneSteps.prescribed) : null,
+    progress.booked ? words.doneSteps.booked(printedWeekday(progress.booked, today)) : null,
     progress.signed ? words.doneSteps.signed : null,
   ].filter(done => done !== null);
 
   // A refused prescription shows at its medicines whichever panel pressed: the refusal may have come while the doctor was
   // with another patient, before this panel was shown again (the first state), or after (a later one).
   const [medicineProblems, setMedicineProblems] = useState<MedicineProblems>(() => refusedMedicineFields(prescribe.state, draft.medicines));
+  // The review's day to put right, once pressed, and each press that points to it.
+  const [reviewProblem, setReviewProblem] = useState<string | null>(null);
+  const [reviewPointed, setReviewPointed] = useState(0);
+  const reviewDate = useRef<HTMLInputElement>(null);
+  const foot = useRef<HTMLDivElement>(null);
   const [needsReason, setNeedsReason] = useState<ReadonlySet<string>>(() => new Set(allergicCodes(prescribe.state)));
   const [answered, setAnswered] = useState(prescribe.state);
   if (prescribe.state !== answered) {
@@ -381,6 +397,11 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
       showFirstProblem(work.current);
   }, [glassPointed]);
 
+  useEffect(() => {
+    if (reviewPointed > 0)
+      showFirstProblem(foot.current);
+  }, [reviewPointed]);
+
   // What must be put right on a medicine is brought into view, and the keyboard taken to its field, as at triage.
   useEffect(() => {
     if (Object.keys(medicineProblems).length === 0)
@@ -389,6 +410,11 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
     first?.scrollIntoView({ block: "center" });
     first?.parentElement?.querySelector<HTMLElement>("input, select, button")?.focus({ preventScroll: true });
   }, [medicineProblems]);
+
+  function changeReview(review: ReviewDraft) {
+    setDraft(known => ({ ...known, review }));
+    setReviewProblem(null);
+  }
 
   function changeNote(update: Partial<NoteDraft>) {
     setDraft(known => ({ ...known, note: { ...(known.note ?? note), ...update } }));
@@ -501,22 +527,40 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
     // A medicine the patient is allergic to asks for a reason before it is sent again.
     const lines = draft.medicines.map(line => (needsReason.has(line.drug.code) && line.allergyOverride === null ? { ...line, allergyOverride: "" } : line));
     let prescription: PrescriptionBody | null = null;
+    let problems = false;
     if (lines.length > 0) {
       const waiting = waitingIn(prescribe.state);
       const result = waiting ? { ok: true as const, body: waiting.body } : prescriptionBody(lines);
-      if (!result.ok) {
+      if (result.ok)
+        prescription = result.body;
+      else
         setMedicineProblems(result.problems);
+      problems = !result.ok;
+    }
+    // The review as it was sent while that waits for its answer, else as typed: cleared once booked. A day half typed is
+    // not taken for none.
+    let review: ReviewBody | null = waitingIn(book.state)?.body ?? null;
+    if (!review) {
+      const found = reviewDate.current?.validity.badInput ? { problem: en.appointments.typeDay } : reviewDay(draft.review, today);
+      if ("problem" in found) {
+        setReviewProblem(found.problem);
+        // A medicine to put right is pointed to first.
+        if (!problems)
+          setReviewPointed(times => times + 1);
         return;
       }
-      prescription = result.body;
+      if (found.day)
+        review = { patientId: entry.patient.id, servicePointId: clinic.id, date: found.day };
     }
+    if (problems)
+      return;
     setToRead(null);
     setDraft(known => ({ ...known, pressing: true }));
     let sent = false;
     try {
       const ended = await pressConsult(
-        { send, draft, shown: consultation.results, prescription, entryId: entry.entryId, keepsNote: hasWords(note) || mine !== null, noteToSign },
-        { save: async () => (await saving.flush()) !== null, read: step(read), order: step(order), procedures: step(procedures), record: step(record), prescribe: step(prescribe), sign: step(sign), finish: step(finish) },
+        { send, draft, shown: consultation.results, prescription, review, entryId: entry.entryId, keepsNote: hasWords(note) || mine !== null, noteToSign },
+        { save: async () => (await saving.flush()) !== null, read: step(read), order: step(order), procedures: step(procedures), record: step(record), prescribe: step(prescribe), book: step(book), sign: step(sign), finish: step(finish) },
         {
           placed: placed => changeConsultation(queryClient, encounterId, known => withOrder(known, placed)),
           recorded: (answered, itemId) => changeConsultation(queryClient, encounterId, known => withRecorded(known, answered, itemId)),
@@ -536,6 +580,7 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
           name,
           kind: ended.to,
           prescription: ended.prescription,
+          review: ended.review ? { date: ended.review, clinic: clinic.name } : null,
           comesBack: ended.comesBack && (ended.to === "pharmacy" || ended.to === "finish"),
           savedAt: clockTime(ended.finished.finished.endedAt ? new Date(ended.finished.finished.endedAt) : apiNow()),
         });
@@ -565,6 +610,10 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
   const unanswered = waitingIn(finish.state)?.body.to;
   const said = unanswered ? sentAgain(unanswered) : send;
   const label = sendLabel(said, name);
+  // The review the press books: as it was sent while that waits for its answer, else the day typed.
+  const waitingReview = waitingIn(book.state)?.body ?? null;
+  const reviewAsked = reviewDay(draft.review, today);
+  const reviewing = waitingReview !== null || ("day" in reviewAsked && reviewAsked.day !== null);
   const mainLabel = sending ? words.sending : problem?.kind === "no_answer" ? words.tryAgain(label) : label;
   const triaged = consultation.complaint ?? consultation.vitals.find(vital => !vital.enteredInError) ?? null;
   const prescriptions = consultation.orders.filter(written => written.prescription !== null);
@@ -747,11 +796,12 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
               <p>{words.howPrescription}</p>
               <p>{words.howCancelCharge}</p>
               <p>{words.howCancelWhen}</p>
+              <p>{words.howReview}</p>
             </div>
           </details>
         </div>
       </div>
-      <div className={cn("flex-none flex-col gap-2 border-t border-border bg-card px-6 py-3.5 shadow-[0_-6px_16px_rgba(15,23,42,0.06)]", earlier ? "hidden" : "flex")}>
+      <div ref={foot} className={cn("flex-none flex-col gap-2 border-t border-border bg-card px-6 py-3.5 shadow-[0_-6px_16px_rgba(15,23,42,0.06)]", earlier ? "hidden" : "flex")}>
         {glassing
           ? (
               <GlassFoot
@@ -873,6 +923,19 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
                     {words.results.noNeed(name)}
                   </label>
                 )}
+                {progress.booked
+                  ? <p className="flex min-h-11 items-center font-semibold">{words.review.booked(printedWeekday(progress.booked, today), clinic.name)}</p>
+                  : (
+                      <ReviewIn
+                        review={waitingReview ? { by: "date", typed: waitingReview.date } : draft.review}
+                        today={today}
+                        clinic={clinic.name}
+                        held={held}
+                        problem={reviewProblem}
+                        dateRef={reviewDate}
+                        onChange={changeReview}
+                      />
+                    )}
                 <div className="flex flex-wrap gap-3">
                   <Button ref={main} className="flex-[1_1_300px]" disabled={sending} onClick={() => void press()}>{mainLabel}</Button>
                   {!prescriptionOpen && (
@@ -886,6 +949,7 @@ function Consult({ entry, details, consultation, onReadAgain, draft, setDraft, o
                     said.kind === "lab" ? words.underLab(name) : said.kind === "pharmacy" ? words.underPharmacy : said.kind === "to_lab" ? words.underToLab(name) : said.kind === "wait" ? words.results.underWait(name) : words.underFinish,
                     consultation.results.length > 0 ? words.results.underRead : null,
                     draft.procedures.length > 0 ? words.underProcedures(draft.procedures.length) : null,
+                    reviewing ? words.review.under : null,
                   ].filter(Boolean).join(" ")}
                 </p>
               </>

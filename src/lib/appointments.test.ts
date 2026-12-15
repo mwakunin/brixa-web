@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type Appointment, appointmentLine, bookableClinics, bookBody, type BookDraft, changeable, changeBody, type ChangeDraft, chosenDay, dayBounds, doneTitle, EMPTY_BOOKING, NO_DAY, NOTE_MAX, standing } from "./appointments";
+import { type Appointment, appointmentLine, bookableClinics, bookBody, type BookDraft, changeable, changeBody, type ChangeDraft, chosenDay, dayBounds, doneTitle, EMPTY_BOOKING, NO_DAY, NOTE_MAX, reviewBounds, reviewDay, reviewFields, standing } from "./appointments";
 import { NO_REASON } from "./reasons";
 
 const today = "2026-12-15";
@@ -164,5 +164,41 @@ describe("the record's Done", () => {
     expect(doneTitle({ how: "booked", clinic: "General OPD", date: "2026-12-22", texts: true }, today)).toBe("Booked at General OPD for Tuesday 22 December.");
     expect(doneTitle({ how: "moved", clinic: "Dental clinic", date: "2027-01-04" }, today)).toBe("Moved: Dental clinic, now on Monday 4 January 2027.");
     expect(doneTitle({ how: "cancelled", clinic: "General OPD", date: "2026-12-22" }, today)).toBe("Cancelled: General OPD on Tuesday 22 December.");
+  });
+});
+
+describe("the review the doctor asks for", () => {
+  it("asks for none, as it starts, or with both fields emptied", () => {
+    expect(reviewDay(null, today)).toEqual({ day: null });
+    expect(reviewDay({ by: "days", typed: " " }, today)).toEqual({ day: null });
+    expect(reviewDay({ by: "date", typed: "" }, today)).toEqual({ day: null });
+  });
+
+  it("counts the days from today, from 1 to a year", () => {
+    expect(reviewDay({ by: "days", typed: "7" }, today)).toEqual({ day: "2026-12-22" });
+    expect(reviewDay({ by: "days", typed: " 1 " }, today)).toEqual({ day: "2026-12-16" });
+    expect(reviewDay({ by: "days", typed: "365" }, today)).toEqual({ day: "2027-12-15" });
+    for (const typed of ["0", "366", "1.5", "-3", "a week", "7d"])
+      expect(reviewDay({ by: "days", typed }, today)).toEqual({ problem: "Type the days as a whole number, from 1 to 365." });
+  });
+
+  it("takes a day from tomorrow to a year ahead", () => {
+    expect(reviewDay({ by: "date", typed: "2026-12-16" }, today)).toEqual({ day: "2026-12-16" });
+    expect(reviewDay({ by: "date", typed: "2027-12-15" }, today)).toEqual({ day: "2027-12-15" });
+    for (const typed of [today, "2026-12-01", "2027-12-16"])
+      expect(reviewDay({ by: "date", typed }, today)).toEqual({ problem: "Choose a day from tomorrow to a year ahead." });
+    expect(reviewDay({ by: "date", typed: "2026-02-30" }, today)).toEqual({ problem: "Type the day, or choose it from the calendar." });
+  });
+
+  it("shows the field typed as typed, and the other the same day once there is one", () => {
+    expect(reviewFields(null, today)).toEqual({ days: "", date: "" });
+    expect(reviewFields({ by: "days", typed: "14" }, today)).toEqual({ days: "14", date: "2026-12-29" });
+    expect(reviewFields({ by: "days", typed: "0" }, today)).toEqual({ days: "0", date: "" });
+    expect(reviewFields({ by: "date", typed: "2027-01-04" }, today)).toEqual({ days: "20", date: "2027-01-04" });
+    expect(reviewFields({ by: "date", typed: today }, today)).toEqual({ days: "", date: today });
+  });
+
+  it("offers the days from tomorrow to a year ahead on the calendar", () => {
+    expect(reviewBounds(today)).toEqual({ min: "2026-12-16", max: "2027-12-15" });
   });
 });

@@ -2,7 +2,7 @@ import type { paths } from "@/lib/api/schema";
 import type { PatientRecord } from "@/lib/patients";
 import type { ReasonPick, ReasonProblem } from "@/lib/reasons";
 
-import { addDays, printedWeekday } from "@/lib/dates";
+import { addDays, daysFrom, printedWeekday } from "@/lib/dates";
 import { reasonLine, reasonProblem } from "@/lib/reasons";
 import { en } from "@/strings/en";
 
@@ -206,4 +206,49 @@ export function doneTitle(done: AppointmentDone, today: string): string {
   if (done.how === "booked")
     return words.booked(done.clinic, day);
   return done.how === "moved" ? words.moved(done.clinic, day) : words.cancelled(done.clinic, day);
+}
+
+// ---------------------------------------------------------------------------
+// The review the doctor books (board 5)
+// ---------------------------------------------------------------------------
+
+/**
+ * A review asked for at the consultation: in a number of days, or on a day
+ * chosen, at the clinic the patient is seen in, booked by the doctor's one
+ * button. What was typed last is meant, and the other field shows the same
+ * day. Null, as it starts, asks for none.
+ */
+export type ReviewDraft = { by: "days" | "date"; typed: string } | null;
+
+/** The review's day, `YYYY-MM-DD`; null with none asked for; or what must be put right. */
+export function reviewDay(review: ReviewDraft, today: string): { day: string | null } | { problem: string } {
+  const typed = review?.typed.trim() ?? "";
+  if (review === null || typed === "")
+    return { day: null };
+  if (review.by === "days") {
+    if (!/^\d+$/.test(typed) || Number(typed) < 1 || Number(typed) > BOOK_AHEAD_DAYS)
+      return { problem: en.consultation.review.daysProblem };
+    return { day: addDays(today, Number(typed)) };
+  }
+  if (!isDay(typed))
+    return { problem: words.typeDay };
+  if (typed <= today || typed > addDays(today, BOOK_AHEAD_DAYS))
+    return { problem: en.consultation.review.dayProblem };
+  return { day: typed };
+}
+
+/** What each field shows: the one typed as it was typed, and the other the same day, once there is one. */
+export function reviewFields(review: ReviewDraft, today: string): { days: string; date: string } {
+  if (review === null)
+    return { days: "", date: "" };
+  const found = reviewDay(review, today);
+  const day = "day" in found ? found.day : null;
+  return review.by === "days"
+    ? { days: review.typed, date: day ?? "" }
+    : { days: day ? String(daysFrom(today, day)) : "", date: review.typed };
+}
+
+/** The bounds of the review's date field: from tomorrow to a year ahead. */
+export function reviewBounds(today: string): { min: string; max: string } {
+  return { min: addDays(today, 1), max: addDays(today, BOOK_AHEAD_DAYS) };
 }

@@ -2546,7 +2546,7 @@ const triageFlow: Flow = {
 
 const consultationFlow: Flow = {
   name: "consultation",
-  about: "the doctor chooses their clinic, sees what triage found, has the note saved as a draft as it is typed, records and confirms a diagnosis, keeps a lost main change's Try again when its diagnosis is ruled out elsewhere, orders a test through a lost answer and sends the patient to the lab, then records a dressing through a lost answer and prescribes for a second patient and sends them to the pharmacy",
+  about: "the doctor chooses their clinic, sees what triage found, has the note saved as a draft as it is typed, records and confirms a diagnosis, keeps a lost main change's Try again when its diagnosis is ruled out elsewhere, orders a test through a lost answer and sends the patient to the lab, then records a dressing through a lost answer, prescribes for a second patient, books their review, refused once for a day the front desk booked, and sends them to the pharmacy",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -2557,8 +2557,21 @@ const consultationFlow: Flow = {
     const first = `Halima ${familyName}`;
     const second = `Kito ${familyName}`;
     const clinic = "General OPD";
+    let clinicId = "";
     let facilityId = "";
     const visits: string[] = [];
+    const patients: string[] = [];
+    // Nairobi's today, and days counted from it, said as the screens say them.
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi" }).format(new Date());
+    const ahead = (days: number) => {
+      const [y, m, d] = today.split("-").map(Number);
+      return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+    };
+    const said = (date: string) => {
+      const at = new Date(`${date}T00:00:00Z`);
+      const words = `${at.toLocaleDateString("en-GB", { timeZone: "UTC", weekday: "long" })} ${at.toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "long" })}`;
+      return date.slice(0, 4) === today.slice(0, 4) ? words : `${words} ${date.slice(0, 4)}`;
+    };
     const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
     // The doctor's own reads and writes go with the page's session.
     const consultationOf = async (visitId: string) => (await context.request.get(`${API_URL}/encounters/${visitId}/consultation`, { headers: as() })).json() as Promise<{
@@ -2587,14 +2600,15 @@ const consultationFlow: Flow = {
       for (const [givenName, sex] of [["Halima", "female"], ["Kito", "male"]] as const) {
         const registered = await clerk.post(`${API_URL}/patients`, { headers: as(), data: { givenName, familyName, sex, dateOfBirth: "1991-07-02", noPhoneReason: "no_phone", noIdReason: "not_carried" } });
         expect("registering the patient", registered.status(), 201);
-        const opened = await clerk.post(`${API_URL}/encounters`, { headers: as(), data: { patientId: (await registered.json() as { id: string }).id, kind: "opd" } });
+        patients.push((await registered.json() as { id: string }).id);
+        const opened = await clerk.post(`${API_URL}/encounters`, { headers: as(), data: { patientId: patients.at(-1), kind: "opd" } });
         expect("opening the visit", opened.status(), 201);
         visits.push((await opened.json() as { id: string }).id);
       }
       await apiSignIn(nurse, seeded("triage"), SEED_PASSWORD);
       const { servicePoints } = await (await nurse.get(`${API_URL}/service-points`, { headers: as() })).json() as { servicePoints: { id: string; name: string; kind: string }[] };
       const triagePoint = servicePoints.find(point => point.kind === "triage")?.id ?? "";
-      const clinicId = servicePoints.find(point => point.name === clinic)?.id ?? "";
+      clinicId = servicePoints.find(point => point.name === clinic)?.id ?? "";
       const { entries } = await (await nurse.get(`${API_URL}/service-points/${triagePoint}/queue`, { headers: as() })).json() as { entries: { entryId: string; encounterId: string }[] };
       for (const [index, visitId] of visits.entries()) {
         const entryId = entries.find(entry => entry.encounterId === visitId)?.entryId ?? "";
@@ -2775,7 +2789,7 @@ const consultationFlow: Flow = {
       expect("the note, left unsigned for the results", notes.map(note => note.status), ["draft"]);
     });
 
-    await step("a procedure is found with the tests, a prescription asks for what is missing at each field, then the procedure is recorded as done through a lost answer, the note signed, the medicine prescribed, and the patient sent to the pharmacy", async () => {
+    await step("a procedure is found with the tests, a prescription and a review ask for what is missing at each field, then the procedure is recorded as done through a lost answer, the medicine prescribed, the review refused for a day the front desk booked, then booked for another, the note signed, and the patient sent to the pharmacy", async () => {
       await page.getByRole("region", { name: `Waiting for ${clinic}` }).getByRole("button", { name: new RegExp(`^${second}`) }).click();
       await heading(page).filter({ hasText: second }).waitFor();
       await page.getByLabel("Tests and procedures", { exact: true }).fill("dressing");
@@ -2798,8 +2812,14 @@ const consultationFlow: Flow = {
       page.off("request", listen);
       expect("medicine searches sent", searched.filter(q => q !== "amoxicillin"), ["paracetamol 500 tablet"]);
       const send = page.getByRole("button", { name: `Sign the note, prescribe and send ${second} to the pharmacy` });
+      // Empty, as it starts: it books no review. Ten years is too far ahead, and is asked again with the medicine.
+      const reviewDays = page.getByLabel("Review in", { exact: true });
+      const reviewDate = page.getByLabel("or on", { exact: true });
+      expect("the review, as it starts", [await reviewDays.inputValue(), await reviewDate.inputValue()], ["", ""]);
+      await page.getByText(`at ${clinic}`, { exact: true }).waitFor();
+      await reviewDays.fill("3650");
       await send.click();
-      for (const problem of ["Give the dose as a number, such as 1 or 2.5.", "Choose how often."])
+      for (const problem of ["Give the dose as a number, such as 1 or 2.5.", "Choose how often.", "Type the days as a whole number, from 1 to 365."])
         await page.getByText(problem, { exact: true }).waitFor();
       // As the cashier's desk writes a thousand: never prescribed as 1.
       for (const typed of ["1,000", "    1,000"]) {
@@ -2813,6 +2833,12 @@ const consultationFlow: Flow = {
       await page.getByText("Give the days, from 1 to 365.", { exact: true }).waitFor();
       await page.getByLabel("Tablets each time").fill("2");
       await page.getByLabel("For days").fill("3");
+      // The front desk books the patient at this clinic in a week, as the doctor types the review for then.
+      const fromDesk = await clerk.post(`${API_URL}/appointments`, { headers: as(), data: { patientId: patients[1], servicePointId: clinicId, date: ahead(7) } });
+      expect("the front desk's booking", fromDesk.status(), 201);
+      await reviewDays.fill("7");
+      await page.getByText(`${said(ahead(7))}, at ${clinic}`, { exact: true }).waitFor();
+      expect("the date field, showing the same day", await reviewDate.inputValue(), ahead(7));
       let answerLost = false;
       const doneCall = (url: URL) => /^\/order-items\/[\w-]+\/done$/.test(url.pathname);
       await page.route(doneCall, async (route) => {
@@ -2828,16 +2854,34 @@ const consultationFlow: Flow = {
       await send.click();
       await page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
       await page.getByRole("button", { name: `Try again: sign the note, prescribe and send ${second} to the pharmacy` }).click();
-      await page.getByRole("status").filter({ hasText: `${second} is on the way to the pharmacy.` }).filter({ hasText: /Prescription RX-/ }).waitFor();
+      // Booked before the note is signed: refused, the press stops with what it did, and the note still open.
+      await page.getByRole("alert").filter({ hasText: `${second} was not sent on` }).filter({ hasText: "The patient is already booked at this clinic that day" }).filter({ hasText: /The prescription is written: RX-/ }).waitFor();
       await page.unroute(doneCall);
+      expect("the note, after the refused booking", (await consultationOf(visits[1]!)).notes.map(note => note.status), ["draft"]);
+      await reviewDate.fill(ahead(8));
+      await page.getByText(`${said(ahead(8))}, at ${clinic}`, { exact: true }).waitFor();
+      expect("the days field, showing the same day", await reviewDays.inputValue(), "8");
+      await page.getByText("The review is booked too.").waitFor();
+      await page.getByRole("button", { name: `Sign the note and send ${second} to the pharmacy` }).click();
+      await page.getByRole("status").filter({ hasText: `${second} is on the way to the pharmacy.` }).filter({ hasText: /Prescription RX-/ }).filter({ hasText: `Review booked for ${said(ahead(8))}, at ${clinic}.` }).waitFor();
       expect("one key for the procedure, sent twice", [doneKeys.length, doneKeys[0] !== "" && doneKeys[0] === doneKeys[1]], [2, true]);
       const { notes, orders } = await consultationOf(visits[1]!);
       expect("the note, signed", notes.map(note => note.status), ["signed"]);
       expect("the procedure, recorded as done once", orders.filter(order => !order.prescription).flatMap(order => order.items.map(item => [item.name, item.status])), [["Wound dressing", "done"]]);
       expect("the prescription", orders.filter(order => order.prescription).flatMap(order => order.items.map(item => item.name)).length, 1);
+      const { appointments } = await (await clerk.get(`${API_URL}/patients/${patients[1]}/appointments`, { headers: as() })).json() as { appointments: { date: string; status: string; servicePoint: { name: string }; bookedBy: { name: string }; bookedDuring: string | null }[] };
+      const deskBooker = appointments.find(booked => booked.date === ahead(7))?.bookedBy.name;
+      expect("the review, booked once at the clinic during the visit, by the doctor", appointments.filter(booked => booked.date === ahead(8)).map(booked => [booked.status, booked.servicePoint.name, booked.bookedDuring, booked.bookedBy.name !== deskBooker]), [["booked", clinic, visits[1], true]]);
     });
 
-    await step("the tests and prescriptions are cancelled, the fees cancelled and the visits closed, so no list keeps a made-up patient", async () => {
+    await step("the tests, prescriptions and bookings are cancelled, the fees cancelled and the visits closed, so no list keeps a made-up patient", async () => {
+      for (const patientId of patients) {
+        const { appointments } = await (await clerk.get(`${API_URL}/patients/${patientId}/appointments`, { headers: as() })).json() as { appointments: { id: string; status: string }[] };
+        for (const booked of appointments.filter(listed => listed.status === "booked")) {
+          const cancelled = await clerk.post(`${API_URL}/appointments/${booked.id}/cancel`, { headers: as(), data: { reason: "Booked by pnpm flows" } });
+          expect("cancelling a booking", cancelled.status(), 200);
+        }
+      }
       const finance = await request.newContext();
       await apiSignIn(finance, seeded("finance"), SEED_PASSWORD);
       for (const visitId of visits) {

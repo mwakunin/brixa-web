@@ -104,6 +104,15 @@ export function addDays(date: string, days: number): string {
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
 }
 
+/** How many calendar days `date` is after `from`, both `YYYY-MM-DD`; negative when it is before. */
+export function daysFrom(from: string, date: string): number {
+  const utc = (day: string) => {
+    const [y, m, d] = day.split("-").map(Number);
+    return Date.UTC(y, m - 1, d);
+  };
+  return Math.round((utc(date) - utc(from)) / 86_400_000);
+}
+
 const weekdayParts = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", calendar: "gregory", weekday: "long" });
 
 /** A day ahead with its weekday, without its year when it is this year's: "Tuesday 22 December", "Monday 4 January 2027". */

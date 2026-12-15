@@ -996,6 +996,19 @@ export const en = {
       prescribed: "The prescription is written.",
       prescribedAs: (number: string) => `The prescription is written: ${number}.`,
       signed: "The note is signed.",
+      booked: (day: string) => `The review is booked for ${day}.`,
+    },
+    review: {
+      group: "Review",
+      label: "Review in",
+      days: "days",
+      orOn: "or on",
+      at: (clinic: string) => `at ${clinic}`,
+      on: (day: string, clinic: string) => `${day}, at ${clinic}`,
+      booked: (day: string, clinic: string) => `Review booked for ${day}, at ${clinic}.`,
+      under: "The review is booked too.",
+      daysProblem: "Type the days as a whole number, from 1 to 365.",
+      dayProblem: "Choose a day from tomorrow to a year ahead.",
     },
     howItWorks: "How this works",
     howTests: "The patient may pay for the tests first or at the end; the lab starts on them either way. Once every result is out, the patient joins your queue again, marked back with results.",
@@ -1004,6 +1017,7 @@ export const en = {
     howPrescription: "A medicine the patient is allergic to is stopped unless you give a reason. The prescription gets its number and can be printed.",
     howCancelCharge: "Cancelling takes the charge off, unless it is already on a bill: then the cashier puts the bill right.",
     howCancelWhen: "A test is cancelled until the lab takes the sample. A prescription is cancelled while any of it is still to be prepared: what is left is cancelled, and what the pharmacy has prepared stays.",
+    howReview: "A review is booked at this clinic for a day, with no time: clinics are first come, first served. The front desk checks the phone number and asks about reminder texts, and moves or cancels the review from the patient's appointments.",
     /** Cancelling a test or a prescription on the visit (board 11b). */
     cancelling: {
       test: "Cancel",

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { addDays, businessDate, clockTime, dayWithin, msUntilDayAfter, msUntilNextBusinessDay, printedAge, printedDate, printedDay, printedSince, printedWeekday } from "./dates";
+import { addDays, businessDate, clockTime, daysFrom, dayWithin, msUntilDayAfter, msUntilNextBusinessDay, printedAge, printedDate, printedDay, printedSince, printedWeekday } from "./dates";
 
 // A desk computer set to another zone: every answer below must still be Nairobi's.
 const devicesZone = process.env.TZ;
@@ -68,6 +68,17 @@ describe("days ahead", () => {
     ["2026-03-01", -1, "2026-02-28"],
   ])("count from %s by %i days to %s", (date, days, day) => {
     expect(addDays(date, days)).toBe(day);
+  });
+
+  it.each([
+    ["2026-12-15", "2026-12-16", 1],
+    ["2026-12-25", "2027-01-01", 7],
+    ["2028-02-28", "2028-03-01", 2],
+    ["2026-03-29", "2026-03-30", 1],
+    ["2026-12-15", "2026-12-15", 0],
+    ["2026-03-01", "2026-02-28", -1],
+  ])("count from %s to %s as %i days", (from, date, days) => {
+    expect(daysFrom(from, date)).toBe(days);
   });
 
   it.each([

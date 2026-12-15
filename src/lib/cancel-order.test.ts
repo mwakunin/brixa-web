@@ -55,7 +55,7 @@ describe("cancelling a test or a prescription", () => {
   });
 
   it("forgets the prescription the press wrote once it is cancelled, and no other", () => {
-    const progress = (number: string | null): Progress => ({ ordered: 0, toRecord: [], recorded: 0, prescribed: { number }, signed: false });
+    const progress = (number: string | null): Progress => ({ ordered: 0, toRecord: [], recorded: 0, prescribed: { number }, booked: null, signed: false });
     expect(afterCancelled(progress("RX-2026-000231"), prescription).prescribed).toBeNull();
     expect(afterCancelled(progress(null), prescription).prescribed).toBeNull();
     expect(afterCancelled(progress("RX-2026-000230"), prescription).prescribed).toEqual({ number: "RX-2026-000230" });
