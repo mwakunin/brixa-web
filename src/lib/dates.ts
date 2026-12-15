@@ -98,6 +98,20 @@ export function dayBefore(date: string): string {
   return new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10);
 }
 
+/** The calendar day `days` after `date` (before it, when negative), both `YYYY-MM-DD`. */
+export function addDays(date: string, days: number): string {
+  const [y, m, d] = date.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+const weekdayParts = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", calendar: "gregory", weekday: "long" });
+
+/** A day ahead with its weekday, without its year when it is this year's: "Tuesday 22 December", "Monday 4 January 2027". */
+export function printedWeekday(date: string, today: string): string {
+  const [y, m, d] = date.split("-").map(Number);
+  return `${weekdayParts.format(new Date(Date.UTC(y, m - 1, d)))} ${printedDateThisYear(date, today)}`;
+}
+
 /** A recent day, as said at a desk: "Today", "Yesterday", else the date ("3 March"). */
 export function printedDay(date: string, today: string): string {
   if (date === today)

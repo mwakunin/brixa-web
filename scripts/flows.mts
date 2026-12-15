@@ -6850,7 +6850,256 @@ const leftFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, waiversFlow, leftFlow];
+const appointmentsFlow: Flow = {
+  name: "appointments",
+  about: "the clerk opens a made-up patient's appointments, read only then, and finds the review the doctor booked; is asked at once for everything booking needs; saves the answer about texts as it is pressed through a lost answer; corrects the phone from the appointments and comes back to them as left; books through a lost answer under one key; is refused a move onto a day already booked at that clinic, and moves it to another; cancels with why through a lost answer, the appointment staying on the list; and books a patient with no phone for today, whom Booked for today then lists",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    const familyName = `FlowsA${RUN}`;
+    const named = (given: string) => `${given} ${familyName}`;
+    const search = page.getByRole("searchbox", { name: "Find a patient" });
+    const clerk = context.request;
+    let doctor: APIRequestContext | undefined;
+    let facilityId = "";
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    const ok = async (what: string, sent: Promise<APIResponse>, status = 200) => {
+      const answered = await sent;
+      expect(what, answered.status(), status);
+      return answered.json();
+    };
+    const patientIds = new Map<string, string>();
+    let visitId = "";
+    let doctorName = "";
+    // Nairobi's today, and days counted from it, said as the screens say them.
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi" }).format(new Date());
+    const ahead = (days: number) => {
+      const [y, m, d] = today.split("-").map(Number);
+      return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+    };
+    const said = (date: string) => {
+      const at = new Date(`${date}T00:00:00Z`);
+      const words = `${at.toLocaleDateString("en-GB", { timeZone: "UTC", weekday: "long" })} ${at.toLocaleDateString("en-GB", { timeZone: "UTC", day: "numeric", month: "long" })}`;
+      return date.slice(0, 4) === today.slice(0, 4) ? words : `${words} ${date.slice(0, 4)}`;
+    };
+    const phone = `0700${String(Date.now()).slice(-6)}`;
+    const printed = (dialled: string) => `${dialled.slice(0, 4)} ${dialled.slice(4, 7)} ${dialled.slice(7)}`;
+    const newPhone = `0701${String(Date.now()).slice(-6)}`;
+    interface Listed { id: string; date: string; status: string; servicePoint: { name: string }; bookedBy: { name: string } }
+    const listOf = async (given: string) => (await ok(`${given}'s appointments`, clerk.get(`${API_URL}/patients/${patientIds.get(given)}/appointments`, { headers: as() })) as { appointments: Listed[] }).appointments;
+    // Every write the page sends, by method and path, with its key.
+    const writes: { method: string; path: string; key: string }[] = [];
+    let listReads = 0;
+    page.on("request", (made) => {
+      const url = new URL(made.url());
+      if (!url.href.startsWith(API_URL))
+        return;
+      if (made.method() === "GET" && /^\/patients\/[\w-]+\/appointments$/.test(url.pathname))
+        listReads++;
+      if (made.method() !== "GET")
+        writes.push({ method: made.method(), path: url.pathname, key: made.headers()["idempotency-key"] ?? "" });
+    });
+    const keysOf = (method: string, path: string) => writes.filter(write => write.method === method && write.path === path).map(write => write.key);
+    /** The next `method` to `path` is made, but its answer never reaches the page. */
+    const loseNext = async (method: string, path: string) => {
+      const call = (url: URL) => url.pathname === path;
+      let lost = false;
+      await page.route(call, async (route) => {
+        if (lost || route.request().method() !== method)
+          return route.continue();
+        lost = true;
+        const answered = await route.fetch();
+        if (!answered.ok())
+          return route.fulfill({ response: answered });
+        await route.abort("connectionreset");
+      });
+      return async () => page.unroute(call);
+    };
+    /** Whether the API answered the `method` to `path`, sent again by `press`, with its first answer. */
+    const replayed = async (method: string, path: string, press: Locator) => {
+      const [answered] = await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname === path && response.request().method() === method),
+        press.click(),
+      ]);
+      return answered.headers()["idempotent-replayed"];
+    };
+    const choose = async (given: string) => {
+      await search.fill(familyName);
+      await page.getByRole("button", { name: new RegExp(`^${named(given)}`) }).click();
+      await heading(page).filter({ hasText: named(given) }).waitFor();
+    };
+    const appointments = page.getByRole("button", { name: "Appointments", exact: true });
+    const row = (date: string) => page.getByRole("region", { name: /'s appointments$/ }).getByRole("listitem").filter({ has: page.getByText(said(date), { exact: true }) });
+    const pressed = (name: string) => page.getByRole("button", { name, exact: true }).getAttribute("aria-pressed");
+    const noAnswer = page.getByText("No answer: the connection dropped");
+
+    await step("made-up patients are registered, one with a phone, one with none, and the doctor books a review for the first during their visit", async () => {
+      await authRoom(1);
+      await signInAs(page, seeded("frontdesk"), SEED_PASSWORD);
+      await atFrontDesk(page);
+      const { facilities } = await ok("the clerk's facilities", clerk.get(`${API_URL}/me/facilities`)) as { facilities: { id: string; name: string }[] };
+      facilityId = facilities.find(facility => facility.name === "Sample Hospital")?.id ?? "";
+      const { servicePoints } = await ok("the service points", clerk.get(`${API_URL}/service-points`, { headers: as() })) as { servicePoints: { id: string; name: string }[] };
+      const general = servicePoints.find(point => point.name === "General OPD")?.id ?? "";
+      for (const [given, sex, contact] of [["Baraka", "male", { phone }], ["Imani", "female", { noPhoneReason: "no_phone" }]] as const) {
+        const { id } = await ok(`registering ${given}`, clerk.post(`${API_URL}/patients`, { headers: as(), data: { givenName: given, familyName, sex, dateOfBirth: "1990-04-12", noIdReason: "not_carried", ...contact } }), 201) as { id: string };
+        patientIds.set(given, id);
+      }
+      visitId = (await ok("opening Baraka's visit", clerk.post(`${API_URL}/encounters`, { headers: as(), data: { patientId: patientIds.get("Baraka"), kind: "opd" } }), 201) as { id: string }).id;
+      doctor = await elsewhereAs("doctor");
+      await ok("the doctor's review", doctor.post(`${API_URL}/appointments`, { headers: as(), data: { patientId: patientIds.get("Baraka"), servicePointId: general, date: ahead(3) } }), 201);
+      doctorName = (await listOf("Baraka"))[0]?.bookedBy.name ?? "";
+    });
+
+    await step("Appointments opens from the record and reads the list only then: the review the doctor booked, with who booked it, to move or cancel", async () => {
+      await choose("Baraka");
+      expect("the list, read before it was asked for", listReads, 0);
+      await appointments.click();
+      const review = row(ahead(3));
+      await review.waitFor();
+      expect("the list, read once it was asked for", listReads, 1);
+      await review.getByText(`General OPD · review, booked by ${doctorName}`, { exact: true }).waitFor();
+      await review.getByText("Booked", { exact: true }).waitFor();
+      await review.getByRole("button", { name: "Move or cancel" }).waitFor();
+    });
+
+    await step("booking asks at once for the clinic, the day, the phone checked and the answer about texts, and sends nothing", async () => {
+      await page.getByRole("button", { name: "Book the appointment" }).click();
+      for (const problem of ["Choose the clinic.", "Choose the day.", "Check the phone number with the patient first.", "Ask whether the patient wants reminder texts first."])
+        await page.getByText(problem, { exact: true }).waitFor();
+      expect("bookings sent", keysOf("POST", "/appointments").length, 0);
+      const first = page.getByRole("group", { name: "Which clinic" }).getByRole("button").first();
+      expect("the keyboard, at the first clinic", await first.evaluate(element => element === document.activeElement), true);
+    });
+
+    await step("the answer about texts is saved as it is pressed, through a lost answer: Try again sends the one key, and the problem goes", async () => {
+      const path = `/patients/${patientIds.get("Baraka")}/sms-reminders`;
+      const found = await loseNext("PUT", path);
+      await page.getByRole("button", { name: "Yes, send texts", exact: true }).click();
+      await noAnswer.waitFor();
+      expect("No texts, while the answer is awaited", await page.getByRole("button", { name: "No texts", exact: true }).isDisabled(), true);
+      await found();
+      expect("the answer given again", await replayed("PUT", path, page.getByRole("button", { name: "Try again: yes, send texts" })), "true");
+      await page.getByText("Saved: yes to reminder texts.", { exact: true }).waitFor();
+      const keys = keysOf("PUT", path);
+      expect("one key, sent twice", [keys.length, new Set(keys).size], [2, 1]);
+      // The answer given again is not put in the record, which is read again instead.
+      await page.getByRole("button", { name: "Yes, send texts", exact: true, pressed: true }).waitFor();
+      expect("the problem about texts", await page.getByText("Ask whether the patient wants reminder texts first.").count(), 0);
+      const record = await ok("Baraka's record", clerk.get(`${API_URL}/patients/${patientIds.get("Baraka")}`, { headers: as() })) as { smsReminders: boolean | null };
+      expect("the answer, as the API keeps it", record.smsReminders, true);
+    });
+
+    await step("No, change it opens Correct the details; the phone corrected, the appointments open again as they were left, asking for the new number to be checked", async () => {
+      await page.getByRole("button", { name: "General OPD", exact: true }).click();
+      await page.getByRole("button", { name: "In a week", exact: true }).click();
+      await page.getByText(said(ahead(7)), { exact: true }).waitFor();
+      await page.getByRole("button", { name: "Yes, it is right" }).click();
+      expect("the number, checked", await pressed("Yes, it is right"), "true");
+      await page.getByRole("button", { name: "No, change it" }).click();
+      const field = page.getByLabel("Phone", { exact: true });
+      expect("the phone, in the form", await field.inputValue(), printed(phone));
+      await field.fill(newPhone);
+      await page.getByRole("button", { name: "Save the changes" }).click();
+      await page.getByText("Saved: the phone number.", { exact: true }).waitFor();
+      await page.getByRole("group", { name: `Is ${printed(newPhone)} the right number for Baraka?` }).waitFor();
+      expect("the new number, not checked yet", await pressed("Yes, it is right"), "false");
+      expect("General OPD, as left", await pressed("General OPD"), "true");
+      expect("In a week, as left", await pressed("In a week"), "true");
+    });
+
+    await step("booked through a lost answer under one key: held as sent, Try again books once, and the record says Done", async () => {
+      await page.getByRole("button", { name: "Yes, it is right" }).click();
+      const found = await loseNext("POST", "/appointments");
+      const press = `Book ${said(ahead(7))}, General OPD`;
+      await page.getByRole("button", { name: press, exact: true }).click();
+      await noAnswer.waitFor();
+      expect("Back to the record, while the answer is awaited", await page.getByRole("button", { name: "Back to the record" }).count(), 0);
+      expect("the clinics, held as sent", await page.getByRole("button", { name: "Dental clinic", exact: true }).isDisabled(), true);
+      await found();
+      expect("the answer given again", await replayed("POST", "/appointments", page.getByRole("button", { name: `Try again: ${press.charAt(0).toLowerCase()}${press.slice(1)}` })), "true");
+      await page.getByText(`Booked at General OPD for ${said(ahead(7))}.`, { exact: true }).waitFor();
+      await page.getByText("A reminder text goes at 17:00 the day before, once the SMS service is on.", { exact: true }).waitFor();
+      const keys = keysOf("POST", "/appointments");
+      expect("one key, sent twice", [keys.length, new Set(keys).size], [2, 1]);
+      const booked = (await listOf("Baraka")).filter(listed => listed.date === ahead(7) && listed.status === "booked");
+      expect("bookings for that day, as the API keeps them", booked.map(listed => listed.servicePoint.name), ["General OPD"]);
+    });
+
+    await step("the review moved onto a day the patient is booked at that clinic is refused, and said; moved to another day, the record says so", async () => {
+      await appointments.click();
+      await row(ahead(3)).getByRole("button", { name: "Move or cancel" }).click();
+      expect("Move it, chosen first", await pressed("Move it"), "true");
+      await page.getByRole("button", { name: "In a week", exact: true }).click();
+      await page.getByRole("button", { name: `Move it to ${said(ahead(7))}`, exact: true }).click();
+      await page.getByText("The patient is already booked at this clinic that day", { exact: true }).waitFor();
+      await page.getByRole("button", { name: "In 2 weeks", exact: true }).click();
+      await page.getByRole("button", { name: `Move it to ${said(ahead(14))}`, exact: true }).click();
+      await page.getByText(`Moved: General OPD, now on ${said(ahead(14))}.`, { exact: true }).waitFor();
+      const days = (await listOf("Baraka")).filter(listed => listed.status === "booked").map(listed => listed.date).sort();
+      expect("the days booked, as the API keeps them", days, [ahead(7), ahead(14)]);
+    });
+
+    await step("cancelling asks why first; cancelled through a lost answer, it stays on the list marked Cancelled, with nothing to move", async () => {
+      await appointments.click();
+      await row(ahead(7)).getByRole("button", { name: "Move or cancel" }).click();
+      await page.getByRole("button", { name: "Cancel it", exact: true }).click();
+      const press = page.getByRole("button", { name: "Cancel the appointment", exact: true });
+      await press.click();
+      await page.getByText("Choose why it is cancelled.", { exact: true }).waitFor();
+      const id = (await listOf("Baraka")).find(listed => listed.date === ahead(7))?.id ?? "";
+      const path = `/appointments/${id}/cancel`;
+      expect("cancellations sent", keysOf("POST", path).length, 0);
+      await page.getByRole("button", { name: "The patient asked", exact: true }).click();
+      const found = await loseNext("POST", path);
+      await press.click();
+      await noAnswer.waitFor();
+      await found();
+      expect("the answer given again", await replayed("POST", path, page.getByRole("button", { name: "Try again: cancel the appointment" })), "true");
+      await page.getByText(`Cancelled: General OPD on ${said(ahead(7))}.`, { exact: true }).waitFor();
+      await appointments.click();
+      const cancelled = row(ahead(7));
+      await cancelled.getByText("Cancelled", { exact: true }).waitFor();
+      expect("Move or cancel, on the one cancelled", await cancelled.getByRole("button").count(), 0);
+    });
+
+    await step("a patient with no phone is asked nothing about a phone or texts, is offered to add one, and is booked for today at another clinic, which Booked for today then lists", async () => {
+      await page.getByRole("button", { name: "Back to the record" }).click();
+      await choose("Imani");
+      await appointments.click();
+      await page.getByText(`Imani has no appointments.`, { exact: true }).waitFor();
+      await page.getByText("Imani has no phone on file, so no reminder texts.", { exact: true }).waitFor();
+      await page.getByRole("button", { name: "Add a phone number" }).waitFor();
+      expect("the question about texts", await page.getByRole("group", { name: "Does Imani want reminder texts?" }).count(), 0);
+      await page.getByRole("button", { name: "Dental clinic", exact: true }).click();
+      await page.getByRole("button", { name: "Another day", exact: true }).click();
+      await page.getByLabel("Day", { exact: true }).fill(today);
+      await page.getByRole("button", { name: `Book ${said(today)}, Dental clinic`, exact: true }).click();
+      await page.getByText(`Booked at Dental clinic for ${said(today)}.`, { exact: true }).waitFor();
+      expect("a reminder text, said", await page.getByText("A reminder text goes at 17:00 the day before, once the SMS service is on.").count(), 0);
+      const bookedToday = page.getByRole("region", { name: "Booked for today" }).getByRole("listitem").filter({ hasText: named("Imani") });
+      await bookedToday.getByText("No time set · Dental clinic", { exact: true }).waitFor();
+    });
+
+    await step("every appointment still booked is cancelled and Baraka's visit too, so no list keeps a made-up patient", async () => {
+      if (!facilityId)
+        return;
+      for (const given of patientIds.keys()) {
+        for (const listed of await listOf(given)) {
+          if (listed.status === "booked")
+            await ok(`cancelling ${given}'s appointment`, clerk.post(`${API_URL}/appointments/${listed.id}/cancel`, { headers: as(), data: { reason: "Flows: clean up" } }));
+        }
+      }
+      if (visitId)
+        await ok("cancelling Baraka's visit", clerk.post(`${API_URL}/encounters/${visitId}/cancel`, { headers: as(), data: { reason: "Flows: opened by mistake" } }));
+    }, { always: true });
+
+    await doctor?.dispose();
+    await context.close();
+  },
+};
+
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, waiversFlow, leftFlow];
 
 // ---------------------------------------------------------------------------
 // The run

@@ -20,6 +20,7 @@ export const patientKey = (id: string) => ["patients", id] as const;
 /** Every search for patients: asked again when a change to a record changes what a search shows. */
 export const searchesKey = ["patients", "search"] as const;
 export const visitsKey = (patientId: string) => ["patients", patientId, "visits"] as const;
+export const patientAppointmentsKey = (patientId: string) => ["patients", patientId, "appointments"] as const;
 
 /** Patients matching what was typed (`GET /patients?q=`); the last matches stay shown while the next are found. */
 export function usePatientSearch(q: string) {
@@ -56,6 +57,16 @@ export function usePatientVisits(patientId: string, { failsOffline = false } = {
     queryKey: visitsKey(patientId),
     queryFn: async () => (await unwrap(api.GET("/encounters", { params: { query: { patientId } } }))).encounters,
     ...(failsOffline ? { networkMode: "always" as const } : {}),
+    refetchOnMount: "always",
+    refetchOnWindowFocus: false,
+  });
+}
+
+/** A patient's appointments, latest day first, cancelled ones too (`GET /patients/{id}/appointments`): the first page of 50, which says how many there are in all. Read each time they are asked for, and after a change to one. */
+export function usePatientAppointments(patientId: string) {
+  return useQuery({
+    queryKey: patientAppointmentsKey(patientId),
+    queryFn: () => unwrap(api.GET("/patients/{id}/appointments", { params: { path: { id: patientId } } })),
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
   });
