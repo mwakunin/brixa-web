@@ -19,6 +19,7 @@ import { queueKey, useQueue } from "@/hooks/use-triage";
 import { failureText } from "@/lib/api/refusal";
 import { type ConsultDraft, emptyConsult } from "@/lib/consult-press";
 import { clinicToWorkIn, rememberClinic, rememberedClinicId } from "@/lib/clinic";
+import { businessDate, printedWeekday } from "@/lib/dates";
 import { leftWords } from "@/lib/left-unseen";
 import { idParam } from "@/lib/navigation";
 import { ageWords, waitingWords } from "@/lib/triage";
@@ -217,6 +218,7 @@ export function ConsultationDesk() {
               <PatientPanel
                 key={withYou.entryId}
                 entry={withYou}
+                clinic={clinic}
                 draft={drafts[withYou.entryId] ?? emptyConsult}
                 setDraft={update => setDrafts(known => ({ ...known, [withYou.entryId]: update(known[withYou.entryId] ?? emptyConsult) }))}
                 onSent={sentOn}
@@ -338,7 +340,12 @@ function SentPanel({ sent, next, onCalled }: { sent: Sent | Gone; next: QueueEnt
     ? leftWords(sent.name, sent.left)
     : {
         title: words.sent[sent.kind](sent.name),
-        detail: [sent.comesBack ? words.comesBack(sent.name) : null, sent.prescription ? words.prescriptionNumber(sent.prescription) : null, en.triage.savedAt(sent.savedAt)].filter(Boolean).join(" "),
+        detail: [
+          sent.comesBack ? words.comesBack(sent.name) : null,
+          sent.prescription ? words.prescriptionNumber(sent.prescription) : null,
+          sent.review ? words.review.booked(printedWeekday(sent.review.date, businessDate()), sent.review.clinic) : null,
+          en.triage.savedAt(sent.savedAt),
+        ].filter(Boolean).join(" "),
       };
   return (
     <section aria-label={words.patient} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">

@@ -95,7 +95,7 @@ class Lab {
 
   /** One repeat-safe write, as `useRepeatSafe` sends it, whose answer may be lost on the way there or back. */
   async send<Body, Result>(name: string, body: Body, write: (body: Body) => Result): Promise<WriteState<Body, Result>> {
-    const action = toSend((waitingIn(this.states.get(name) ?? READY) as Action<Body> | null), body);
+    const action = toSend((waitingIn(this.states.get(name) ?? READY) as Action<Body> | null), body, null);
     const outcome = this.outcome();
     let state: WriteState<Body, Result>;
     try {
@@ -992,7 +992,7 @@ describe("what came of a press, for the desk to keep its work", () => {
 
 describe("a refusal is said once", () => {
   const error = new ApiError({ kind: "refused", message: "Each test must be a lab test on this order", code: "not_collectable", fields: {} }, 409);
-  const action = toSend<string>(null, "sent");
+  const action = toSend<string>(null, "sent", null);
   const refusedState = (): WriteState<unknown, unknown> => settle(action, { ok: false, error });
   const here = () => ({ step: "release" as const, test: "Haemoglobin", error });
 
@@ -1018,7 +1018,7 @@ describe("a refusal is said once", () => {
   it("the later step's, when two were refused while the panel was open: rejected, then taken again", () => {
     const opened = { states: [READY, READY], refused: null, unseen: [false, false], saidBefore: false };
     const later = new ApiError({ kind: "refused", message: "This specimen has been taken again", code: "already_recollected", fields: {} }, 409);
-    const retaken = settle(toSend<string>(null, "again"), { ok: false, error: later }) as WriteState<unknown, unknown>;
+    const retaken = settle(toSend<string>(null, "again", null), { ok: false, error: later }) as WriteState<unknown, unknown>;
     expect(refusalSaid({ states: [refusedState(), retaken], refused: null }, opened)).toEqual({ step: null, test: null, error: later, at: 1 });
   });
 

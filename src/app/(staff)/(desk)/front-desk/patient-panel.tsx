@@ -15,7 +15,8 @@ import { usePatient, usePatientVisits, visitsKey } from "@/hooks/use-patients";
 import { hasAction, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER } from "@/lib/api/repeat-safe";
+import { IDEMPOTENCY_HEADER, putAnswer } from "@/lib/api/repeat-safe";
+import { type AppointmentDone, doneTitle } from "@/lib/appointments";
 import { mayReadAccount } from "@/lib/cashier";
 import { businessDate, clockTime } from "@/lib/dates";
 import { desksFor } from "@/lib/desks";
@@ -27,10 +28,11 @@ import { hasOpenOutpatientVisit, type Visit, visitFact } from "@/lib/visits";
 import { emptyWalkIn, type WalkInDraft } from "@/lib/walk-in";
 import { en } from "@/strings/en";
 
+import { Appointments, appointmentsPending } from "./appointments";
 import { type Corrected, CorrectDetails, dropCorrection } from "./correct-details";
 import { leaveAction, type LeaveDone, LeaveVisit } from "./leave-visit";
 import { OutsideTests, sentOutsideTests, type WalkInOrder } from "./outside-tests";
-import { type Marked, SameAsNote, SamePerson } from "./same-person";
+import { type Marked, SameAsNote, SamePerson, useUndoSame } from "./same-person";
 import { WaitingNow } from "./waiting-now";
 
 interface Start {
@@ -43,6 +45,9 @@ export interface Arrival {
   registeredAs: string;
   then: Start["kind"] | null;
 }
+
+/** Where the patient's correction goes back to, when not the record: kept while the correction is. */
+const correctReturns = (patientId: string) => `correct-returns:${patientId}`;
 
 /** What starting the visit led to, in the words the Done message uses. */
 function startedText(name: string, visit: Visit): string {
@@ -67,8 +72,9 @@ function startedText(name: string, visit: Visit): string {
  *
  * "Tests only, from an outside doctor's request" fills the panel with that
  * form until the tests are entered, or the clerk goes back; so do
- * "Correct the details", "Registered twice", and, for a patient here,
- * "Left, or here by mistake".
+ * "Appointments", "Correct the details", "Registered twice", and, for a
+ * patient here, "Left, or here by mistake". Correcting the phone number
+ * from the appointments comes back to them.
  */
 export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNext, onOpenKept, onOpenMarked }: {
   id: string;
@@ -95,14 +101,16 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
   const today = businessDate();
   // An outside request still waiting for its answer opens again where it was left, with Try again; one
   // answered while nobody watched opens to show its answer, so nobody enters the same tests again.
-  const [mode, setMode] = useState<"record" | "outside-tests" | "correct" | "same-person" | "leave">(() => {
+  const [mode, setMode] = useState<"record" | "outside-tests" | "correct" | "same-person" | "leave" | "appointments">(() => {
     if (hasAction(`outside-tests:${id}`))
       return "outside-tests";
     if (hasAction(leaveAction(id)))
       return "leave";
     if (hasAction(`correct:${id}`))
       return "correct";
-    return hasAction(`same-person:${id}`) ? "same-person" : "record";
+    if (hasAction(`same-person:${id}`))
+      return "same-person";
+    return appointmentsPending(id) ? "appointments" : "record";
   });
   // The outside request's form, kept here so going back to the record and returning finds it as it was left; and kept
   // for the patient until it is entered, so being taken to another record, or to the visits still open, loses none of it.
@@ -120,10 +128,19 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
     setTestsDraft(emptyWalkIn);
     setMode("record");
   }, []);
+  // Where a correction goes back to: the appointments when the phone number was corrected from them. Kept with the
+  // correction's form, so a correction found again on coming back to the patient goes back there too.
+  const [afterCorrect, setAfterCorrect] = useState<"record" | "appointments">(() => keptDraft<"appointments">(correctReturns(id)) ?? "record");
   // What a correction saved, for the Done message.
   const [saved, setSaved] = useState<string[] | null>(null);
   const corrected = useCallback((done: Corrected) => {
     setSaved(done.changed);
+    setMode(afterCorrect);
+  }, [afterCorrect]);
+  // What booking, moving or cancelling an appointment came to, for the Done message.
+  const [booked, setBooked] = useState<AppointmentDone | null>(null);
+  const appointmentDone = useCallback((done: AppointmentDone) => {
+    setBooked(done);
     setMode("record");
   }, []);
   // The other record when marking the two as one person began from a number it has.
@@ -150,21 +167,31 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
     setMode("record");
   }, []);
 
-  function openMode(next: "correct" | "same-person" | "leave", other: FoundPatient | null = null) {
+  function openMode(next: "outside-tests" | "correct" | "same-person" | "leave" | "appointments", other: FoundPatient | null = null) {
     setSaved(null);
     setUndone(null);
     setLeft(null);
+    setBooked(null);
+    setAfterCorrect("record");
+    dropDraft(correctReturns(id));
     setSamePersonWith(other);
     setMode(next);
+  }
+
+  // The phone number corrected from the appointments: the correction goes back to them.
+  function correctFromAppointments() {
+    setSaved(null);
+    setAfterCorrect("appointments");
+    keepDraft(correctReturns(id), "appointments");
+    setMode("correct");
   }
 
   const start = useRepeatSafe<Start, Visit>(`start:${id}`, async ({ key, body }, signal) => {
     const opened = await unwrap(api.POST("/encounters", { body, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
     // Kept even when the list was never read: an outside request goes on this visit rather than opening another.
     // A read of the visits begun before it opened would not have it, so it is stopped first.
-    await queryClient.cancelQueries({ queryKey: visitsKey(body.patientId), exact: true });
     // A visit already known by its id is kept as known: a replayed answer may be older than it.
-    queryClient.setQueryData<Visit[]>(visitsKey(body.patientId), known => (known?.some(visit => visit.id === opened.id) ? known : [opened, ...(known ?? [])]));
+    await putAnswer<Visit[]>(queryClient, key, visitsKey(body.patientId), known => (known?.some(visit => visit.id === opened.id) ? known : [opened, ...(known ?? [])]));
     void queryClient.invalidateQueries({ queryKey: servicePointsKey });
     return opened;
   });
@@ -177,11 +204,15 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
     void start.press({ patientId: id, kind: arrival.then });
   }, [arrival, id, start, onArrivalSent]);
 
-  // The button that pressed may be gone once an answer comes: the main one takes the keyboard's place.
+  // The button that pressed may be gone once an answer comes, and so is the form left for the record: the main one takes
+  // the keyboard's place.
+  const modeShown = useRef(mode);
   useEffect(() => {
-    if (state.kind === "done" || state.kind === "no_answer" || entered || saved || marked || left)
+    const back = mode === "record" && modeShown.current !== "record";
+    modeShown.current = mode;
+    if (back || state.kind === "done" || state.kind === "no_answer" || entered || saved || marked || left || undone || booked)
       main.current?.focus();
-  }, [state.kind, entered, saved, marked, left]);
+  }, [mode, state.kind, entered, saved, marked, left, undone, booked]);
 
   // The record once read, as it may have been corrected since the search found it.
   const name = record.data ? fullName(record.data) : found ? fullName(found) : null;
@@ -193,6 +224,16 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
   const sameAs = markedHere
     ? { marked: markedHere.marked, kept: markedHere.kept, justNow: true }
     : record.data?.sameAs ? { marked: { id, opNumber }, kept: record.data.sameAs, justNow: false } : null;
+  // Undoing the mark shown, or this record's own when none is: an undo answered while the clerk was on another patient is
+  // said once they are back, and never taken for the answer to an undo of a mark made since.
+  const undo = useUndoSame(sameAs?.marked.id ?? id);
+  const undoSaid = useRef<unknown>(null);
+  useEffect(() => {
+    if (undo.state.kind !== "done" || undoSaid.current === undo.state)
+      return;
+    undoSaid.current = undo.state;
+    undoneNow(undo.state.result);
+  }, [undo.state, undoneNow]);
   const visit: Fact = visits.data
     ? visitFact(visits.data, today)
     : { label: en.visits.lastHere, value: visits.isError ? en.visits.notChecked : en.visits.checking };
@@ -277,7 +318,7 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
         />
       )}
       {/* A form kept waiting for its answer needs the record: one that cannot be read says so, and is asked for again. */}
-      {(mode === "correct" || mode === "same-person") && !record.data && (
+      {(mode === "correct" || mode === "same-person" || mode === "appointments") && !record.data && (
         record.isError
           ? (
               <div className="px-6 py-5">
@@ -290,7 +331,10 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
           : <p role="status" className="px-6 py-5 text-muted-foreground">{en.frontDesk.opening}</p>
       )}
       {mode === "correct" && record.data && (
-        <CorrectDetails record={record.data} onSaved={corrected} onBack={() => setMode("record")} onSamePerson={other => openMode("same-person", other)} />
+        <CorrectDetails record={record.data} onSaved={corrected} onBack={() => setMode(afterCorrect)} onSamePerson={other => openMode("same-person", other)} />
+      )}
+      {mode === "appointments" && record.data && (
+        <Appointments record={record.data} saved={saved} onDone={appointmentDone} onBack={() => setMode("record")} onCorrect={correctFromAppointments} />
       )}
       {mode === "same-person" && record.data && (
         <SamePerson record={record.data} chosen={samePersonWith} onMarked={markedNow} onBack={() => setMode("record")} />
@@ -314,6 +358,12 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
                     <AlertTitle>{en.correct.saved(saved)}</AlertTitle>
                   </Alert>
                 )}
+                {booked && (
+                  <Alert variant="done">
+                    <AlertTitle>{doneTitle(booked, today)}</AlertTitle>
+                    {booked.how === "booked" && booked.texts && <AlertDescription>{en.appointments.bookedText}</AlertDescription>}
+                  </Alert>
+                )}
                 {undone && (
                   <Alert variant="done">
                     <AlertTitle>{en.samePerson.undone(opNumberOf(undone))}</AlertTitle>
@@ -326,7 +376,7 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
                     <Button variant="link" className="self-start" onClick={() => onOpenMarked(foundAs)}>{en.samePerson.openMarked(foundAs.opNumber)}</Button>
                   </Alert>
                 )}
-                {sameAs && <SameAsNote marked={sameAs.marked} kept={sameAs.kept} justNow={sameAs.justNow} onUndone={undoneNow} />}
+                {sameAs && <SameAsNote marked={sameAs.marked} kept={sameAs.kept} justNow={sameAs.justNow} undo={undo} />}
                 {entered && (
                   <Alert variant="done">
                     <AlertTitle>{en.walkIn.entered(name ?? en.frontDesk.patient, entered.items.length)}</AlertTitle>
@@ -406,7 +456,8 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
         {/* While a visit waits for its answer, the only way on is Try again. */}
         {state.kind !== "sending" && state.kind !== "no_answer" && (
           <div className="flex flex-wrap gap-x-6 border-t border-secondary pt-2">
-            <Button variant="link" onClick={() => setMode("outside-tests")}>{en.frontDesk.outsideTests}</Button>
+            {record.data && !record.data.sameAs && <Button variant="link" onClick={() => openMode("appointments")}>{en.appointments.link}</Button>}
+            <Button variant="link" onClick={() => openMode("outside-tests")}>{en.frontDesk.outsideTests}</Button>
             {record.data && <Button variant="link" onClick={() => openMode("correct")}>{en.correct.link}</Button>}
             {record.data && !record.data.sameAs && <Button variant="link" onClick={() => openMode("same-person")}>{en.samePerson.link}</Button>}
             {here && <Button variant="link" onClick={() => openMode("leave")}>{en.leftUnseen.link}</Button>}

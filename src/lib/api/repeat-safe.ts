@@ -9,6 +9,10 @@
  * could repeat a write that did go through. Once any answer arrives, done or
  * refused, the action is over, and the next press makes a new key.
  */
+import type { QueryClient, QueryKey, Updater } from "@tanstack/react-query";
+
+import { stillAt } from "@/lib/facility";
+
 import { ApiError, EmptyAnswer, unwrap } from "./refusal";
 
 export const IDEMPOTENCY_HEADER = "Idempotency-Key";
@@ -36,15 +40,59 @@ function newKey(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** What a press sends: the action still waiting for its answer, as it was sent, else a new one. */
-export function toSend<Body>(waiting: Action<Body> | null, body: Body): Action<Body> {
-  return waiting ?? { key: newKey(), body };
+/** The facility each action was made at, by its key: kept for the tab's life, a few hundred keys a day. */
+const madeAt = new Map<string, string>();
+
+/**
+ * What a press sends: the action still waiting for its answer, as it was
+ * sent, else a new one, made at `facility`, the one its screen shows. Every
+ * request under its key names that facility (`client.ts`), resends and
+ * steps too, though the tab has moved to another since.
+ */
+export function toSend<Body>(waiting: Action<Body> | null, body: Body, facility: string | null): Action<Body> {
+  if (waiting)
+    return waiting;
+  const key = newKey();
+  if (facility !== null)
+    madeAt.set(key, facility);
+  return { key, body };
+}
+
+/** The facility the action was made at, for a request under its key, or a step's (`<key>.<step>`); null if none. */
+export function keyFacility(key: string): string | null {
+  return madeAt.get(key.split(".")[0]) ?? null;
+}
+
+/**
+ * Whether the answer to a request under `key` may go into what the screens
+ * have read: only while this tab still works at the facility its action was
+ * made at (`stillAt`). One that comes after the tab has moved is the other
+ * facility's, kept with the action for its screen there.
+ */
+export function madeHere(key: string): boolean {
+  return stillAt(keyFacility(key));
+}
+
+/**
+ * Puts the answer to the action under `key` into the read `queryKey` at
+ * once, a read of it begun before the answer stopped first so it does not
+ * bring back what was there. Only while the tab still works at the facility
+ * the action was made at (`madeHere`): one that comes after it has moved is
+ * put into nothing read at the other, nor stops a read there.
+ */
+export async function putAnswer<Data>(queryClient: QueryClient, key: string, queryKey: QueryKey, update: Updater<Data | undefined, Data | undefined>): Promise<void> {
+  if (!madeHere(key))
+    return;
+  await queryClient.cancelQueries({ queryKey, exact: true });
+  if (madeHere(key))
+    queryClient.setQueryData<Data>(queryKey, update);
 }
 
 /**
  * A gateway's answer in front of the API (502, 503, 504): it cannot say whether the write behind it was done.
- * The API itself answers none of these from a route; its only 503, from its startup gate, comes before any route
- * runs, so a resend under the same key runs afresh. If a route ever answers one of them, this needs revisiting.
+ * The API's own 503s are held the same way, and safely: its startup gate's comes before any route runs, and a
+ * route's `try_again` (a write that met another) kept nothing, its key's claim included. Either way the resend
+ * under the same key runs afresh.
  */
 const GATEWAY_FAILURES = new Set([502, 503, 504]);
 

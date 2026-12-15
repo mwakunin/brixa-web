@@ -1,33 +1,37 @@
-import { describe, expect, it } from "vitest";
+import type { QueryClient } from "@tanstack/react-query";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { chooseFacility } from "@/lib/facility";
 
 import { ApiError, EmptyAnswer, refusalOf } from "./refusal";
-import { ActionStore, inTurn, noAnswer, sentIn, settle, toSend, waitingIn } from "./repeat-safe";
+import { ActionStore, inTurn, noAnswer, putAnswer, sentIn, settle, toSend, waitingIn } from "./repeat-safe";
 
 const visit: { patientId: string; kind: "opd" | "emergency" } = { patientId: "p-1", kind: "opd" };
 
 describe("one key for one action", () => {
   it("is made at the first press, in the shape the API takes", () => {
-    const action = toSend(null, visit);
+    const action = toSend(null, visit, null);
 
     expect(action.body).toEqual(visit);
     expect(action.key).toMatch(/^[\w.:-]{8,200}$/);
   });
 
   it("is a new one for each new action", () => {
-    expect(toSend(null, visit).key).not.toBe(toSend(null, visit).key);
+    expect(toSend(null, visit, null).key).not.toBe(toSend(null, visit, null).key);
   });
 
   it("is sent again, with what was first sent, by every press until an answer comes", () => {
-    const first = toSend(null, visit);
+    const first = toSend(null, visit, null);
     const sent = settle(first, { ok: false, error: new TypeError("Failed to fetch") });
 
-    const again = toSend(waitingIn(sent), { ...visit, kind: "emergency" });
+    const again = toSend(waitingIn(sent), { ...visit, kind: "emergency" }, null);
 
     expect(again).toBe(first);
   });
 
   it("is over once an answer comes, done or refused, so the next press makes a new key", () => {
-    const first = toSend(null, visit);
+    const first = toSend(null, visit, null);
     const done = settle(first, { ok: true, result: { id: "e-1" } });
     const refused = settle(first, { ok: false, error: new ApiError(refusalOf(409, { message: "This patient already has an open visit of that kind", code: "already_open" })) });
 
@@ -35,11 +39,11 @@ describe("one key for one action", () => {
     expect(refused.kind).toBe("refused");
     expect(waitingIn(done)).toBeNull();
     expect(waitingIn(refused)).toBeNull();
-    expect(toSend(waitingIn(refused), visit).key).not.toBe(first.key);
+    expect(toSend(waitingIn(refused), visit, null).key).not.toBe(first.key);
   });
 
   it("keeps what a refused action sent, for its form to be shown again, though it no longer waits", () => {
-    const first = toSend(null, visit);
+    const first = toSend(null, visit, null);
     const refused = settle(first, { ok: false, error: new ApiError(refusalOf(409, { message: "Refused", code: "refused" })) });
 
     expect(waitingIn(refused)).toBeNull();
@@ -48,7 +52,7 @@ describe("one key for one action", () => {
   });
 
   it("stays waiting while it is being sent", () => {
-    const first = toSend(null, visit);
+    const first = toSend(null, visit, null);
 
     expect(waitingIn({ kind: "sending", action: first })).toBe(first);
   });
@@ -79,7 +83,7 @@ describe("no answer", () => {
 });
 
 describe("the actions a tab keeps", () => {
-  const sent = toSend(null, visit);
+  const sent = toSend(null, visit, null);
   const notCollectable = new ApiError({ kind: "refused", code: "not_collectable", message: "Each test must be a lab test on this order", fields: {} }, 409);
 
   it("keep one waiting for its answer after its screen is left, with its key, for Try again", () => {
@@ -291,5 +295,52 @@ describe("writes to one record, in turn", () => {
     await Promise.resolve();
 
     expect(runs.size).toBe(0);
+  });
+});
+
+describe("an answer put into what the screens have read", () => {
+  /** A query client holding reads by key, which records the reads it stops. */
+  function cached() {
+    const reads = new Map<string, unknown>([["p-1", { name: "read" }]]);
+    const stopped: string[] = [];
+    const queryClient = {
+      cancelQueries: async ({ queryKey }: { queryKey: string[] }) => void stopped.push(queryKey[0]),
+      setQueryData: (queryKey: string[], update: (known: unknown) => unknown) => void reads.set(queryKey[0], update(reads.get(queryKey[0]))),
+    } as unknown as QueryClient;
+    return { reads, stopped, queryClient };
+  }
+
+  afterEach(() => chooseFacility(null));
+
+  it("goes in at once, a read of it begun before stopped first, while the tab is at the facility its action was made at", async () => {
+    chooseFacility("f-main");
+    const { key } = toSend(null, visit, "f-main");
+    const { reads, stopped, queryClient } = cached();
+
+    await putAnswer(queryClient, key, ["p-1"], () => ({ name: "answered" }));
+
+    expect([reads.get("p-1"), stopped]).toEqual([{ name: "answered" }, ["p-1"]]);
+  });
+
+  it("goes nowhere once the tab has moved to another facility, and stops none of its reads there", async () => {
+    chooseFacility("f-main");
+    const { key } = toSend(null, visit, "f-main");
+    const { reads, stopped, queryClient } = cached();
+    chooseFacility("f-west");
+
+    await putAnswer(queryClient, key, ["p-1"], () => ({ name: "answered" }));
+
+    expect([reads.get("p-1"), stopped]).toEqual([{ name: "read" }, []]);
+  });
+
+  it("goes nowhere when the tab moves while the read before it is being stopped", async () => {
+    chooseFacility("f-main");
+    const { key } = toSend(null, visit, "f-main");
+    const { reads, queryClient } = cached();
+    queryClient.cancelQueries = async () => chooseFacility("f-west");
+
+    await putAnswer(queryClient, key, ["p-1"], () => ({ name: "answered" }));
+
+    expect(reads.get("p-1")).toEqual({ name: "read" });
   });
 });

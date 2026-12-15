@@ -9,7 +9,7 @@ import { chosenFacilityId } from "@/lib/facility";
  */
 const kept = new Map<string, unknown>();
 
-const atFacility = (name: string) => `${chosenFacilityId() ?? ""}/${name}`;
+const atFacility = (name: string, facility = chosenFacilityId()) => `${facility ?? ""}/${name}`;
 
 export function keptDraft<Draft>(name: string): Draft | null {
   return (kept.get(atFacility(name)) as Draft | undefined) ?? null;
@@ -19,6 +19,7 @@ export function keepDraft(name: string, draft: unknown): void {
   kept.set(atFacility(name), draft);
 }
 
-export function dropDraft(name: string): void {
-  kept.delete(atFacility(name));
+/** Drops the form kept at `facility`, by default the one this tab works in: for work done after the tab moved, the one it was done at. */
+export function dropDraft(name: string, facility = chosenFacilityId()): void {
+  kept.delete(atFacility(name, facility));
 }

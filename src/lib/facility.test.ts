@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { canSwitch, chooseFacility, chosenFacilityId, landing, type MyFacility, pickerOrder, roleNames, settle, workIn } from "./facility";
+import { canSwitch, chooseFacility, chosenFacilityId, landing, type MyFacility, pickerOrder, roleNames, settle, stillAt, workIn } from "./facility";
 
 const main: MyFacility = { id: "f-main", name: "Sample Hospital", status: "active", membershipId: "m-main", roles: ["records_clerk"], standingIn: [] };
 const westside: MyFacility = { id: "f-west", name: "Sample Hospital, Westside", status: "active", membershipId: "m-west", roles: ["records_clerk", "cashier"], standingIn: [] };
@@ -80,6 +80,15 @@ describe("the facility a tab works in", () => {
 
     expect(chosenFacilityId()).toBe("f-west");
     expect(settle([main, westside])).toEqual({ kind: "in", facility: westside });
+  });
+
+  it("says whether the tab still works at a facility, once it has moved and when it is back", () => {
+    chooseFacility("f-main");
+    expect(stillAt("f-main")).toBe(true);
+    workIn("f-west");
+    expect([stillAt("f-main"), stillAt("f-west")]).toEqual([false, true]);
+    workIn("f-main");
+    expect(stillAt("f-main")).toBe(true);
   });
 
   it("keeps a choice the browser's storage refused", () => {

@@ -9,6 +9,7 @@ import { api } from "@/lib/api/client";
 import { keptChanges } from "@/lib/api/kept-changes";
 import { unwrap } from "@/lib/api/refusal";
 import { SEARCH_FROM } from "@/lib/consultation";
+import { stillAt } from "@/lib/facility";
 
 import { begunAt, endLapsed, overtaken, readAnswered, readBegins, readStart, useShown } from "./use-openings";
 
@@ -86,9 +87,12 @@ export async function readConsultation(queryClient: QueryClient, encounterId: st
 /**
  * Puts what a write gave back into the consultation already read, so the screen shows it without another audited read,
  * and into one being read, which may not have it yet, or may be newer: `change` is one of `consult-answers.ts`.
- * What it changes keeps when its read began.
+ * What it changes keeps when its read began. Only while the tab still works at the facility the write was made at
+ * (`made`): one answered after it has moved is not put into what the next facility reads.
  */
-export function changeConsultation(queryClient: QueryClient, encounterId: string, change: (known: Consultation) => Consultation): void {
+export function changeConsultation(queryClient: QueryClient, encounterId: string, change: (known: Consultation) => Consultation, made: string | null): void {
+  if (!stillAt(made))
+    return;
   kept.changed(encounterId, change);
   queryClient.setQueryData<Consultation>(consultationKey(encounterId), known => (known ? begunAt(change(known), readStart(known)) : known));
 }

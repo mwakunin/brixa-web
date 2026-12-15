@@ -15,7 +15,16 @@ export type DetailsBody = paths["/patients/{id}"]["patch"]["requestBody"]["conte
 export type NewIdBody = paths["/patients/{id}/identifiers"]["post"]["requestBody"]["content"]["application/json"];
 export type ContactBody = paths["/patients/{id}/contacts"]["post"]["requestBody"]["content"]["application/json"];
 export type ContactChange = paths["/patients/{id}/contacts/{contactId}"]["patch"]["requestBody"]["content"]["application/json"];
+type AddedContactAnswer = paths["/patients/{id}/contacts"]["post"]["responses"][200]["content"]["application/json"];
+export type IdChange = paths["/patients/{id}/identifiers/{identifierId}"]["patch"]["requestBody"]["content"]["application/json"];
 export type IdentifierType = NewIdBody["type"];
+
+/** An ID number on file as typed: its kind and number may be put right, never taken off. */
+export interface IdDraft {
+  id: string;
+  type: IdentifierType;
+  value: string;
+}
 
 /** A next of kin or guardian as typed: one on file has its id, one being added has none. */
 export interface ContactDraft {
@@ -40,29 +49,38 @@ export interface DetailsDraft {
   residence: string;
   /** Why there is no identity document, said only while none is on file. */
   noId: "not_carried" | "none_held" | null;
+  ids: IdDraft[];
   newIdType: IdentifierType;
   newIdNumber: string;
   contacts: ContactDraft[];
 }
 
-/** What the changes are sent as: each part only when something in it changed. A next of kin keeps their place in the form. */
+/**
+ * What the changes are sent as: each part only when something in it
+ * changed. A next of kin keeps their place in the form. An identity document
+ * corrected to another kind of number (`demotes`) is sent after the new
+ * number and the other corrections: the API takes it only with another
+ * document on file, or the reason there is none.
+ */
 export interface Correction {
   details: DetailsBody | null;
+  ids: { at: number; id: string; body: IdChange; demotes: boolean }[];
   newId: NewIdBody | null;
   contacts: { at: number; id: string; body: ContactChange }[];
   newContacts: { at: number; body: ContactBody }[];
 }
 
 /** One of the requests a correction is sent as. */
-export type Step = "details" | "newId" | { contact: number };
+export type Step = "details" | { identifier: number } | "newId" | { contact: number };
 
 /**
  * What was saved before a request was refused, as each answer had it: the
- * details, the new ID number, and each next of kin changed or added, by
- * their place in the form as it was sent.
+ * details, each ID number corrected, the new ID number, and each next of kin
+ * changed or added, by their place in the form as it was sent.
  */
 export interface Progress {
   details: PatientRecord | null;
+  identifiers: { at: number; identifier: PatientRecord["identifiers"][number] }[];
   idAdded: boolean;
   contacts: { at: number; contact: PatientRecord["contacts"][number] }[];
 }
@@ -79,7 +97,7 @@ export class CorrectionRefused extends ApiError {
 }
 
 type ContactField = "name" | "relationship" | "phone" | "idNumber";
-export type DetailsField = "givenName" | "middleNames" | "familyName" | "sex" | "dateOfBirth" | "age" | "phone" | "residence" | "newIdNumber" | `contacts.${number}.${ContactField}`;
+export type DetailsField = "givenName" | "middleNames" | "familyName" | "sex" | "dateOfBirth" | "age" | "phone" | "residence" | "noId" | `identifiers.${number}.value` | "newIdNumber" | `contacts.${number}.${ContactField}`;
 export type DetailsProblems = Partial<Record<DetailsField, string>>;
 
 /** The documents that say who a patient is, as against a number such as SHA's. */
@@ -98,6 +116,19 @@ export const emptyContact: ContactDraft = { id: null, name: "", relationship: ""
 /** Whether the record holds a document that says who the patient is. */
 export function holdsIdentityDocument(record: PatientRecord): boolean {
   return record.identifiers.some(identifier => IDENTITY_DOCUMENTS.includes(identifier.type));
+}
+
+/** Whether the form, saved, leaves a document that says who the patient is on file: one on file as typed, or one added. */
+function formHoldsDocument(draft: DetailsDraft, newId: { type: IdentifierType } | null): boolean {
+  return draft.ids.some(identifier => IDENTITY_DOCUMENTS.includes(identifier.type)) || (newId !== null && IDENTITY_DOCUMENTS.includes(newId.type));
+}
+
+/** The new ID number typed, once it is: an empty one adds nothing. */
+const typedNewId = (draft: DetailsDraft) => (filled(draft.newIdNumber) ? { type: draft.newIdType, value: draft.newIdNumber.trim() } : null);
+
+/** Whether the form asks why there is no identity document: saved, it would leave none on file. A number being added counts once it is typed. */
+export function asksWhyNoId(draft: DetailsDraft): boolean {
+  return !formHoldsDocument(draft, typedNewId(draft));
 }
 
 /** A next of kin on file as the form shows them. */
@@ -126,6 +157,7 @@ export function detailsDraft(record: PatientRecord): DetailsDraft {
     phone: shown(record.phone),
     residence: record.residence ?? "",
     noId: record.noIdReason === "not_carried" || record.noIdReason === "none_held" ? record.noIdReason : null,
+    ids: record.identifiers.map(({ id, type, value }) => ({ id, type, value })),
     newIdType: "national_id",
     newIdNumber: "",
     contacts: record.contacts.map(contactDraft),
@@ -193,13 +225,35 @@ export function correction(record: PatientRecord, draft: DetailsDraft, today: st
     changed.push(words.changes.residence);
   }
 
-  const newId = filled(draft.newIdNumber) ? { type: draft.newIdType, value: draft.newIdNumber.trim() } : null;
+  // An ID number on file is put right in place: its kind, its number or both. One emptied is kept, as the API keeps it.
+  const ids: Correction["ids"] = [];
+  draft.ids.forEach((typed, at) => {
+    const onFile = record.identifiers.find(known => known.id === typed.id);
+    const value = typed.value.trim();
+    if (!onFile || (typed.type === onFile.type && value === onFile.value))
+      return;
+    changed.push(words.changes.identifier(en.patients.documents[onFile.type]));
+    if (!filled(value)) {
+      problems[`identifiers.${at}.value`] = words.idKept;
+      return;
+    }
+    const demotes = IDENTITY_DOCUMENTS.includes(onFile.type) && !IDENTITY_DOCUMENTS.includes(typed.type);
+    ids.push({ at, id: onFile.id, body: { ...(typed.type !== onFile.type && { type: typed.type }), ...(value !== onFile.value && { value }) }, demotes });
+  });
+
+  const newId = typedNewId(draft);
   if (newId)
     changed.push(words.changes.newId);
-  // A document added says why there was none; until then the reason may be put right, beside another number too.
-  if (!holdsIdentityDocument(record) && !(newId && IDENTITY_DOCUMENTS.includes(newId.type)) && draft.noId !== null && draft.noId !== record.noIdReason) {
-    details.noIdReason = draft.noId;
-    changed.push(words.changes.noId);
+  // A document added says why there was none; until then the reason may be put right, beside another number too. The
+  // only identity document corrected to another kind of number needs the reason there is none, sent before it.
+  if (asksWhyNoId(draft)) {
+    if (draft.noId !== null && draft.noId !== record.noIdReason) {
+      details.noIdReason = draft.noId;
+      changed.push(words.changes.noId);
+    }
+    else if (draft.noId === null && holdsIdentityDocument(record)) {
+      problems.noId = words.whyNoIdNeeded;
+    }
   }
 
   const contacts: Correction["contacts"] = [];
@@ -251,19 +305,14 @@ export function correction(record: PatientRecord, draft: DetailsDraft, today: st
     return { ok: false, problems, changed };
   return {
     ok: true,
-    correction: { details: Object.keys(details).length > 0 ? details : null, newId, contacts, newContacts },
+    correction: { details: Object.keys(details).length > 0 ? details : null, ids, newId, contacts, newContacts },
     changed,
   };
 }
 
-/**
- * The next of kin an answer holds that the form did not know of: the one
- * just added, found by the name sent. Those added before it in the same
- * press are passed as `taken`.
- */
-export function addedContact(draft: DetailsDraft, answer: PatientRecord, name: string, taken: string[]): PatientRecord["contacts"][number] | null {
-  const known = new Set([...draft.contacts.flatMap(contact => (contact.id === null ? [] : [contact.id])), ...taken]);
-  return answer.contacts.find(contact => !known.has(contact.id) && contact.name === name) ?? null;
+/** The next of kin just added, by the id the answer names: another may have the same name. */
+export function addedContact(answer: AddedContactAnswer): PatientRecord["contacts"][number] | null {
+  return answer.contacts.find(contact => contact.id === answer.addedContactId) ?? null;
 }
 
 const ALONE = ["givenName", "middleNames", "familyName", "sex", "phone", "residence", "noId"] as const;
@@ -272,10 +321,11 @@ const CONTACT_FIELDS = ["name", "relationship", "phone", "idNumber"] as const;
 
 /**
  * A part of the form the clerk changes as one: each field on its own, the
- * date of birth and the age together, and each field of a next of kin on
- * file, by their id. A new ID number and someone added are only ever typed.
+ * date of birth and the age together, an ID number on file (its kind and
+ * number together) and each field of a next of kin on file, by their id. A
+ * new ID number and someone added are only ever typed.
  */
-export type EditKey = typeof ALONE[number] | "born" | `contact.${string}.${ContactField}`;
+export type EditKey = typeof ALONE[number] | "born" | `identifier.${string}` | `contact.${string}.${ContactField}`;
 
 /**
  * The form as the clerk has it: what is typed, the parts they changed since
@@ -294,12 +344,23 @@ export interface CorrectionForm {
 /** The form as it opens on the record. */
 export const openedForm = (record: PatientRecord): CorrectionForm => ({ draft: detailsDraft(record), edited: [], saved: [], idSaved: null });
 
-/** `draft` with the parts `keys` holds as typed, and the rest from `rest`; a new ID number and those added stay as typed. */
+/**
+ * `draft` with the parts `keys` holds as typed, and the rest from `rest`; a new ID number and those added stay as
+ * typed. An ID number on file in `rest` the draft never showed (added by a press, or at another desk) comes after
+ * those it shows, which keep their places.
+ */
 function taking(draft: DetailsDraft, keys: ReadonlySet<string>, rest: DetailsDraft): DetailsDraft {
   return {
     ...draft,
     ...Object.fromEntries(ALONE.map(field => [field, keys.has(field) ? draft[field] : rest[field]])),
     ...Object.fromEntries(BORN.map(field => [field, keys.has("born") ? draft[field] : rest[field]])),
+    ids: [
+      ...draft.ids.map((identifier) => {
+        const is = rest.ids.find(one => one.id === identifier.id);
+        return !is || keys.has(`identifier.${identifier.id}`) ? identifier : is;
+      }),
+      ...rest.ids.filter(is => !draft.ids.some(one => one.id === is.id)),
+    ],
     contacts: draft.contacts.map((contact) => {
       const is = contact.id === null ? undefined : rest.contacts.find(one => one.id === contact.id);
       if (!is)
@@ -359,6 +420,28 @@ export function contactEdited(form: CorrectionForm, at: number, patch: Partial<C
   };
 }
 
+/**
+ * The form once the clerk changes the ID number on file at `at`, as shown
+ * (`shown`): its kind and number are taken together, from those shown when
+ * first changed. One the form did not open with is kept in its place too.
+ */
+export function idEdited(form: CorrectionForm, shown: DetailsDraft, at: number, patch: Partial<Pick<IdDraft, "type" | "value">>): CorrectionForm {
+  const from = shown.ids[at];
+  if (!from)
+    return form;
+  const key = `identifier.${from.id}` as const;
+  return {
+    ...form,
+    draft: { ...form.draft, ids: shown.ids.map((identifier, index) => (index === at ? { ...from, ...patch } : form.draft.ids[index] ?? identifier)) },
+    edited: withKeys(form.edited, [key]),
+  };
+}
+
+/** The form with the ID number on file `id` put back: it follows the record again. */
+export function idKept(form: CorrectionForm, id: string): CorrectionForm {
+  return { ...form, edited: form.edited.filter(key => key !== `identifier.${id}`) };
+}
+
 /** The form with the next of kin on file `id` put back: they follow the record again. */
 export function contactKept(form: CorrectionForm, id: string): CorrectionForm {
   return { ...form, edited: form.edited.filter(key => !key.startsWith(`contact.${id}.`)) };
@@ -381,9 +464,10 @@ const SAVES: Partial<Record<keyof DetailsBody, EditKey>> = {
  * The form as it was sent, once what a press refused part way saved is
  * known: each part saved is the clerk's no longer, and follows the record,
  * which has it, until they change it again; it keeps the value saved (a
- * phone as printed) for the Done message. The new ID number is on the
- * record and no longer typed, and each next of kin added is on file by
- * their id, so the next press sends none of it again. Put into the form
+ * phone as printed) for the Done message. Each ID number corrected is as
+ * saved, the new ID number is on the record and no longer typed, and each
+ * next of kin added is on file by their id, so the next press sends none of
+ * it again. Put into the form
  * once, when the refusal comes: what is typed after it stays.
  */
 export function afterProgress(form: CorrectionForm, sent: Correction, progress: Progress): CorrectionForm {
@@ -393,12 +477,17 @@ export function afterProgress(form: CorrectionForm, sent: Correction, progress: 
     const id = form.draft.contacts[at]?.id;
     return id ? CONTACT_FIELDS.map(field => `contact.${id}.${field}` as const) : [];
   });
-  const saved: EditKey[] = [...details, ...contacts];
+  const identifiers = progress.identifiers.map(({ identifier }) => `identifier.${identifier.id}` as const);
+  const saved: EditKey[] = [...details, ...identifiers, ...contacts];
   const keys = new Set(saved);
   return {
     draft: {
       ...form.draft,
       ...(answer && Object.fromEntries(details.flatMap(key => (key === "born" ? BORN : [key as typeof ALONE[number]]).map(field => [field, answer[field]])))),
+      ids: form.draft.ids.map((typed, at) => {
+        const known = progress.identifiers.find(one => one.at === at)?.identifier;
+        return known ? { id: known.id, type: known.type, value: known.value } : typed;
+      }),
       ...(progress.idAdded && { newIdNumber: "" }),
       contacts: form.draft.contacts.map((contact, at) => {
         const known = progress.contacts.find(one => one.at === at);
@@ -413,7 +502,7 @@ export function afterProgress(form: CorrectionForm, sent: Correction, progress: 
 
 /** Whether a correction changes anything. */
 export function changesAnything(change: Correction): boolean {
-  return change.details !== null || change.newId !== null || change.contacts.length > 0 || change.newContacts.length > 0;
+  return change.details !== null || change.ids.length > 0 || change.newId !== null || change.contacts.length > 0 || change.newContacts.length > 0;
 }
 
 /**
@@ -425,6 +514,12 @@ export function detailsProblem(request: Step, path: string): { field: DetailsFie
   const [first] = path.split(".");
   if (request === "newId")
     return { field: "newIdNumber", problem: notAccepted.id };
+  if (typeof request === "object" && "identifier" in request) {
+    // The only identity document corrected away, with no reason on file: asked for beside the numbers.
+    if (first === "noIdReason")
+      return { field: "noId", problem: words.whyNoIdNeeded };
+    return { field: `identifiers.${request.identifier}.value`, problem: notAccepted.id };
+  }
   if (typeof request === "object") {
     const at = request.contact;
     if (first === "phone")
@@ -453,6 +548,17 @@ export function detailsProblem(request: Step, path: string): { field: DetailsFie
     default:
       return null;
   }
+}
+
+/**
+ * A refusal said at the field it is about, in the API's words: an ID number
+ * corrected to one this record has already.
+ */
+export function refusedAt(error: CorrectionRefused): { field: DetailsField; problem: string } | null {
+  const { step, refusal } = error;
+  if (typeof step === "object" && "identifier" in step && refusal.kind === "refused" && refusal.code === "already_on_file")
+    return { field: `identifiers.${step.identifier}.value`, problem: refusal.message };
+  return null;
 }
 
 /** The kinds of ID number a patient may have added, identity documents first. */
