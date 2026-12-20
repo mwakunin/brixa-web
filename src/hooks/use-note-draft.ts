@@ -49,6 +49,15 @@ export type NoteSaving
     | { kind: "unsaved"; why: string; noAnswer: boolean };
 
 /**
+ * What the save says: a failed save stands while there are words to save
+ * (`unsaved`) or a write awaits its answer (`awaited`); once the words are
+ * put back as the API has them, saved `at`, it is over.
+ */
+export function shownSaving(status: NoteSaving, unsaved: boolean, awaited: boolean, at: string | null): NoteSaving {
+  return status.kind === "unsaved" && !unsaved && !awaited ? { kind: "saved", at } : status;
+}
+
+/**
  * Saves the doctor's draft note as they type: the first save makes the draft
  * (`POST /encounters/{id}/notes`), and each later one replaces its words
  * (`PUT /notes/{id}`), once the typing has paused. Typing never waits on a
@@ -179,5 +188,5 @@ export function useNoteDraft({ encounterId, saved, start, draft }: {
     return save();
   }, [save]);
 
-  return { status, flush };
+  return { status: shownSaving(status, unsaved, awaited, saved?.updatedAt ?? null), flush };
 }

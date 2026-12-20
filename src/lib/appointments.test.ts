@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { type Appointment, appointmentLine, bookableClinics, bookBody, type BookDraft, CANCEL_REASONS, changeable, changeBody, type ChangeDraft, chosenDay, dayBounds, doneTitle, EMPTY_BOOKING, heldPick, NO_DAY, NOTE_MAX, reviewBounds, reviewDay, reviewFields, standing } from "./appointments";
+import { type Appointment, appointmentLine, bookableClinics, bookBody, type BookDraft, CANCEL_REASONS, changeable, changeBody, type ChangeDraft, chosenDay, dayBounds, doneTitle, EMPTY_BOOKING, heldPick, NO_DAY, NOTE_MAX, reminderToCome, reviewBounds, reviewDay, reviewFields, standing } from "./appointments";
 import { NO_REASON } from "./reasons";
 
 const today = "2026-12-15";
+/** 10:00 in Nairobi, on `today`. */
+const morning = new Date("2026-12-15T07:00:00.000Z");
 
 const general = { id: "sp-gen", name: "General OPD" };
 const dental = { id: "sp-den", name: "Dental clinic" };
@@ -74,14 +76,14 @@ describe("booking", () => {
   const waitForTexts = "The answer about texts is not saved yet: wait for it, or try it again.";
 
   it("sends the clinic and the day, with the clinic's name and the answer about texts kept for the Done", () => {
-    expect(bookBody(ready, withPhone, [general, dental], today, false)).toEqual({
+    expect(bookBody(ready, withPhone, [general, dental], today, false, morning)).toEqual({
       ok: true,
       body: { patientId: "p-1", servicePointId: "sp-gen", date: "2026-12-22", clinic: "General OPD", texts: true },
     });
   });
 
   it("asks for everything missing at once", () => {
-    expect(bookBody(EMPTY_BOOKING, { ...withPhone, smsReminders: null }, [general], today, false)).toEqual({
+    expect(bookBody(EMPTY_BOOKING, { ...withPhone, smsReminders: null }, [general], today, false, morning)).toEqual({
       ok: false,
       problems: {
         clinic: "Choose the clinic.",
@@ -93,21 +95,32 @@ describe("booking", () => {
   });
 
   it("asks for the clinic again when the one chosen is no longer offered", () => {
-    expect(bookBody(ready, withPhone, [dental], today, false)).toEqual({ ok: false, problems: { clinic: "Choose the clinic." } });
+    expect(bookBody(ready, withPhone, [dental], today, false, morning)).toEqual({ ok: false, problems: { clinic: "Choose the clinic." } });
   });
 
   it("asks to check the number again once it has changed since it was checked", () => {
-    expect(bookBody(ready, { ...withPhone, phone: "+254722000111" }, [general], today, false)).toEqual({ ok: false, problems: { phone: "Check the phone number with the patient first." } });
+    expect(bookBody(ready, { ...withPhone, phone: "+254722000111" }, [general], today, false, morning)).toEqual({ ok: false, problems: { phone: "Check the phone number with the patient first." } });
   });
 
   it("books with either answer about texts, and asks nothing about a phone or texts of a patient with no phone", () => {
-    expect(bookBody(ready, { ...withPhone, smsReminders: false }, [general], today, false)).toMatchObject({ ok: true, body: { texts: false } });
-    expect(bookBody({ ...ready, phoneChecked: null }, { id: "p-1", phone: null, smsReminders: null }, [general], today, false)).toMatchObject({ ok: true, body: { texts: false } });
+    expect(bookBody(ready, { ...withPhone, smsReminders: false }, [general], today, false, morning)).toMatchObject({ ok: true, body: { texts: false } });
+    expect(bookBody({ ...ready, phoneChecked: null }, { id: "p-1", phone: null, smsReminders: null }, [general], today, false, morning)).toMatchObject({ ok: true, body: { texts: false } });
+  });
+
+  it("says a reminder text goes only while 17:00 the day before, in Nairobi, is still to come: the API queues none after", () => {
+    const evening = new Date("2026-12-15T14:00:00.000Z");
+    expect([
+      reminderToCome(today, morning),
+      reminderToCome("2026-12-16", new Date(evening.getTime() - 60_000)),
+      reminderToCome("2026-12-16", evening),
+      reminderToCome("2026-12-22", evening),
+    ]).toEqual([false, true, false, true]);
+    expect(bookBody({ ...ready, pick: { when: "another", day: today } }, withPhone, [general], today, false, morning)).toMatchObject({ ok: true, body: { date: today, texts: false } });
   });
 
   it("waits for an answer about texts still being saved, whatever the record says meanwhile", () => {
-    expect(bookBody(ready, withPhone, [general], today, true)).toEqual({ ok: false, problems: { texts: waitForTexts } });
-    expect(bookBody(ready, { ...withPhone, smsReminders: null }, [general], today, true)).toEqual({ ok: false, problems: { texts: waitForTexts } });
+    expect(bookBody(ready, withPhone, [general], today, true, morning)).toEqual({ ok: false, problems: { texts: waitForTexts } });
+    expect(bookBody(ready, { ...withPhone, smsReminders: null }, [general], today, true, morning)).toEqual({ ok: false, problems: { texts: waitForTexts } });
   });
 });
 

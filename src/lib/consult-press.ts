@@ -78,6 +78,12 @@ export interface ConsultDraft {
    * doctor turns to another patient, and their panel shown again holds what it checked as it started.
    */
   pressing: boolean;
+  /**
+   * Whether the doctor is asked if the patient has gone, kept with the patient as the press is: a mark waits for the
+   * note's save, and goes on while another patient is shown. Null until the asking is opened or put away, when a mark
+   * made and not done with still asks.
+   */
+  askingGone: boolean | null;
 }
 
 /**
@@ -110,6 +116,7 @@ export const emptyConsult: ConsultDraft = {
   review: null,
   progress: { ordered: 0, toRecord: [], recorded: 0, prescribed: null, booked: null, signed: false },
   pressing: false,
+  askingGone: null,
 };
 
 /** One repeat-safe write: what it sent, while that has no answer, and its press, which then sends that again. */

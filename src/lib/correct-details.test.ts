@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { PatientRecord } from "./patients";
 
 import { ApiError } from "./api/refusal";
-import { addedContact, afterProgress, asksWhyNoId, changesAnything, contactEdited, contactKept, correction, type CorrectionForm, CorrectionRefused, detailsDraft, detailsProblem, edited, emptyContact, idEdited, idKept, openedForm, refusedAt, shownForm, sinceOpened } from "./correct-details";
+import { addedContact, afterProgress, asksWhyNoId, changedSinceOpened, changesAnything, confirmed, contactEdited, contactKept, correction, type CorrectionForm, CorrectionRefused, detailsDraft, detailsProblem, edited, emptyContact, idEdited, idKept, openedForm, refusedAt, shownForm, sinceOpened } from "./correct-details";
 
 const today = "2026-12-14";
 
@@ -318,10 +318,40 @@ describe("a correction made at another desk while the form is open", () => {
     expect(shownForm(typed, detailsDraft(later)).ids.map(one => one.value)).toEqual(["31204567", "A124", "B2"]);
   });
 
+  it("lists a change to an ID number added since it opened in what was saved, though the form opened without it", () => {
+    const birth = { id: "i-4", type: "birth_certificate" as const, value: "B1", addedAt: "2026-12-14T06:00:00.000Z" };
+    const now = { ...record, identifiers: [...record.identifiers, birth] };
+    const typed = idEdited(opened, shownForm(opened, detailsDraft(now)), 1, { value: "B2" });
+    const changed = correction(now, shownForm(typed, detailsDraft(now)), today).changed;
+
+    expect([changed.length, changedSinceOpened(record, now, typed, today)]).toEqual([1, changed]);
+  });
+
   it("keeps someone being added, and a number being added, as typed", () => {
     const typed = edited(opened, draft, { newIdNumber: "A123", contacts: [...draft.contacts, { ...emptyContact, name: "Grace Njeri" }] });
 
     expect(shownForm(typed, detailsDraft(elsewhere))).toMatchObject({ newIdNumber: "A123", contacts: [{ relationship: "Brother" }, { id: null, name: "Grace Njeri" }] });
+  });
+});
+
+describe("a number another patient has, saved anyway", () => {
+  it("names the number checked, its kind and its number both, so a half changed meanwhile at another desk is not saved unchecked", () => {
+    const typed = idEdited(openedForm(record), draft, 0, { type: "passport" });
+    const found = correction(record, shownForm(typed, draft), today);
+    if (!found.ok)
+      throw new Error("The correction has a problem");
+
+    expect(found.correction.ids.map(one => one.body)).toEqual([{ type: "passport" }]);
+    expect(confirmed(found.correction, { step: { identifier: 0 }, sent: { type: "passport", value: "31204567" } }).ids.map(one => one.body)).toEqual([{ type: "passport", value: "31204567", confirmNotDuplicate: true }]);
+  });
+
+  it("is the new number as typed, confirmed, with any other correction as it was", () => {
+    const typed = edited(openedForm(record), draft, { newIdType: "passport", newIdNumber: "A123", phone: "0712 345 679" });
+    const found = correction(record, shownForm(typed, draft), today);
+    if (!found.ok)
+      throw new Error("The correction has a problem");
+
+    expect(confirmed(found.correction, { step: "newId", sent: { type: "passport", value: "A123" } })).toEqual({ ...found.correction, newId: { type: "passport", value: "A123", confirmNotDuplicate: true } });
   });
 });
 

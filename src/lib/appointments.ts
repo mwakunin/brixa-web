@@ -2,7 +2,7 @@ import type { paths } from "@/lib/api/schema";
 import type { PatientRecord } from "@/lib/patients";
 import type { ReasonPick, ReasonProblem } from "@/lib/reasons";
 
-import { addDays, daysFrom, printedWeekday } from "@/lib/dates";
+import { addDays, daysFrom, msUntilDayAfter, printedWeekday } from "@/lib/dates";
 import { reasonLine, reasonProblem } from "@/lib/reasons";
 import { en } from "@/strings/en";
 
@@ -92,13 +92,21 @@ export interface BookDraft {
 
 export const EMPTY_BOOKING: BookDraft = { clinicId: null, pick: NO_DAY, phoneChecked: null };
 
-/** What a booking sends, with the clinic's name and the answer about texts for its Done. */
+/** What a booking sends, with the clinic's name, and whether a reminder text goes, for its Done. */
 export interface BookBody {
   patientId: string;
   servicePointId: string;
   date: string;
   clinic: string;
   texts: boolean;
+}
+
+/** The hour, Kenyan time, the day before an appointment, that the API texts its reminder at. */
+const REMINDER_HOUR = 17;
+
+/** Whether the reminder for an appointment on `date` is still to go at `at`: the API queues none once its time has passed. */
+export function reminderToCome(date: string, at: Date): boolean {
+  return msUntilDayAfter(addDays(date, -2), at) + REMINDER_HOUR * 3_600_000 > 0;
 }
 
 export type BookProblems = Partial<Record<"clinic" | "day" | "phone" | "texts", string>>;
@@ -109,6 +117,8 @@ export type BookProblems = Partial<Record<"clinic" | "day" | "phone" | "texts", 
  * answer about texts, which the API needs before a first booking at the desk.
  * An answer still being saved (`textsAwaited`) is waited for: until it is in,
  * the record may still hold the one it replaces, and the Done would say that.
+ * The Done says a reminder text goes to a patient who said yes only while its
+ * time is still to come at `at`, the API's time.
  */
 export function bookBody(
   draft: BookDraft,
@@ -116,6 +126,7 @@ export function bookBody(
   clinics: readonly Pick<ServicePoint, "id" | "name">[],
   today: string,
   textsAwaited: boolean,
+  at: Date,
 ): { ok: true; body: BookBody } | { ok: false; problems: BookProblems } {
   const problems: BookProblems = {};
   const clinic = clinics.find(known => known.id === draft.clinicId);
@@ -132,7 +143,7 @@ export function bookBody(
     problems.texts = words.askTexts;
   if (!clinic || "problem" in day || problems.phone || problems.texts)
     return { ok: false, problems };
-  return { ok: true, body: { patientId: record.id, servicePointId: clinic.id, date: day.day, clinic: clinic.name, texts: record.phone !== null && record.smsReminders === true } };
+  return { ok: true, body: { patientId: record.id, servicePointId: clinic.id, date: day.day, clinic: clinic.name, texts: record.phone !== null && record.smsReminders === true && reminderToCome(day.day, at) } };
 }
 
 // ---------------------------------------------------------------------------

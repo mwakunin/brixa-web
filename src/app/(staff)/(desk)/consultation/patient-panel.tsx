@@ -163,8 +163,9 @@ function Consult({ entry, clinic, details, consultation, onReadAgain, draft, set
   const encounterId = entry.encounterId;
   const name = entry.patient.name;
   const gone = useMarkGone(encounterId, entry.entryId);
-  // Asking whether the patient has gone; asked already, and waiting for its answer, when shown again.
-  const [asking, setAsking] = useState(() => hasAction(goneAction(encounterId, entry.entryId)));
+  // Asking whether the patient has gone, kept with the patient: as left when shown again, its mark's press going on.
+  const asking = draft.askingGone ?? hasAction(goneAction(encounterId, entry.entryId));
+  const setAsking = (askingGone: boolean) => setDraft(known => ({ ...known, askingGone }));
   const askedOnce = useRef(asking);
   const today = useBusinessDate();
   const complaint = consultation.complaint?.text ?? null;
@@ -619,6 +620,9 @@ function Consult({ entry, clinic, details, consultation, onReadAgain, draft, set
   const label = sendLabel(said, name);
   // The review the press books: as it was sent while that waits for its answer, else the day typed.
   const waitingReview = waitingIn(book.state)?.body ?? null;
+  // Held while it is sent, or the press or a mark runs; one not sent yet is changed while another step awaits its answer,
+  // so a day passed meanwhile (the day typed is today after midnight) is put right before Try again books it.
+  const reviewHeld = running || waitingReview !== null || goneWaiting;
   const reviewAsked = reviewDay(draft.review, today);
   const reviewing = waitingReview !== null || ("day" in reviewAsked && reviewAsked.day !== null);
   const mainLabel = sending ? words.sending : problem?.kind === "no_answer" ? words.tryAgain(label) : label;
@@ -939,7 +943,7 @@ function Consult({ entry, clinic, details, consultation, onReadAgain, draft, set
                         review={waitingReview ? { by: "date", typed: waitingReview.date } : draft.review}
                         today={today}
                         clinic={clinic.name}
-                        held={held}
+                        held={reviewHeld}
                         problem={reviewProblem}
                         dateRef={reviewDate}
                         onChange={changeReview}

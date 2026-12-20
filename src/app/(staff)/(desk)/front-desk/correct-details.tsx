@@ -15,7 +15,9 @@ import {
   addedContact,
   afterProgress,
   asksWhyNoId,
+  changedSinceOpened,
   changesAnything,
+  confirmed,
   type ContactDraft,
   contactEdited,
   contactKept,
@@ -40,7 +42,6 @@ import {
   type Progress,
   refusedAt,
   shownForm,
-  sinceOpened,
   type Step,
 } from "@/lib/correct-details";
 import { businessDate } from "@/lib/dates";
@@ -243,7 +244,6 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
   // The record as the form first opened, kept with the form: what the clerk has changed since is theirs to send, and the
   // Done message lists it, over several presses, and across the form left and opened again.
   const [opened] = useState(() => resumed?.opened ?? record);
-  const [openedDraft] = useState(() => detailsDraft(opened));
   // Next of kin and ID numbers on file opened to be changed, by id; one added, or one changed in a form shown again, is
   // open already.
   const [changing, setChanging] = useState<Set<string>>(() => new Set(typed.edited.flatMap(key => (key.startsWith("contact.") ? [key.split(".")[1]] : []))));
@@ -357,8 +357,8 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
     setRefused(failureText(error));
   }
 
-  /** Saves the form; `confirm` names the number another patient has that the clerk says is still right. */
-  async function send(confirm: DuplicateCheck["step"] | null = null) {
+  /** Saves the form; `confirm` is the number another patient has, as checked, that the clerk says is still right. */
+  async function send(confirm: DuplicateCheck | null = null) {
     setRefused(null);
     if (state.kind === "no_answer") {
       answered(await save.press(state.action.body));
@@ -375,13 +375,8 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
       setRefused(words.nothingToSave);
       return;
     }
-    const { newId, ids } = now.correction;
-    const request = {
-      ...now.correction,
-      ids: ids.map(one => (confirm !== null && confirm !== "newId" && one.at === confirm.identifier ? { ...one, body: { ...one.body, confirmNotDuplicate: true } } : one)),
-      newId: newId && confirm === "newId" ? { ...newId, confirmNotDuplicate: true } : newId,
-    };
-    answered(await save.press({ patientId: record.id, correction: request, changed: correction(opened, sinceOpened(typed, openedDraft), today).changed, form: typed, opened }));
+    const request = confirm ? confirmed(now.correction, confirm) : now.correction;
+    answered(await save.press({ patientId: record.id, correction: request, changed: changedSinceOpened(opened, record, typed, today), form: typed, opened }));
   }
 
   // "See the marked fields" goes once none is left; a refusal of the API's stays until the next press. One that
@@ -390,7 +385,7 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
     ? (refused === en.register.checkFields && Object.keys(problems).length === 0 ? null : refused)
     : state.kind === "refused" && duplicate === null ? failureText(state.error) : null;
   const warning = (step: DuplicateCheck["step"]) => duplicate && stillChecked && (step === "newId" ? duplicate.step === "newId" : duplicate.step !== "newId" && duplicate.step.identifier === step.identifier)
-    ? <DuplicateWarning duplicate={duplicate} held={held} onSamePerson={onSamePerson} onAnyway={() => void send(duplicate.step)} />
+    ? <DuplicateWarning duplicate={duplicate} held={held} onSamePerson={onSamePerson} onAnyway={() => void send(duplicate)} />
     : null;
 
   return (

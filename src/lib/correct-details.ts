@@ -387,6 +387,32 @@ export function sinceOpened(form: CorrectionForm, opened: DetailsDraft): Details
   return form.idSaved && !filled(since.newIdNumber) ? { ...since, newIdType: form.idSaved.type, newIdNumber: form.idSaved.value } : since;
 }
 
+/**
+ * The words for what the clerk has changed since the form opened (`opened`),
+ * for the Done to list it all: an ID number added at another desk since,
+ * then corrected here, is counted against the record as read now (`now`).
+ */
+export function changedSinceOpened(opened: PatientRecord, now: PatientRecord, form: CorrectionForm, today: string): string[] {
+  const added = now.identifiers.filter(is => !opened.identifiers.some(was => was.id === is.id));
+  return correction({ ...opened, identifiers: [...opened.identifiers, ...added] }, sinceOpened(form, detailsDraft(opened)), today).changed;
+}
+
+/**
+ * The correction sent again with the clerk's word that the number another
+ * patient has is still right: the number checked (`confirm`), at its place
+ * in the form, or the new one. A number on file names its kind and its
+ * number both, so the word applies to the pair checked, never to a half
+ * changed meanwhile at another desk, which the API would save unchecked.
+ */
+export function confirmed(correction: Correction, confirm: { step: "newId" | { identifier: number }; sent: { type: IdentifierType; value: string } }): Correction {
+  const { step, sent } = confirm;
+  return {
+    ...correction,
+    ids: correction.ids.map(one => (step !== "newId" && one.at === step.identifier ? { ...one, body: { ...one.body, ...sent, confirmNotDuplicate: true } } : one)),
+    newId: correction.newId && step === "newId" ? { ...correction.newId, confirmNotDuplicate: true } : correction.newId,
+  };
+}
+
 /** The parts a change to the form changes. */
 function editsOf(patch: Partial<DetailsDraft>): EditKey[] {
   return Object.keys(patch).flatMap((key) => {

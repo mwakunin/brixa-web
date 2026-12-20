@@ -13,7 +13,7 @@ import { patientKey, SEARCH_MAX_LENGTH, SEARCH_MIN_LENGTH, searchesKey, usePatie
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER, madeHere, putAnswer, unwrapReplayed } from "@/lib/api/repeat-safe";
+import { IDEMPOTENCY_HEADER, madeHere, putAnswer, unwrapReplayed, waitingIn } from "@/lib/api/repeat-safe";
 import { chosenFacilityId } from "@/lib/facility";
 import { dropDraft, keepDraft, keptDraft } from "@/lib/kept-drafts";
 import { type FoundPatient, fullName, type PatientRecord } from "@/lib/patients";
@@ -270,7 +270,9 @@ export function SameAsNote({ marked, kept, justNow, undo }: {
   const main = useRef<HTMLButtonElement>(null);
   const { state } = undo;
   const held = state.kind === "sending" || state.kind === "no_answer";
-  const sent = sentBody<Undoing>(undoAction(marked.id));
+  // Shown again: an undo waiting for its answer, as sent; else the reason left open. One refused, then put away with
+  // Keep the mark, is not opened again.
+  const sent = waitingIn(state)?.body ?? null;
   const [left] = useState(() => keptDraft<string>(undoAction(marked.id)));
   const [asking, setAsking] = useState(sent !== null || left !== null);
   const [reason, setReason] = useState(sent?.reason ?? left ?? "");
@@ -345,7 +347,18 @@ export function SameAsNote({ marked, kept, justNow, undo }: {
             <Button ref={main} variant="quiet" disabled={state.kind === "sending"} onClick={() => void send()}>
               {state.kind === "no_answer" ? words.tryAgainUndo : state.kind === "sending" ? words.undoing : words.undo}
             </Button>
-            {!held && <Button variant="link" onClick={() => setAsking(false)}>{words.keep}</Button>}
+            {!held && (
+              <Button
+                variant="link"
+                onClick={() => {
+                  setAsking(false);
+                  setReason("");
+                  setProblem(null);
+                }}
+              >
+                {words.keep}
+              </Button>
+            )}
           </div>
         </div>
       )}

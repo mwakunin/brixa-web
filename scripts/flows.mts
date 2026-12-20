@@ -553,8 +553,8 @@ const pickerFlow: Flow = {
       // The correction's answer is held until the tab is at Sample Hospital, and so is the record's read there.
       let giveAnswer = () => {};
       const answerHeld = new Promise<void>(resolve => (giveAnswer = resolve));
-      let corrected = () => {};
-      const correctedThere = new Promise<void>(resolve => (corrected = resolve));
+      let corrected: (status: number) => void = () => {};
+      const correctedThere = new Promise<number>(resolve => (corrected = resolve));
       let giveRead = () => {};
       const readHeld = new Promise<void>(resolve => (giveRead = resolve));
       let readAsked = () => {};
@@ -567,14 +567,14 @@ const pickerFlow: Flow = {
           return route.fallback();
         const answer = await route.fetch();
         if (westsides)
-          corrected();
+          corrected(answer.status());
         else
           readAsked();
         await (westsides ? answerHeld : readHeld);
         await route.fulfill({ response: answer }).catch(() => undefined);
       });
       await tab.getByRole("button", { name: "Save the changes" }).click();
-      await within("the correction, made at Westside", correctedThere);
+      expect("the correction, saved at Westside", await within("the correction, made at Westside", correctedThere), 200);
       // The next list of facilities says Westside is closed to staff now; the list is stale after 15 s.
       const facilitiesCall = (url: URL) => url.pathname === "/me/facilities";
       await tab.route(facilitiesCall, async (route) => {
@@ -1754,6 +1754,29 @@ const detailsFlow: Flow = {
       expect("the note, once the record kept is opened from the one marked", await foundAs.count(), 0);
     });
 
+    await step("an undo refused, then put away with Keep the mark, is not opened again on coming back from Correct the details", async () => {
+      await search.fill(otherOp);
+      await otherRow.click();
+      await foundAs.waitFor();
+      await openMarked.click();
+      await heading(page).filter({ hasText: otherName }).waitFor();
+      const undoCall = (url: URL) => url.pathname === `/patients/${otherId}/same-person/undo`;
+      await page.route(undoCall, route => (route.request().method() === "POST"
+        ? route.fulfill({ status: 409, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" }, json: { message: "Flows: refused, as made up", code: "flows_refused" } })
+        : route.continue()));
+      await page.getByRole("button", { name: "Not the same person: undo" }).click();
+      const why = page.getByLabel("Why they are not the same person");
+      await why.fill("Flows: to be refused");
+      await page.getByRole("button", { name: "Undo the mark" }).click();
+      await page.getByRole("alert").filter({ hasText: "Flows: refused, as made up" }).waitFor();
+      await page.unroute(undoCall);
+      await page.getByRole("button", { name: "Keep the mark" }).click();
+      await correct.click();
+      await page.getByRole("button", { name: "Leave as it was" }).click();
+      await page.getByRole("button", { name: "Not the same person: undo" }).waitFor();
+      expect("the undo refused and put away, opened again", await why.count(), 0);
+    });
+
     await step("the mark is undone with why there, too short said at its field, and a read of the record under way does not bring the mark back", async () => {
       await search.fill(otherOp);
       await otherRow.click();
@@ -2746,7 +2769,7 @@ const consultationFlow: Flow = {
       expect("notes saved", (await consultationOf(visits[0]!)).notes.length, 0);
     });
 
-    await step("the note is saved as a draft as it is typed, and when the doctor turns to another patient before the typing paused; an allergy half typed is kept, and saved or dropped before the patient goes; words typed just before the patient is marked as gone are saved first, nothing changing or taken back meanwhile, and the mark refused", async () => {
+    await step("the note is saved as a draft as it is typed, and when the doctor turns to another patient before the typing paused; an allergy half typed is kept, and saved or dropped before the patient goes; words typed just before the patient is marked as gone are saved first, nothing changing or taken back meanwhile, the press shown again after another patient, and the mark refused", async () => {
       await page.getByLabel("History", { exact: true }).fill("Flows: travelled two weeks ago");
       await page.getByText(/^Draft, saved at \d\d:\d\d/).waitFor();
       const { notes } = await consultationOf(visits[0]!);
@@ -2804,6 +2827,13 @@ const consultationFlow: Flow = {
       const marking = page.getByRole("button", { name: "Marking…", exact: true });
       await marking.waitFor();
       expect("while the note saves: the press, the way back and the plan", [await marking.isDisabled(), await page.getByRole("button", { name: `${first} is here` }).count(), await plan.isDisabled()], [true, 0, true]);
+      // Turned to another patient and back meanwhile: the asking is kept with the patient, its press going on.
+      const queue = page.getByRole("region", { name: `Waiting for ${clinic}` });
+      await queue.getByRole("button", { name: new RegExp(`^${second}`) }).click();
+      await heading(page).filter({ hasText: second }).waitFor();
+      await queue.getByRole("button", { name: new RegExp(`^${first}`) }).click();
+      await heading(page).filter({ hasText: first }).waitFor();
+      expect("the press, shown again", [await marking.count(), await page.getByRole("button", { name: "Patient has gone" }).count()], [1, 0]);
       giveSave();
       await alert(page, "Not marked").filter({ hasText: "Something was recorded for the patient since they were called in" }).waitFor();
       await page.unroute(noteCall);
@@ -2966,6 +2996,8 @@ const consultationFlow: Flow = {
       });
       await send.click();
       await page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
+      // The review is not sent yet: it can still be put right, a day passed at midnight among others, as what was sent cannot.
+      expect("while the procedure's answer is awaited: the review's two fields, and the medicine's dose", [await reviewDays.isDisabled(), await reviewDate.isDisabled(), await page.getByLabel("Tablets each time").isDisabled()], [false, false, true]);
       await page.getByRole("button", { name: `Try again: sign the note, prescribe and send ${second} to the pharmacy` }).click();
       // Booked before the note is signed: refused, the press stops with what it did, and the note still open.
       await page.getByRole("alert").filter({ hasText: `${second} was not sent on` }).filter({ hasText: "The patient is already booked at this clinic that day" }).filter({ hasText: /The prescription is written: RX-/ }).waitFor();
@@ -2987,7 +3019,7 @@ const consultationFlow: Flow = {
       expect("the review, booked once at the clinic during the visit, by the doctor", appointments.filter(booked => booked.date === ahead(8)).map(booked => [booked.status, booked.servicePoint.name, booked.bookedDuring, booked.bookedBy.name !== deskBooker]), [["booked", clinic, visits[1], true]]);
     });
 
-    await step("the tests, prescriptions and bookings are cancelled, the fees cancelled and the visits closed, so no list keeps a made-up patient", async () => {
+    await step("the bookings are cancelled, so no list keeps a made-up patient", async () => {
       for (const patientId of patients) {
         const { appointments } = await (await clerk.get(`${API_URL}/patients/${patientId}/appointments`, { headers: as() })).json() as { appointments: { id: string; status: string }[] };
         for (const booked of appointments.filter(listed => listed.status === "booked")) {
@@ -2995,6 +3027,9 @@ const consultationFlow: Flow = {
           expect("cancelling a booking", cancelled.status(), 200);
         }
       }
+    }, { always: true });
+
+    await step("the tests and prescriptions are cancelled, the fees cancelled and the visits closed, so no list keeps a made-up patient", async () => {
       const finance = await request.newContext();
       await apiSignIn(finance, seeded("finance"), SEED_PASSWORD);
       for (const visitId of visits) {
@@ -7190,8 +7225,9 @@ const appointmentsFlow: Flow = {
       expect("bookings for that day, as the API keeps them", booked.map(listed => listed.servicePoint.name), ["General OPD"]);
     });
 
-    await step("the review moved onto a day the patient is booked at that clinic is refused, and said; moved to another day, the record says so", async () => {
+    await step("the review moved onto a day the patient is booked at that clinic is refused, and said; moved to another day, the record says so, and a clinic picked for a new booking stays picked", async () => {
       await appointments.click();
+      await page.getByRole("button", { name: "Dental clinic", exact: true }).click();
       await row(ahead(3)).getByRole("button", { name: "Move or cancel" }).click();
       expect("Move it, chosen first", await pressed("Move it"), "true");
       await page.getByRole("button", { name: "In a week", exact: true }).click();
@@ -7206,6 +7242,8 @@ const appointmentsFlow: Flow = {
 
     await step("cancelling asks why first; cancelled through a lost answer, it stays on the list marked Cancelled, with nothing to move", async () => {
       await appointments.click();
+      await row(ahead(7)).waitFor();
+      expect("the clinic picked for a new booking, after the move", await pressed("Dental clinic"), "true");
       await row(ahead(7)).getByRole("button", { name: "Move or cancel" }).click();
       await page.getByRole("button", { name: "Cancel it", exact: true }).click();
       const press = page.getByRole("button", { name: "Cancel the appointment", exact: true });
@@ -7245,7 +7283,7 @@ const appointmentsFlow: Flow = {
       await bookedToday.getByText("No time set · Dental clinic", { exact: true }).waitFor();
     });
 
-    await step("every appointment still booked is cancelled and Baraka's visit too, so no list keeps a made-up patient", async () => {
+    await step("every appointment still booked is cancelled, so no list keeps a made-up patient", async () => {
       if (!facilityId)
         return;
       for (const given of patientIds.keys()) {
@@ -7254,7 +7292,10 @@ const appointmentsFlow: Flow = {
             await ok(`cancelling ${given}'s appointment`, clerk.post(`${API_URL}/appointments/${listed.id}/cancel`, { headers: as(), data: { reason: "Flows: clean up" } }));
         }
       }
-      if (visitId)
+    }, { always: true });
+
+    await step("Baraka's visit is cancelled, so no list keeps a made-up patient", async () => {
+      if (facilityId && visitId)
         await ok("cancelling Baraka's visit", clerk.post(`${API_URL}/encounters/${visitId}/cancel`, { headers: as(), data: { reason: "Flows: opened by mistake" } }));
     }, { always: true });
 

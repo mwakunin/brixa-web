@@ -89,6 +89,21 @@ export async function putAnswer<Data>(queryClient: QueryClient, key: string, que
 }
 
 /**
+ * Reads `queryKey` afresh for the action under `key`, whose answer was given
+ * again and may be older than a read made since: a read of it already under
+ * way is stopped first, not joined, since it may have begun before the write.
+ * The record as read, or null once the tab has moved to another facility.
+ */
+export async function readAfresh<Data>(queryClient: QueryClient, key: string, queryKey: QueryKey, read: () => Promise<Data>): Promise<Data | null> {
+  if (!madeHere(key))
+    return null;
+  await queryClient.cancelQueries({ queryKey, exact: true });
+  if (!madeHere(key))
+    return null;
+  return queryClient.fetchQuery({ queryKey, queryFn: read, staleTime: 0 });
+}
+
+/**
  * A gateway's answer in front of the API (502, 503, 504): it cannot say whether the write behind it was done.
  * The API's own 503s are held the same way, and safely: its startup gate's comes before any route runs, and a
  * route's `try_again` (a write that met another) kept nothing, its key's claim included. Either way the resend

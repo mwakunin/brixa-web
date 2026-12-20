@@ -1,11 +1,11 @@
-import type { QueryClient } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import { chooseFacility } from "@/lib/facility";
 
 import { ApiError, EmptyAnswer, refusalOf } from "./refusal";
-import { ActionStore, inTurn, noAnswer, putAnswer, sentIn, settle, toSend, waitingIn } from "./repeat-safe";
+import { ActionStore, inTurn, noAnswer, putAnswer, readAfresh, sentIn, settle, toSend, waitingIn } from "./repeat-safe";
 
 const visit: { patientId: string; kind: "opd" | "emergency" } = { patientId: "p-1", kind: "opd" };
 
@@ -342,5 +342,40 @@ describe("an answer put into what the screens have read", () => {
     await putAnswer(queryClient, key, ["p-1"], () => ({ name: "answered" }));
 
     expect(reads.get("p-1")).toEqual({ name: "read" });
+  });
+});
+
+describe("a record read afresh after an answer given again", () => {
+  afterEach(() => chooseFacility(null));
+
+  it("is a read of its own: one begun before is stopped, not joined, so what it held never comes back as the answer", async () => {
+    chooseFacility("f-main");
+    const { key } = toSend(null, visit, "f-main");
+    const queryClient = new QueryClient();
+    let giveOlder: (read: string) => void = () => {};
+    const older = queryClient.fetchQuery({ queryKey: ["p-1"], queryFn: () => new Promise<string>(resolve => (giveOlder = resolve)) });
+    older.catch(() => undefined);
+
+    const fresh = readAfresh(queryClient, key, ["p-1"], async () => "read since");
+    giveOlder("read before");
+
+    expect([await fresh, queryClient.getQueryData(["p-1"])]).toEqual(["read since", "read since"]);
+  });
+
+  it("is not made once the tab has moved to another facility, nor when it moves while the read before is stopped", async () => {
+    chooseFacility("f-main");
+    const { key } = toSend(null, visit, "f-main");
+    const reads: string[] = [];
+    const queryClient = new QueryClient();
+    queryClient.cancelQueries = async () => chooseFacility("f-west");
+    const read = async () => {
+      reads.push("read");
+      return "read";
+    };
+
+    const moving = await readAfresh(queryClient, key, ["p-1"], read);
+    const moved = await readAfresh(queryClient, key, ["p-1"], read);
+
+    expect([moving, moved, reads]).toEqual([null, null, []]);
   });
 });

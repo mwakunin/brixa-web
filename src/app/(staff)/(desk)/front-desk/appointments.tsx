@@ -13,8 +13,9 @@ import { appointmentsKey, useServicePoints } from "@/hooks/use-desk";
 import { patientAppointmentsKey, patientKey, usePatientAppointments } from "@/hooks/use-patients";
 import { hasAction, useAwaited, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
+import { apiNow } from "@/lib/api/clock";
 import { failureText, unwrap } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER, madeHere, putAnswer, unwrapReplayed, waitingIn } from "@/lib/api/repeat-safe";
+import { IDEMPOTENCY_HEADER, putAnswer, readAfresh, unwrapReplayed, waitingIn } from "@/lib/api/repeat-safe";
 import {
   type Appointment,
   type AppointmentDone,
@@ -197,7 +198,7 @@ function BookAppointment({ record, saved, draft, onDraft, onChange, onDone, onBa
       await book.press(waiting.body);
       return;
     }
-    const built = bookBody(draft, record, clinics ?? [], today, textsAwaited);
+    const built = bookBody(draft, record, clinics ?? [], today, textsAwaited, apiNow());
     if (!built.ok) {
       setProblems(built.problems);
       setTries(count => count + 1);
@@ -405,14 +406,16 @@ function TextsAnswer({ record, problem, held, onAnswered }: {
   const texts = useRepeatSafe<{ patientId: string; wanted: boolean }, boolean>(textsAction(record.id), async ({ key, body }, signal) => {
     const { data, replayed } = await unwrapReplayed(api.PUT("/patients/{id}/sms-reminders", { params: { path: { id: body.patientId } }, body: { wanted: body.wanted }, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
     // The record takes the answer. One given again, from the first time the key was sent, may be older than a read made
-    // since: the record is read again instead, before the answer stands, so the Yes or No it shows meanwhile is never
-    // taken for the one saved. A read with no answer leaves the answer awaited too: Try again sends the same key, answered
-    // the same way, and reads again. An answer at a facility the tab has left reads nothing here.
-    if (!replayed)
+    // since: the record is read afresh instead, before the answer stands, so the Yes or No it shows meanwhile is never
+    // taken for the one saved, and the Saved says the record's. A read with no answer leaves the answer awaited too: Try
+    // again sends the same key, answered the same way, and reads again. An answer at a facility the tab has left reads
+    // nothing here.
+    if (!replayed) {
       await putAnswer<PatientRecord>(queryClient, key, patientKey(body.patientId), known => known && { ...known, smsReminders: data.smsReminders });
-    else if (madeHere(key))
-      await queryClient.fetchQuery({ queryKey: patientKey(body.patientId), queryFn: () => unwrap(api.GET("/patients/{id}", { params: { path: { id: body.patientId } }, signal })), staleTime: 0 });
-    return data.smsReminders;
+      return data.smsReminders;
+    }
+    const fresh = await readAfresh(queryClient, key, patientKey(body.patientId), () => unwrap(api.GET("/patients/{id}", { params: { path: { id: body.patientId } }, signal })));
+    return fresh?.smsReminders ?? data.smsReminders;
   });
   const { state } = texts;
   const waiting = waitingIn(state);
@@ -497,10 +500,15 @@ function ChangeAppointment({ patientId, draft, onDraft, onDone, onBack }: {
   const waiting = waitingIn(state);
   const held = waiting !== null;
 
+  // The change is done, and goes; a booking begun beside it stays, for the appointments to open as it was left.
   useEffect(() => {
     if (state.kind !== "done")
       return;
-    dropDraft(draftName(patientId));
+    const kept = keptDraft<AppointmentsDraft>(draftName(patientId));
+    if (kept && kept.book !== EMPTY_BOOKING)
+      keepDraft(draftName(patientId), { ...kept, change: null });
+    else
+      dropDraft(draftName(patientId));
     onDone(state.result);
   }, [state, onDone, patientId]);
   useEffect(() => {
