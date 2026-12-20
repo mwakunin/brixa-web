@@ -40,17 +40,21 @@ export function useMarkGone(encounterId: string, entryId: string) {
 /**
  * The panel's foot while asking whether the patient has gone: call once
  * more, then mark them, or go back to them. While the mark waits for its
- * answer, the only way on is Try again.
+ * answer, the only way on is Try again. `first` is what the desk must save
+ * before the visit closes and could not, said with why. While the desk saves
+ * it (`preparing`), the press is under way: nothing is offered but to wait.
  */
-export function GoneFoot({ name, gone, onPress, onBack, mainRef }: {
+export function GoneFoot({ name, gone, onPress, onBack, mainRef, first = null, preparing = false }: {
   name: string;
   gone: ReturnType<typeof useMarkGone>;
   onPress: () => void;
   onBack: () => void;
   mainRef: React.Ref<HTMLButtonElement>;
+  first?: { title: string; why: string } | null;
+  preparing?: boolean;
 }) {
   const { state } = gone;
-  const waiting = state.kind === "sending" || state.kind === "no_answer";
+  const waiting = preparing || state.kind === "sending" || state.kind === "no_answer";
   return (
     <>
       <Alert variant="caution">
@@ -65,6 +69,12 @@ export function GoneFoot({ name, gone, onPress, onBack, mainRef }: {
           <AlertDescription>{en.writes.noAnswer}</AlertDescription>
         </Alert>
       )}
+      {first && (
+        <Alert variant="problem">
+          <AlertTitle>{first.title}</AlertTitle>
+          <AlertDescription>{first.why}</AlertDescription>
+        </Alert>
+      )}
       {state.kind === "refused" && (
         <Alert variant="problem">
           <AlertTitle>{words.notMarked}</AlertTitle>
@@ -72,8 +82,8 @@ export function GoneFoot({ name, gone, onPress, onBack, mainRef }: {
         </Alert>
       )}
       <div className="flex flex-wrap gap-3">
-        <Button ref={mainRef} className="flex-[999_1_300px]" disabled={state.kind === "sending"} onClick={onPress}>
-          {state.kind === "sending" ? words.marking : state.kind === "no_answer" ? words.tryAgainGone(name) : words.markGone(name)}
+        <Button ref={mainRef} className="flex-[999_1_300px]" disabled={preparing || state.kind === "sending"} onClick={onPress}>
+          {preparing || state.kind === "sending" ? words.marking : state.kind === "no_answer" ? words.tryAgainGone(name) : words.markGone(name)}
         </Button>
         {!waiting && <Button variant="second" className="flex-[1_1_auto]" onClick={onBack}>{words.notGone(name)}</Button>}
       </div>

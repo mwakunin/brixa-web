@@ -11,7 +11,7 @@ import { shiftKey, useCurrentShift } from "@/hooks/use-cashier";
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { ApiError, failureText, unwrap } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
+import { IDEMPOTENCY_HEADER, putAnswer, waitingIn } from "@/lib/api/repeat-safe";
 import type { Shift } from "@/lib/cashier";
 import { printedSince } from "@/lib/dates";
 import { centsFromShillings, formatKes } from "@/lib/money";
@@ -42,8 +42,7 @@ export function YourShift() {
     }
     // A read begun before the close would show the shift open, so it is stopped first. The shift read is cleared
     // only while it still shows the shift closed: a replayed answer may come after a newer shift was read.
-    await queryClient.cancelQueries({ queryKey: shiftKey, exact: true });
-    queryClient.setQueryData<Shift | null>(shiftKey, known => (known?.id === closed.id ? null : known));
+    await putAnswer<Shift | null>(queryClient, key, shiftKey, known => (known?.id === closed.id ? null : known));
     void queryClient.invalidateQueries({ queryKey: shiftKey });
     return closed;
   });
@@ -217,8 +216,7 @@ function OpenShift() {
       throw error;
     }
     // A read begun before the shift opened would show none, so it is stopped first.
-    await queryClient.cancelQueries({ queryKey: shiftKey, exact: true });
-    queryClient.setQueryData(shiftKey, opened);
+    await putAnswer<Shift | null>(queryClient, key, shiftKey, opened);
     // Read again all the same: a Try again is answered with the opening's first answer, and that shift may have closed since.
     void queryClient.invalidateQueries({ queryKey: shiftKey, exact: true });
     return opened;

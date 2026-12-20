@@ -9,6 +9,7 @@ import type { paths } from "@/lib/api/schema";
 import type { Allergy } from "@/lib/consultation";
 import type { AllergyDraft } from "@/lib/triage";
 
+import { useWorking } from "@/components/facility-gate";
 import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -47,10 +48,11 @@ export function AllergyForm({ patientId, encounterId, allergy, onChange, onDone,
   saveRef: Ref<HTMLButtonElement>;
   /** Whether the main button is sending the patient on: it checked this form as it started, so nothing changes in it meanwhile. */
   running: boolean;
-  /** Why the patient was not sent on: this allergy is to be saved first. */
+  /** Why the patient was not sent on, or not marked as gone: this allergy is to be saved first. */
   first: string | null;
 }) {
   const queryClient = useQueryClient();
+  const { facility } = useWorking();
   const { allergen, category, reaction, severity } = allergy;
   const [problem, setProblem] = useState<string | undefined>();
   const record = useRepeatSafe<AllergyBody, Allergy>(`allergy:${patientId}`, async ({ key, body }, signal) =>
@@ -70,7 +72,7 @@ export function AllergyForm({ patientId, encounterId, allergy, onChange, onDone,
     if (ended.kind !== "done")
       return;
     const allergy = ended.result;
-    changeConsultation(queryClient, encounterId, known => withAllergy(known, allergy));
+    changeConsultation(queryClient, encounterId, known => withAllergy(known, allergy), facility.id);
     void queryClient.invalidateQueries({ queryKey: allergiesKey(patientId) });
     onDone();
   }

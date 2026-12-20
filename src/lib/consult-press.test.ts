@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { ConsultDraft, ConsultSteps, FinishSent, OrderBody } from "./consult-press";
+import type { Booked, ConsultDraft, ConsultSteps, FinishSent, OrderBody, ReviewBody } from "./consult-press";
 import type { MedicineDraft, Note, Order, PrescriptionBody, Result } from "./consultation";
 
 import { ApiError } from "./api/refusal";
@@ -35,6 +35,10 @@ class Visit {
   read = new Map<string, number>();
   note: "none" | "draft" | "signed" = "draft";
   finished: FinishSent | null = null;
+  /** The days of the reviews booked. */
+  booked: string[] = [];
+  /** A day already booked at the clinic, by the front desk. */
+  taken: string | null = null;
   /** Whether the API brings the patient back once every result is out, decided as they are sent on. */
   comesBack = false;
   readonly broken: string[] = [];
@@ -78,7 +82,7 @@ class Visit {
   }
 
   async send<Body, Done>(name: string, body: Body, write: (body: Body) => Done): Promise<WriteState<Body, Done>> {
-    const action = toSend(waitingIn(this.states.get(name) ?? READY) as Action<Body> | null, body);
+    const action = toSend(waitingIn(this.states.get(name) ?? READY) as Action<Body> | null, body, null);
     if (name !== "finish" && name !== "read" && this.waiting("finish"))
       this.broken.push(`${name}, with no answer yet to sending the patient on`);
     const outcome = this.outcome();
@@ -147,6 +151,7 @@ class Desk {
     visit.onScreen = this.shown.map(shown => shown.id);
     visit.stood.clear();
     const send = this.send();
+    const signedBefore = this.draft.progress.signed;
     const step = <Body, Done>(name: string, write: (body: Body) => Done) => ({ waiting: visit.waiting<Body>(name), press: (body: Body) => visit.send(name, body, write) });
     const steps: ConsultSteps = {
       save: async () => {
@@ -191,6 +196,16 @@ class Desk {
         visit.orders.push(placed);
         return placed;
       }),
+      book: step("book", (body: ReviewBody) => {
+        visit.acted("booked a review");
+        // Before the note is signed by this press: a refused booking stops it while all is still open.
+        if (visit.note === "signed" && !signedBefore)
+          visit.broken.push("booked a review after this press signed the note");
+        if (body.date === visit.taken)
+          throw refusal("already_booked");
+        visit.booked.push(body.date);
+        return { date: body.date } as Booked;
+      }),
       sign: step("sign", ({ noteId }: { noteId: string }) => {
         visit.acted("signed the note");
         if (visit.note === "signed" || noteId !== "n")
@@ -222,6 +237,7 @@ class Desk {
       draft: this.draft,
       shown: this.shown,
       prescription: this.draft.medicines.length > 0 ? visit.waiting<PrescriptionBody>("prescribe") ?? { items: this.draft.medicines.map(({ line }) => ({ line })) as never } : null,
+      review: visit.waiting<ReviewBody>("book") ?? (this.draft.review ? { patientId: "p-1", servicePointId: "sp-1", date: this.draft.review.typed } : null),
       entryId: "q-1",
       keepsNote: true,
       noteToSign: !this.draft.progress.signed,
@@ -242,7 +258,7 @@ class Desk {
 }
 
 describe("whatever answers are lost, dropped or refused, in whatever order", () => {
-  it("a patient can always be sent on, once, with each thing done once, and nothing ordered, recorded, prescribed or signed, nor they sent on, before each result on the screen was asked about and stood", async () => {
+  it("a patient can always be sent on, once, with each thing done once, and nothing ordered, recorded, prescribed, booked or signed, nor they sent on, before each result on the screen was asked about and stood", async () => {
     for (let seed = 1; seed <= 3_000; seed++) {
       const next = numbers(seed);
       const chance = (of: number) => next() < of;
@@ -258,6 +274,7 @@ describe("whatever answers are lost, dropped or refused, in whatever order", () 
       const desk = new Desk(visit);
       const trail: string[] = [];
       let versions = 0;
+      let asked = false;
       const comes = () => {
         const waiting = labWaiting(visit.orders, visit.results)[0];
         if (waiting)
@@ -293,6 +310,12 @@ describe("whatever answers are lost, dropped or refused, in whatever order", () 
           ["pick a procedure", () => desk.free({ procedures: [`b-${turn}`] })],
           ["write a medicine", () => desk.free({ medicines: [medicine()] })],
           ["no need to come back", () => desk.free({ noNeedToComeBack: chance(0.5) })],
+          ["ask for a review", () => {
+            if (!desk.draft.progress.booked) {
+              desk.free({ review: { by: "date", typed: `2026-12-${20 + turn}` } });
+              asked = desk.draft.review !== null;
+            }
+          }],
           ["press", () => desk.press()],
           ["press", () => desk.press()],
           ["press", () => desk.press()],
@@ -311,7 +334,7 @@ describe("whatever answers are lost, dropped or refused, in whatever order", () 
             if (item.kind === "lab")
               item.status = "done";
           }))],
-        ] as [string, () => unknown][])[Math.floor(next() * 12)]!;
+        ] as [string, () => unknown][])[Math.floor(next() * 13)]!;
         trail.push(what);
         await act();
       }
@@ -327,8 +350,8 @@ describe("whatever answers are lost, dropped or refused, in whatever order", () 
       }
       const unread = visit.onScreen.filter(id => !visit.read.has(id) && !visit.withdrawn.has(id));
       const unrecorded = visit.orders.flatMap(order => order.items).filter(item => item.kind === "service" && item.status !== "done").length;
-      expect({ seed, trail, sent: visit.finished !== null, unread, unrecorded, toRecord: desk.draft.progress.toRecord, broken: visit.broken })
-        .toEqual({ seed, trail, sent: true, unread: [], unrecorded: 0, toRecord: [], broken: [] });
+      expect({ seed, trail, sent: visit.finished !== null, unread, unrecorded, toRecord: desk.draft.progress.toRecord, reviews: visit.booked.length, broken: visit.broken })
+        .toEqual({ seed, trail, sent: true, unread: [], unrecorded: 0, toRecord: [], reviews: asked ? 1 : 0, broken: [] });
     }
   }, 30_000);
 });
@@ -553,5 +576,48 @@ describe("the doctor's one button, with results on the screen", () => {
     desk.readAgain();
     expect(await desk.press()).toMatchObject({ kind: "sent" });
     expect([...visit.read.keys()]).toEqual(["r-0b"]);
+  });
+});
+
+describe("the review the doctor asks for", () => {
+  function seen(outcomes: Outcome[] = []) {
+    const visit = new Visit();
+    const taken = visit.order("lab", 1);
+    taken.items[0]!.status = "done";
+    visit.results = [result("r-0", taken.items[0]!.id)];
+    visit.outcome = () => outcomes.shift() ?? "ok";
+    const desk = new Desk(visit);
+    desk.free({ medicines: [medicine()], review: { by: "date", typed: "2026-12-22" } });
+    return { visit, desk };
+  }
+
+  it("is booked after the prescription and before the note is signed, and its day said as the patient is sent on", async () => {
+    // The note saved, the result read, the prescription written, and the booking refused: nothing signed yet.
+    const { visit, desk } = seen(["ok", "ok", "ok", "failed"]);
+    expect(await desk.press()).toEqual({ kind: "stopped" });
+    expect([visit.orders.length, visit.booked, visit.note]).toEqual([2, [], "draft"]);
+    expect(await desk.press()).toMatchObject({ kind: "sent", to: "pharmacy", prescription: "RX-1", review: "2026-12-22" });
+    expect([visit.booked, visit.note, desk.draft.review, visit.broken]).toEqual([["2026-12-22"], "signed", null, []]);
+  });
+
+  it("refused, as one is booked at the clinic that day already, stops the press with the note unsigned and the review as typed", async () => {
+    const { visit, desk } = seen();
+    visit.taken = "2026-12-22";
+    expect(await desk.press()).toEqual({ kind: "stopped" });
+    expect([visit.booked, visit.note, visit.finished, desk.draft.review]).toEqual([[], "draft", null, { by: "date", typed: "2026-12-22" }]);
+    desk.free({ review: null });
+    expect(await desk.press()).toMatchObject({ kind: "sent", review: null });
+    expect([visit.booked, visit.note, visit.broken]).toEqual([[], "signed", []]);
+  });
+
+  it("with no answer, is sent again as it was, and booked once; a press stopped after it does not book it again", async () => {
+    // The answer to the booking is lost, then the signature refused.
+    const { visit, desk } = seen(["ok", "ok", "ok", "lost", "ok", "ok", "ok", "failed"]);
+    expect(await desk.press()).toEqual({ kind: "stopped" });
+    expect(visit.waiting("book")).toMatchObject({ date: "2026-12-22" });
+    expect(await desk.press()).toEqual({ kind: "stopped" });
+    expect([visit.booked, desk.draft.progress.booked, desk.draft.review, visit.note]).toEqual([["2026-12-22"], "2026-12-22", null, "draft"]);
+    expect(await desk.press()).toMatchObject({ kind: "sent", review: "2026-12-22" });
+    expect([visit.booked, visit.broken]).toEqual([["2026-12-22"], []]);
   });
 });

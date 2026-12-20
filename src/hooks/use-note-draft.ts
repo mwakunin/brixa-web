@@ -11,6 +11,7 @@ import { failureText, unwrap } from "@/lib/api/refusal";
 import { ANSWER_WAIT_MS, IDEMPOTENCY_HEADER, inTurn, noAnswer, toSend } from "@/lib/api/repeat-safe";
 import { withNote } from "@/lib/consult-answers";
 import { draftFrom, hasWords, noteBody, sameNote } from "@/lib/consultation";
+import { chosenFacilityId } from "@/lib/facility";
 
 /** How long after the typing pauses the draft is saved, and how soon a save with no answer is tried again. */
 const SAVE_AFTER_MS = 2_000;
@@ -48,6 +49,15 @@ export type NoteSaving
     | { kind: "unsaved"; why: string; noAnswer: boolean };
 
 /**
+ * What the save says: a failed save stands while there are words to save
+ * (`unsaved`) or a write awaits its answer (`awaited`); once the words are
+ * put back as the API has them, saved `at`, it is over.
+ */
+export function shownSaving(status: NoteSaving, unsaved: boolean, awaited: boolean, at: string | null): NoteSaving {
+  return status.kind === "unsaved" && !unsaved && !awaited ? { kind: "saved", at } : status;
+}
+
+/**
  * Saves the doctor's draft note as they type: the first save makes the draft
  * (`POST /encounters/{id}/notes`), and each later one replaces its words
  * (`PUT /notes/{id}`), once the typing has paused. Typing never waits on a
@@ -69,6 +79,8 @@ export function useNoteDraft({ encounterId, saved, start, draft }: {
   draft: NoteDraft;
 }) {
   const queryClient = useQueryClient();
+  // The facility the visit is at: every save names it, even one sent as the panel goes because the tab moved to another.
+  const facility = chosenFacilityId();
   const [status, setStatus] = useState<NoteSaving>({ kind: "saved", at: saved?.updatedAt ?? null });
   const draftNow = useRef(draft);
   const savedNow = useRef(saved);
@@ -89,7 +101,7 @@ export function useNoteDraft({ encounterId, saved, start, draft }: {
       try {
         let note = savedNow.current;
         if (!note) {
-          const pending = pendingCreates.get(encounterId) ?? { ...toSend<CreateBody>(null, { kind: "consultation", ...noteBody(draftNow.current) }) };
+          const pending = pendingCreates.get(encounterId) ?? { ...toSend<CreateBody>(null, { kind: "consultation", ...noteBody(draftNow.current) }, facility) };
           pendingCreates.set(encounterId, pending);
           try {
             note = await unwrap(api.POST("/encounters/{id}/notes", { params: { path: { id: encounterId } }, body: pending.body, headers: { [IDEMPOTENCY_HEADER]: pending.key }, signal: AbortSignal.timeout(ANSWER_WAIT_MS) })) as Note;
@@ -103,7 +115,7 @@ export function useNoteDraft({ encounterId, saved, start, draft }: {
           pendingCreates.delete(encounterId);
           const made = note;
           savedNow.current = made;
-          changeConsultation(queryClient, encounterId, known => withNote(known, made));
+          changeConsultation(queryClient, encounterId, known => withNote(known, made), facility);
         }
         // A replacement still awaiting its answer goes first, as it was sent; then the words typed now, if they differ.
         for (let round = 0; round < 2; round++) {
@@ -111,7 +123,7 @@ export function useNoteDraft({ encounterId, saved, start, draft }: {
           const pending = pendingReplacements.get(id);
           if (!pending && sameNote(draftNow.current, draftFrom(note, null)))
             break;
-          const sent = pending ?? toSend(null, noteBody(draftNow.current));
+          const sent = pending ?? toSend(null, noteBody(draftNow.current), facility);
           pendingReplacements.set(id, sent);
           try {
             note = await unwrap(api.PUT("/notes/{id}", { params: { path: { id } }, body: sent.body, headers: { [IDEMPOTENCY_HEADER]: sent.key }, signal: AbortSignal.timeout(ANSWER_WAIT_MS) })) as Note;
@@ -124,7 +136,7 @@ export function useNoteDraft({ encounterId, saved, start, draft }: {
           pendingReplacements.delete(id);
           const replaced = note;
           savedNow.current = replaced;
-          changeConsultation(queryClient, encounterId, known => withNote(known, replaced));
+          changeConsultation(queryClient, encounterId, known => withNote(known, replaced), facility);
         }
         setStatus({ kind: "saved", at: note.updatedAt });
         return { note, saved: true };
@@ -141,7 +153,7 @@ export function useNoteDraft({ encounterId, saved, start, draft }: {
     finally {
       running.current = null;
     }
-  }, [encounterId, queryClient]);
+  }, [encounterId, queryClient, facility]);
 
   // What the API has differs from what is typed: a new note once it differs from where it started, else the saved words.
   const unsaved = saved ? !sameNote(draft, draftFrom(saved, null)) : !sameNote(draft, start) && hasWords(draft);
@@ -176,5 +188,5 @@ export function useNoteDraft({ encounterId, saved, start, draft }: {
     return save();
   }, [save]);
 
-  return { status, flush };
+  return { status: shownSaving(status, unsaved, awaited, saved?.updatedAt ?? null), flush };
 }

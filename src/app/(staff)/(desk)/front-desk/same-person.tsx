@@ -13,7 +13,9 @@ import { patientKey, SEARCH_MAX_LENGTH, SEARCH_MIN_LENGTH, searchesKey, usePatie
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER, unwrapReplayed } from "@/lib/api/repeat-safe";
+import { IDEMPOTENCY_HEADER, madeHere, putAnswer, unwrapReplayed, waitingIn } from "@/lib/api/repeat-safe";
+import { chosenFacilityId } from "@/lib/facility";
+import { dropDraft, keepDraft, keptDraft } from "@/lib/kept-drafts";
 import { type FoundPatient, fullName, type PatientRecord } from "@/lib/patients";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
@@ -29,9 +31,13 @@ type RecordRef = Marked["kept"];
  * The searches on screen say at once which record a record marked leads to, or that it leads to none now, while they
  * are asked again: a row read before the answer would open the record it led to before.
  */
-async function rowsSay(queryClient: QueryClient, id: string, sameAs: FoundPatient["sameAs"]) {
+async function rowsSay(queryClient: QueryClient, key: string, id: string, sameAs: FoundPatient["sameAs"]) {
+  // Only at the facility the action was made at, as with any answer (`putAnswer`).
+  if (!madeHere(key))
+    return;
   await queryClient.cancelQueries({ queryKey: searchesKey });
-  queryClient.setQueriesData<FoundPatient[]>({ queryKey: searchesKey }, rows => rows?.map(row => (row.id === id ? { ...row, sameAs } : row)));
+  if (madeHere(key))
+    queryClient.setQueriesData<FoundPatient[]>({ queryKey: searchesKey }, rows => rows?.map(row => (row.id === id ? { ...row, sameAs } : row)));
 }
 
 interface Marking {
@@ -74,9 +80,8 @@ export function SamePerson({ record, chosen: first, onMarked, onBack }: {
     // before the answer would bring it back unmarked: it is stopped first. An answer given again, from the first time the
     // key was sent, may be older than a read made since: it is not put in.
     if (!replayed) {
-      await queryClient.cancelQueries({ queryKey: patientKey(marked.marked.id), exact: true });
-      queryClient.setQueryData<PatientRecord>(patientKey(marked.marked.id), known => known && { ...known, sameAs: marked.kept });
-      await rowsSay(queryClient, marked.marked.id, marked.kept);
+      await putAnswer<PatientRecord>(queryClient, key, patientKey(marked.marked.id), known => known && { ...known, sameAs: marked.kept });
+      await rowsSay(queryClient, key, marked.marked.id, marked.kept);
     }
     void queryClient.invalidateQueries({ queryKey: patientKey(marked.marked.id), exact: true });
     void queryClient.invalidateQueries({ queryKey: searchesKey });
@@ -222,49 +227,77 @@ export function SamePerson({ record, chosen: first, onMarked, onBack }: {
 }
 
 /**
- * A record marked as the same person as another: just now, as Done, or as
- * found on opening it. The mark is undone here, with why, for two people
- * who are not one after all; the panel's main button opens the one kept.
+ * Undoing a mark (`POST /patients/{id}/same-person/undo`), with why: the
+ * record marked is one of its own again. Watched by the patient panel, not
+ * by the note that offers it, so an answer that came while the clerk was on
+ * another patient is said once on coming back, and never taken for the
+ * answer to an undo of a mark made since. A refusal is seen once the note
+ * says it: one that came while the note was hidden (Correct the details
+ * open) is kept for it, even after the clerk was on another patient.
  */
-export function SameAsNote({ marked, kept, justNow, onUndone }: {
-  marked: RecordRef;
-  kept: RecordRef;
-  justNow: boolean;
-  onUndone: (record: PatientRecord) => void;
-}) {
+export function useUndoSame(markedId: string) {
   const queryClient = useQueryClient();
-  const main = useRef<HTMLButtonElement>(null);
-  const undo = useRepeatSafe<Undoing, PatientRecord>(undoAction(marked.id), async ({ key, body }, signal) => {
+  const facility = chosenFacilityId();
+  return useRepeatSafe<Undoing, PatientRecord>(undoAction(markedId), async ({ key, body }, signal) => {
     const { data: record, replayed } = await unwrapReplayed(api.POST("/patients/{id}/same-person/undo", { params: { path: { id: body.markedId } }, body: { reason: body.reason }, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
+    // The reason is sent, and done with: the form is not kept to open again, at the facility it was typed at.
+    dropDraft(undoAction(body.markedId), facility);
     // The record as it is now, kept at once, then read again: one read while the answer was awaited may know more than it
     // does (marked again elsewhere). A read of it begun before the answer would bring the mark back, so it is stopped
     // first. One given again may be older than a read made since: it is not kept.
     if (!replayed) {
-      await queryClient.cancelQueries({ queryKey: patientKey(record.id), exact: true });
-      queryClient.setQueryData(patientKey(record.id), record);
-      await rowsSay(queryClient, record.id, record.sameAs);
+      await putAnswer<PatientRecord>(queryClient, key, patientKey(record.id), record);
+      await rowsSay(queryClient, key, record.id, record.sameAs);
     }
     void queryClient.invalidateQueries({ queryKey: patientKey(record.id), exact: true });
     void queryClient.invalidateQueries({ queryKey: searchesKey });
     return record;
-  });
+  }, { tellsRefusal: false });
+}
+
+/**
+ * A record marked as the same person as another: just now, as Done, or as
+ * found on opening it. The mark is undone here, with why, for two people
+ * who are not one after all (`undo`, from `useUndoSame`: the panel watches
+ * it, and says its Done); the panel's main button opens the one kept. A
+ * reason typed and not sent is kept for the record while the clerk is taken
+ * to another; Keep the mark drops it.
+ */
+export function SameAsNote({ marked, kept, justNow, undo }: {
+  marked: RecordRef;
+  kept: RecordRef;
+  justNow: boolean;
+  undo: ReturnType<typeof useUndoSame>;
+}) {
+  const main = useRef<HTMLButtonElement>(null);
   const { state } = undo;
   const held = state.kind === "sending" || state.kind === "no_answer";
-  const sent = sentBody<Undoing>(undoAction(marked.id));
-  const [asking, setAsking] = useState(sent !== null);
-  const [reason, setReason] = useState(sent?.reason ?? "");
+  // Shown again: an undo waiting for its answer, as sent; else the reason left open. One refused, then put away with
+  // Keep the mark, is not opened again.
+  const sent = waitingIn(state)?.body ?? null;
+  const [left] = useState(() => keptDraft<string>(undoAction(marked.id)));
+  const [asking, setAsking] = useState(sent !== null || left !== null);
+  const [reason, setReason] = useState(sent?.reason ?? left ?? "");
   const [problem, setProblem] = useState<string | null>(null);
 
-  // Undone: the panel keeps the record as it is now, whichever press sent it.
+  // A reason typed and not sent is kept, for the form to open as it was left; put away, it is dropped.
   useEffect(() => {
-    if (state.kind === "done")
-      onUndone(state.result);
-  }, [state, onUndone]);
+    if (asking && reason !== "")
+      keepDraft(undoAction(marked.id), reason);
+    else
+      dropDraft(undoAction(marked.id));
+  }, [asking, reason, marked.id]);
 
   useEffect(() => {
     if (state.kind === "no_answer")
       main.current?.focus();
   }, [state.kind]);
+  // A refusal the form shows is said, and seen; one put away with Keep the mark is not.
+  const { said } = undo;
+  useEffect(() => {
+    if (asking && state.kind === "refused")
+      said();
+  }, [asking, state.kind, said]);
 
   async function send() {
     setProblem(null);
@@ -322,7 +355,18 @@ export function SameAsNote({ marked, kept, justNow, onUndone }: {
             <Button ref={main} variant="quiet" disabled={state.kind === "sending"} onClick={() => void send()}>
               {state.kind === "no_answer" ? words.tryAgainUndo : state.kind === "sending" ? words.undoing : words.undo}
             </Button>
-            {!held && <Button variant="link" onClick={() => setAsking(false)}>{words.keep}</Button>}
+            {!held && (
+              <Button
+                variant="link"
+                onClick={() => {
+                  setAsking(false);
+                  setReason("");
+                  setProblem(null);
+                }}
+              >
+                {words.keep}
+              </Button>
+            )}
           </div>
         </div>
       )}

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { businessDate, clockTime, dayWithin, msUntilDayAfter, msUntilNextBusinessDay, printedAge, printedDate, printedDay, printedSince } from "./dates";
+import { addDays, businessDate, clockTime, daysFrom, dayWithin, msUntilDayAfter, msUntilNextBusinessDay, printedAge, printedDate, printedDay, printedSince, printedWeekday } from "./dates";
 
 // A desk computer set to another zone: every answer below must still be Nairobi's.
 const devicesZone = process.env.TZ;
@@ -56,6 +56,37 @@ describe("ages, as staff say them", () => {
     ["2026-11-22", "2026-11-22", "0 days"],
   ])("born %s, on %s, is %s", (born, today, age) => {
     expect(printedAge(born, today)).toBe(age);
+  });
+});
+
+describe("days ahead", () => {
+  it.each([
+    ["2026-12-15", 1, "2026-12-16"],
+    ["2026-12-25", 7, "2027-01-01"],
+    ["2028-02-28", 1, "2028-02-29"],
+    ["2026-12-15", 365, "2027-12-15"],
+    ["2026-03-01", -1, "2026-02-28"],
+  ])("count from %s by %i days to %s", (date, days, day) => {
+    expect(addDays(date, days)).toBe(day);
+  });
+
+  it.each([
+    ["2026-12-15", "2026-12-16", 1],
+    ["2026-12-25", "2027-01-01", 7],
+    ["2028-02-28", "2028-03-01", 2],
+    ["2026-03-29", "2026-03-30", 1],
+    ["2026-12-15", "2026-12-15", 0],
+    ["2026-03-01", "2026-02-28", -1],
+  ])("count from %s to %s as %i days", (from, date, days) => {
+    expect(daysFrom(from, date)).toBe(days);
+  });
+
+  it.each([
+    ["2026-12-22", "Tuesday 22 December"],
+    ["2026-12-15", "Tuesday 15 December"],
+    ["2027-01-04", "Monday 4 January 2027"],
+  ])("say %s, seen on 15 December 2026, with its weekday, as %s", (date, said) => {
+    expect(printedWeekday(date, "2026-12-15")).toBe(said);
   });
 });
 

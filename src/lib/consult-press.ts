@@ -17,14 +17,17 @@
  *   asked about, does not: it is as one corrected after the patient left,
  *   and is a result to review;
  * - then the tests, the procedures and their recording, the prescription,
- *   the note's signing when the patient is not to come back, and the patient
- *   sent on. One who is told they come back is sent with that asked for, so
+ *   the review asked for, the note's signing when the patient is not to come
+ *   back, and the patient sent on. The review is booked before the note is
+ *   signed, so a booking refused (one already that day) stops the press while
+ *   all is still open. One who is told they come back is sent with that asked for, so
  *   the API refuses when no result is still to come, and the press stops for
  *   the last ones to be read: nobody waits for what is already out. One told
  *   nothing of it may come back all the same, for a result corrected
  *   meanwhile or a test another clinician asked for: the API's answer says so.
  */
 import type { paths } from "@/lib/api/schema";
+import type { ReviewDraft } from "@/lib/appointments";
 import type { CancelDraft } from "@/lib/cancel-order";
 import type { MedicineDraft, Note, NoteDraft, Order, PrescriptionBody, Result, Send } from "@/lib/consultation";
 import type { GlassReason } from "@/lib/private-records";
@@ -36,6 +39,9 @@ import { READY, type WriteState } from "@/lib/api/repeat-safe";
 
 export type OrderBody = NonNullable<paths["/encounters/{id}/orders"]["post"]["requestBody"]>["content"]["application/json"];
 export type Finished = paths["/queue-entries/{id}/finish"]["post"]["responses"][200]["content"]["application/json"];
+/** A review booked at the clinic the patient is seen in, for a day. */
+export type ReviewBody = Pick<NonNullable<paths["/appointments"]["post"]["requestBody"]>["content"]["application/json"], "patientId" | "servicePointId" | "date">;
+export type Booked = paths["/appointments"]["post"]["responses"][201]["content"]["application/json"];
 /** Where a patient is sent on to, as the doctor is told. */
 export type SentTo = "lab" | "wait" | "pharmacy" | "finish";
 /** `comeBack` is true when the patient is told they come back with results, false when they need not, and null when nothing is said. */
@@ -63,6 +69,8 @@ export interface ConsultDraft {
   glassFor: { count: number; dates: string[] } | null;
   /** Whether the patient need not come back for the results still to come. */
   noNeedToComeBack: boolean;
+  /** The review asked for, as typed; null for none. */
+  review: ReviewDraft;
   /** What the one button has done so far, kept until the patient is sent on, so a press that stopped short is resumed. */
   progress: Progress;
   /**
@@ -70,18 +78,26 @@ export interface ConsultDraft {
    * doctor turns to another patient, and their panel shown again holds what it checked as it started.
    */
   pressing: boolean;
+  /**
+   * Whether the doctor is asked if the patient has gone, kept with the patient as the press is: a mark waits for the
+   * note's save, and goes on while another patient is shown. Null until the asking is opened or put away, when a mark
+   * made and not done with still asks.
+   */
+  askingGone: boolean | null;
 }
 
 /**
  * The steps a press has done: how many tests it ordered, the procedures it
  * ordered and has still to record as done (order items) and how many it
- * recorded, the prescription it wrote, and whether it signed the note.
+ * recorded, the prescription it wrote, the day of the review it booked, and
+ * whether it signed the note.
  */
 export interface Progress {
   ordered: number;
   toRecord: string[];
   recorded: number;
   prescribed: { number: string | null } | null;
+  booked: string | null;
   signed: boolean;
 }
 
@@ -97,8 +113,10 @@ export const emptyConsult: ConsultDraft = {
   glass: null,
   glassFor: null,
   noNeedToComeBack: false,
-  progress: { ordered: 0, toRecord: [], recorded: 0, prescribed: null, signed: false },
+  review: null,
+  progress: { ordered: 0, toRecord: [], recorded: 0, prescribed: null, booked: null, signed: false },
   pressing: false,
+  askingGone: null,
 };
 
 /** One repeat-safe write: what it sent, while that has no answer, and its press, which then sends that again. */
@@ -115,6 +133,7 @@ export interface ConsultSteps {
   procedures: Step<OrderBody, Order>;
   record: Step<{ itemId: string }, Order>;
   prescribe: Step<PrescriptionBody, Order>;
+  book: Step<ReviewBody, Booked>;
   sign: Step<{ noteId: string }, Note>;
   finish: Step<FinishSent, Finished>;
 }
@@ -132,7 +151,7 @@ export interface ConsultAnswers {
  * How a press ended: the patient sent on, stopped (an answer is missing, or a step refused), or the results to read again:
  * one on the screen was corrected, or none is still to come for the patient to wait for.
  */
-export type ConsultPressed = { kind: "sent"; finished: Finished; /** Where, as they were sent. */ to: SentTo; prescription: string | null; /** Whether the API brings them back, once every result is out. */ comesBack: boolean } | { kind: "stopped" } | { kind: "corrected" } | { kind: "out" };
+export type ConsultPressed = { kind: "sent"; finished: Finished; /** Where, as they were sent. */ to: SentTo; prescription: string | null; /** The day of the review booked. */ review: string | null; /** Whether the API brings them back, once every result is out. */ comesBack: boolean } | { kind: "stopped" } | { kind: "corrected" } | { kind: "out" };
 
 const refusedAs = (state: WriteState<never, unknown> | WriteState<unknown, unknown>, code: string) =>
   state.kind === "refused" && state.error instanceof ApiError && state.error.refusal.kind === "refused" && state.error.refusal.code === code;
@@ -163,12 +182,14 @@ export function sentAgain(to: SentTo): Send {
 
 /** Sends the patient on, one step after another; a step done is shown as done and not done again. */
 export async function pressConsult(
-  { send, draft, shown, prescription, entryId, keepsNote, noteToSign }: {
+  { send, draft, shown, prescription, review, entryId, keepsNote, noteToSign }: {
     send: Send;
     draft: ConsultDraft;
     /** The results on the screen as the button is pressed. */
     shown: Pick<Result, "id">[];
     prescription: PrescriptionBody | null;
+    /** The review to book: as it was sent while that waits for its answer. */
+    review: ReviewBody | null;
     entryId: string;
     /** Whether the note has words, or is on record, so it is kept up to date. */
     keepsNote: boolean;
@@ -182,12 +203,12 @@ export async function pressConsult(
   const { progress } = draft;
   const advance = (update: (known: Progress) => Partial<Progress>, rest: Partial<ConsultDraft> = {}) =>
     change(known => ({ ...known, ...rest, progress: { ...known.progress, ...update(known.progress) } }));
-  let { prescribed, toRecord } = progress;
+  let { prescribed, booked, toRecord } = progress;
 
   const sendOn = async (body: FinishSent): Promise<ConsultPressed> => {
     const ended = await steps.finish.press(body);
     if (ended.kind === "done")
-      return { kind: "sent", finished: ended.result, to: body.to, prescription: prescribed?.number ?? null, comesBack: ended.result.finished.comeBackWithResults };
+      return { kind: "sent", finished: ended.result, to: body.to, prescription: prescribed?.number ?? null, review: booked, comesBack: ended.result.finished.comeBackWithResults };
     return refusedAs(ended, "nothing_to_come_back_for") ? { kind: "out" } : stopped;
   };
 
@@ -252,6 +273,14 @@ export async function pressConsult(
     answers.placed(ended.result);
     prescribed = { number: ended.result.prescription?.number ?? null };
     advance(() => ({ prescribed }), { medicines: [], prescribing: false });
+  }
+  // Once booked, the review asked for is cleared: a press resumed after it does not book it again.
+  if (review) {
+    const ended = await steps.book.press(review);
+    if (ended.kind !== "done")
+      return stopped;
+    booked = ended.result.date;
+    advance(() => ({ booked }), { review: null });
   }
   const signing = steps.sign.waiting;
   if (signing || ((send.kind === "pharmacy" || send.kind === "finish") && noteToSign)) {

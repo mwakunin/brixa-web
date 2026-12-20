@@ -35,6 +35,16 @@ export function chosenFacilityId(): string | null {
   }
 }
 
+/**
+ * Whether this tab still works at `facility`: only then does what a request
+ * made there answers go into what the screens have read. Once the tab has
+ * moved, they start afresh at the other, with nothing read at the first
+ * (`FacilityGate`), and an answer that comes late stays with its action.
+ */
+export function stillAt(facility: string | null): boolean {
+  return chosenFacilityId() === facility;
+}
+
 /** Works in the facility this tab shows, leaving what other tabs start from as it is. */
 export function workIn(id: string): void {
   working = id;
