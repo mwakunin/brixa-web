@@ -15,6 +15,7 @@ export const paymentKey = (id: string) => ["payments", id, "record"] as const;
 export const invoiceKey = (id: string) => ["invoices", id] as const;
 export const refundsKey = ["refunds"] as const;
 export const reversalsKey = ["payment-reversals"] as const;
+export const toPayKey = ["refunds", "to-pay"] as const;
 
 /**
  * Payments found (`GET /payments`), at most 20, newest first. Audited and
@@ -74,4 +75,17 @@ export function useRequestsMade(enabled: boolean) {
     enabled,
   });
   return { refunds, reversals };
+}
+
+/**
+ * Refunds approved and not paid out yet (`GET /refunds?toPay=true`, at most
+ * 100), the oldest approved first: the cashier's to pay out, read as the
+ * desk's lists are, when the window is looked at too.
+ */
+export function useRefundsToPay() {
+  return useQuery({
+    queryKey: toPayKey,
+    queryFn: async () => (await unwrap(api.GET("/refunds", { params: { query: { toPay: "true" } } }))).refunds
+      .toSorted((a, b) => (a.decidedAt ?? a.requestedAt).localeCompare(b.decidedAt ?? b.requestedAt)),
+  });
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { creditLines, emptyPutRight, type Invoice, myRequests, paymentSearch, type PaymentReversal, putRightFor, type Refund } from "./payments";
+import { creditLines, emptyPutRight, type Invoice, myRequests, NO_REFUND_PAY, paymentSearch, type PaymentReversal, putRightFor, type Refund, refundPayFor } from "./payments";
 
 const ME = "00000000-0000-4000-8000-00000000000a";
 const OTHER = "00000000-0000-4000-8000-00000000000b";
@@ -163,5 +163,20 @@ describe("what putting a payment right sends", () => {
     const draft = { ...emptyPutRight, choice: "credit" as const, reason: "Not done" };
     expect(putRightFor(draft, at)).toEqual({ ok: false, problems: { line: "Choose the charge." } });
     expect(putRightFor({ ...draft, lineId: "i1:2" }, at)).toEqual({ ok: true, send: { kind: "credit", invoiceId: "i1", amountCents: 80_000, reason: "Full blood count: Not done" } });
+  });
+});
+
+describe("paying a refund out", () => {
+  it("asks how first", () => {
+    expect(refundPayFor(NO_REFUND_PAY)).toEqual({ ok: false, problems: { method: "Choose how it is given back." } });
+  });
+
+  it("is cash from the drawer with nothing typed, whatever was typed for another way", () => {
+    expect(refundPayFor({ method: "cash", reference: "QK72" })).toEqual({ ok: true, pay: { method: "cash" } });
+  });
+
+  it("is M-Pesa, card or bank with the reference typed", () => {
+    expect(refundPayFor({ method: "mpesa", reference: "  " })).toEqual({ ok: false, problems: { reference: "Type the reference." } });
+    expect(refundPayFor({ method: "bank", reference: " FT 123  45 " })).toEqual({ ok: true, pay: { method: "bank", reference: "FT 123 45" } });
   });
 });

@@ -10,11 +10,14 @@ import { type FindTerms, NO_TERMS, PaymentFinder } from "@/components/money/paym
 import { PaymentPanel } from "@/components/money/payment-panel";
 import { Button } from "@/components/ui/button";
 import { billKey, useMoneyDue } from "@/hooks/use-cashier";
+import { useRefundsToPay } from "@/hooks/use-payments";
 import { idParam } from "@/lib/navigation";
 import { en } from "@/strings/en";
 
 import { MoneyDue } from "./money-due";
 import { OwedBills } from "./owed-bills";
+import { RefundPanel } from "./refund-panel";
+import { RefundsToPay } from "./refunds-to-pay";
 import { VisitBill } from "./visit-bill";
 import { YourRequests } from "./your-requests";
 import { YourShift } from "./your-shift";
@@ -35,7 +38,10 @@ export function Cashier() {
   // A patient sent from the front desk, for what they owe on bills already out.
   const patientId = visitId ? null : idParam(params.get("patient"));
   const paymentId = visitId || patientId ? null : idParam(params.get("payment"));
-  const finding = !visitId && !patientId && !paymentId && params.has("find");
+  // A refund approved, to pay out.
+  const refundId = visitId || patientId || paymentId ? null : idParam(params.get("refund"));
+  const toPay = useRefundsToPay();
+  const finding = !visitId && !patientId && !paymentId && !refundId && params.has("find");
   const [terms, setTerms] = useState<FindTerms>(NO_TERMS);
   const due = useMoneyDue();
   const queryClient = useQueryClient();
@@ -51,6 +57,7 @@ export function Cashier() {
       {/* Who has money due, and the shift: a column that scrolls on its own. */}
       <div className="flex min-h-0 w-[300px] shrink-0 flex-col gap-4 overflow-y-auto lg:w-[340px] xl:w-[380px] 2xl:w-[440px]">
         <Button variant="second" onClick={() => window.history.replaceState(null, "", "?find")}>{en.cashier.findPayment}</Button>
+        <RefundsToPay chosenId={refundId} onChoose={id => window.history.replaceState(null, "", `?refund=${id}`)} />
         <YourRequests />
         <MoneyDue chosenId={visitId} onChoose={choose} />
         <YourShift />
@@ -66,7 +73,9 @@ export function Cashier() {
           )
         : patientId
           ? <OwedBills key={patientId} patientId={patientId} />
-          : paymentId
+          : refundId
+            ? <RefundPanel key={refundId} id={refundId} listed={toPay.data?.find(refund => refund.id === refundId) ?? null} listRead={toPay.isSuccess} />
+            : paymentId
             ? <PaymentPanel key={paymentId} id={paymentId} asks onBack={() => window.history.replaceState(null, "", "?find")} backLabel={en.money.backToSearch} />
             : finding
               ? (

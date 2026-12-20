@@ -144,6 +144,33 @@ export function putRightFor(draft: PutRightDraft, { asks, unallocatedCents, line
   }
 }
 
+export type RefundMethod = paths["/refunds/{id}/pay"]["post"]["requestBody"]["content"]["application/json"]["method"];
+
+export const REFUND_METHODS: readonly RefundMethod[] = ["cash", "mpesa", "card", "bank"];
+
+/** How a refund is given back, as chosen and typed. */
+export interface RefundPayDraft {
+  method: RefundMethod | null;
+  reference: string;
+}
+
+export const NO_REFUND_PAY: RefundPayDraft = { method: null, reference: "" };
+
+/**
+ * What paying a refund out sends, or what must be put right first: cash
+ * from the drawer, with nothing typed; M-Pesa, card and bank paid outside
+ * the app, with their reference.
+ */
+export function refundPayFor(draft: RefundPayDraft): { ok: true; pay: { method: RefundMethod; reference?: string } } | { ok: false; problems: Partial<Record<"method" | "reference", string>> } {
+  const words = en.cashier.refunds;
+  if (draft.method === null)
+    return { ok: false, problems: { method: words.chooseHow } };
+  if (draft.method === "cash")
+    return { ok: true, pay: { method: "cash" } };
+  const reference = draft.reference.trim().replace(/\s+/g, " ");
+  return reference ? { ok: true, pay: { method: draft.method, reference } } : { ok: false, problems: { reference: words.typeReference } };
+}
+
 /** A request the cashier made, to give money back or to reverse a payment, as their own list shows it. */
 export interface MyRequest {
   type: "refund" | "payment_reversal";
