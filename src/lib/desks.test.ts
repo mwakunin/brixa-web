@@ -12,9 +12,9 @@ describe("the desks a person has", () => {
     expect(desksFor(["nurse"]).map(desk => desk.id)).toEqual(["triage"]);
   });
 
-  it("are Approvals for those who decide requests: a finance manager, or the facility admin", () => {
-    expect(desksFor(["finance_manager"]).map(desk => desk.id)).toEqual(["approvals"]);
-    expect(desksFor(["facility_admin"]).map(desk => desk.id)).toEqual(["approvals"]);
+  it("are Approvals, then Money, for a finance manager or the facility admin", () => {
+    expect(desksFor(["finance_manager"]).map(desk => desk.id)).toEqual(["approvals", "money"]);
+    expect(desksFor(["facility_admin"]).map(desk => desk.id)).toEqual(["approvals", "money"]);
   });
 
   it("add Approvals for someone standing in for one who decides, after their own desks, and nothing else of the role", () => {

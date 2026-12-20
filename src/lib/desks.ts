@@ -18,6 +18,8 @@ export const DESKS = [
   { id: "cashier", path: "/cashier", roles: ["cashier"] },
   // Those who decide requests: never the one who asked (rule 24). Someone standing in for one of them has it too.
   { id: "approvals", path: "/approvals", roles: ["finance_manager", "facility_admin"], standIn: true },
+  // Putting a payment right: finance and the administrator, never a stand-in, who decides requests only.
+  { id: "money", path: "/money", roles: ["finance_manager", "facility_admin"] },
 ] as const satisfies readonly { id: string; path: `/${string}`; roles: readonly MembershipRole[]; standIn?: true }[];
 
 export type Desk = (typeof DESKS)[number];
