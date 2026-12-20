@@ -24,7 +24,7 @@ export function AppHeader() {
   const { facility, facilities } = useWorking();
   const { data: session } = useSession();
   const pathname = usePathname();
-  const desks = desksFor(facility.roles);
+  const desks = desksFor(facility.roles, facility.standingIn);
   const here = deskAt(pathname);
   return (
     <header className="flex flex-none flex-wrap items-center gap-x-4 gap-y-1 border-b border-border bg-card px-6 py-2">
@@ -53,7 +53,7 @@ export function AppHeader() {
           )
         : here && (
           <>
-            <span aria-hidden="true" className="h-6 w-px bg-border" />
+            <span aria-hidden="true" className="hidden h-6 w-px bg-border md:block" />
             <span className="font-bold">{en.desks[here.id]}</span>
           </>
         )}

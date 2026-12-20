@@ -16,15 +16,21 @@ export const DESKS = [
   { id: "lab", path: "/lab", roles: ["lab_tech", "lab_supervisor"] },
   { id: "pharmacy", path: "/pharmacy", roles: ["pharmacist", "pharm_tech"] },
   { id: "cashier", path: "/cashier", roles: ["cashier"] },
-  // Those who approve waivers: never the cashier who asked (rule 24).
-  { id: "waivers", path: "/waivers", roles: ["finance_manager", "facility_admin"] },
-] as const satisfies readonly { id: string; path: `/${string}`; roles: readonly MembershipRole[] }[];
+  // Those who decide requests: never the one who asked (rule 24). Someone standing in for one of them has it too.
+  { id: "approvals", path: "/approvals", roles: ["finance_manager", "facility_admin"], standIn: true },
+  // Putting a payment right: finance and the administrator, never a stand-in, who decides requests only.
+  { id: "money", path: "/money", roles: ["finance_manager", "facility_admin"] },
+] as const satisfies readonly { id: string; path: `/${string}`; roles: readonly MembershipRole[]; standIn?: true }[];
 
 export type Desk = (typeof DESKS)[number];
 
-/** The desks a person's roles here give them, in the order they are listed. */
-export function desksFor(roles: readonly MembershipRole[]): Desk[] {
-  return DESKS.filter(desk => desk.roles.some(role => roles.includes(role)));
+/**
+ * The desks a person's roles here give them, in the order they are listed,
+ * and Approvals to someone standing in today for a role that decides
+ * (`standingIn` of `GET /me/facilities`).
+ */
+export function desksFor(roles: readonly MembershipRole[], standingIn: readonly { forRole: MembershipRole }[] = []): Desk[] {
+  return DESKS.filter(desk => desk.roles.some(role => roles.includes(role) || ("standIn" in desk && standingIn.some(stand => stand.forRole === role))));
 }
 
 /** The desk a page belongs to, if it is one. */

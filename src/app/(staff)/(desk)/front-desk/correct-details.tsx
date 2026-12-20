@@ -451,7 +451,7 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
                                   {ID_TYPES.map(type => <option key={type} value={type}>{en.patients.documents[type]}</option>)}
                                 </select>
                               </label>
-                              <TextField label={words.idNumber} autoComplete="off" maxLength={LIMITS.idNumber} value={identifier.value} onChange={event => changeId(at, { value: event.target.value })} problem={problem} />
+                              <TextField label={words.idNumber} autoComplete="off" required maxLength={LIMITS.idNumber} value={identifier.value} onChange={event => changeId(at, { value: event.target.value })} problem={problem} />
                             </div>
                             {warning({ identifier: at })}
                             <Button variant="link" onClick={() => keepId(at, identifier.id)} className="self-start">{words.keepId(kind)}</Button>
