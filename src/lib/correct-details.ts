@@ -225,7 +225,9 @@ export function correction(record: PatientRecord, draft: DetailsDraft, today: st
     changed.push(words.changes.residence);
   }
 
-  // An ID number on file is put right in place: its kind, its number or both. One emptied is kept, as the API keeps it.
+  // An ID number on file is put right in place: its kind, its number or both, sent as a pair, so the API checks the number
+  // as the clerk sees it, never a half changed at another desk between the read and the save. One emptied is kept, as
+  // the API keeps it.
   const ids: Correction["ids"] = [];
   draft.ids.forEach((typed, at) => {
     const onFile = record.identifiers.find(known => known.id === typed.id);
@@ -238,7 +240,7 @@ export function correction(record: PatientRecord, draft: DetailsDraft, today: st
       return;
     }
     const demotes = IDENTITY_DOCUMENTS.includes(onFile.type) && !IDENTITY_DOCUMENTS.includes(typed.type);
-    ids.push({ at, id: onFile.id, body: { ...(typed.type !== onFile.type && { type: typed.type }), ...(value !== onFile.value && { value }) }, demotes });
+    ids.push({ at, id: onFile.id, body: { type: typed.type, value }, demotes });
   });
 
   const newId = typedNewId(draft);
@@ -388,13 +390,25 @@ export function sinceOpened(form: CorrectionForm, opened: DetailsDraft): Details
 }
 
 /**
+ * The record as the form opened (`opened`), with each ID number on file in
+ * `now` that it lacks, as first seen: one added at another desk since, or
+ * by a press. Kept as the form's start, a correction of it saved by a press
+ * that stopped short is still listed in the Done. `opened` itself when
+ * there is none.
+ */
+export function seenSince(opened: PatientRecord, now: PatientRecord): PatientRecord {
+  const added = now.identifiers.filter(is => !opened.identifiers.some(was => was.id === is.id));
+  return added.length === 0 ? opened : { ...opened, identifiers: [...opened.identifiers, ...added] };
+}
+
+/**
  * The words for what the clerk has changed since the form opened (`opened`),
- * for the Done to list it all: an ID number added at another desk since,
- * then corrected here, is counted against the record as read now (`now`).
+ * for the Done to list it all: an ID number added since, then corrected
+ * here, is counted against it as first seen (`seenSince`), or else as the
+ * record is read now (`now`).
  */
 export function changedSinceOpened(opened: PatientRecord, now: PatientRecord, form: CorrectionForm, today: string): string[] {
-  const added = now.identifiers.filter(is => !opened.identifiers.some(was => was.id === is.id));
-  return correction({ ...opened, identifiers: [...opened.identifiers, ...added] }, sinceOpened(form, detailsDraft(opened)), today).changed;
+  return correction(seenSince(opened, now), sinceOpened(form, detailsDraft(opened)), today).changed;
 }
 
 /**

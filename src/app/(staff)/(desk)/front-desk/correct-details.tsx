@@ -41,6 +41,7 @@ import {
   openedForm,
   type Progress,
   refusedAt,
+  seenSince,
   shownForm,
   type Step,
 } from "@/lib/correct-details";
@@ -109,7 +110,7 @@ function duplicateIn(state: WriteState<Correcting, Corrected>): DuplicateCheck |
     return sent.newId && { step, message: refusal.message, candidates, sent: { type: sent.newId.type, value: sent.newId.value } };
   if (typeof step !== "object" || !("identifier" in step))
     return null;
-  // The number as it was sent: its kind and number as corrected, or as they were on file.
+  // The number as it was sent: its kind and number both, as the API checked them.
   const corrected = sent.ids.find(one => one.at === step.identifier);
   const typed = draft.ids[step.identifier];
   return corrected && typed ? { step, message: refusal.message, candidates, sent: { type: corrected.body.type ?? typed.type, value: corrected.body.value ?? typed.value.trim() } } : null;
@@ -243,7 +244,12 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
   const [typed, setTyped] = useState<CorrectionForm>(() => resumed?.form ?? openedForm(record));
   // The record as the form first opened, kept with the form: what the clerk has changed since is theirs to send, and the
   // Done message lists it, over several presses, and across the form left and opened again.
-  const [opened] = useState(() => resumed?.opened ?? record);
+  const [opened, setOpened] = useState(() => resumed?.opened ?? record);
+  // An ID number added since (at another desk, or by a press) joins it as first seen: corrected here by a press that
+  // stopped short, it is still listed against the number it was.
+  const openedNow = seenSince(opened, record);
+  if (openedNow !== opened)
+    setOpened(openedNow);
   // Next of kin and ID numbers on file opened to be changed, by id; one added, or one changed in a form shown again, is
   // open already.
   const [changing, setChanging] = useState<Set<string>>(() => new Set(typed.edited.flatMap(key => (key.startsWith("contact.") ? [key.split(".")[1]] : []))));

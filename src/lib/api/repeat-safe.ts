@@ -93,6 +93,8 @@ export async function putAnswer<Data>(queryClient: QueryClient, key: string, que
  * again and may be older than a read made since: a read of it already under
  * way is stopped first, not joined, since it may have begun before the write.
  * The record as read, or null once the tab has moved to another facility.
+ * It is sent even while the browser says it is offline: the write's
+ * deadline, in `read`, ends it, not the connection's return.
  */
 export async function readAfresh<Data>(queryClient: QueryClient, key: string, queryKey: QueryKey, read: () => Promise<Data>): Promise<Data | null> {
   if (!madeHere(key))
@@ -100,7 +102,7 @@ export async function readAfresh<Data>(queryClient: QueryClient, key: string, qu
   await queryClient.cancelQueries({ queryKey, exact: true });
   if (!madeHere(key))
     return null;
-  return queryClient.fetchQuery({ queryKey, queryFn: read, staleTime: 0 });
+  return queryClient.fetchQuery({ queryKey, queryFn: read, staleTime: 0, networkMode: "always" });
 }
 
 /**

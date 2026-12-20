@@ -118,7 +118,8 @@ export type BookProblems = Partial<Record<"clinic" | "day" | "phone" | "texts", 
  * An answer still being saved (`textsAwaited`) is waited for: until it is in,
  * the record may still hold the one it replaces, and the Done would say that.
  * The Done says a reminder text goes to a patient who said yes only while its
- * time is still to come at `at`, the API's time.
+ * time is still to come at `at`, the API's time, and again as the answer
+ * comes (`bookedDone`).
  */
 export function bookBody(
   draft: BookDraft,
@@ -226,6 +227,16 @@ export function changeBody(draft: ChangeDraft, today: string): { ok: true; body:
 export type AppointmentDone
   = | { how: "booked"; clinic: string; date: string; texts: boolean }
     | { how: "moved" | "cancelled"; clinic: string; date: string };
+
+/**
+ * The Done for a booking the API answered for `date`, at `at`, the API's
+ * time as the answer came: a reminder text is said to go to a patient who
+ * said yes only while its time is still to come then. A press sent before
+ * 17:00 the day before may have reached the API only after.
+ */
+export function bookedDone(body: BookBody, date: string, at: Date): AppointmentDone {
+  return { how: "booked", clinic: body.clinic, date, texts: body.texts && reminderToCome(date, at) };
+}
 
 /** The record's Done, in words. */
 export function doneTitle(done: AppointmentDone, today: string): string {

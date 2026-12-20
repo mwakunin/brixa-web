@@ -620,9 +620,10 @@ function Consult({ entry, clinic, details, consultation, onReadAgain, draft, set
   const label = sendLabel(said, name);
   // The review the press books: as it was sent while that waits for its answer, else the day typed.
   const waitingReview = waitingIn(book.state)?.body ?? null;
-  // Held while it is sent, or the press or a mark runs; one not sent yet is changed while another step awaits its answer,
-  // so a day passed meanwhile (the day typed is today after midnight) is put right before Try again books it.
-  const reviewHeld = running || waitingReview !== null || goneWaiting;
+  // Held while it is sent, or the press or a mark runs, or sending them on awaits its answer: Try again then only sends
+  // them on, and a review typed meanwhile would not be booked. One not sent yet is changed while an earlier step awaits
+  // its answer, so a day passed meanwhile (the day typed is today after midnight) is put right before Try again books it.
+  const reviewHeld = running || waitingReview !== null || waitingIn(finish.state) !== null || goneWaiting;
   const reviewAsked = reviewDay(draft.review, today);
   const reviewing = waitingReview !== null || ("day" in reviewAsked && reviewAsked.day !== null);
   const mainLabel = sending ? words.sending : problem?.kind === "no_answer" ? words.tryAgain(label) : label;

@@ -231,7 +231,9 @@ export function SamePerson({ record, chosen: first, onMarked, onBack }: {
  * record marked is one of its own again. Watched by the patient panel, not
  * by the note that offers it, so an answer that came while the clerk was on
  * another patient is said once on coming back, and never taken for the
- * answer to an undo of a mark made since.
+ * answer to an undo of a mark made since. A refusal is seen once the note
+ * says it: one that came while the note was hidden (Correct the details
+ * open) is kept for it, even after the clerk was on another patient.
  */
 export function useUndoSame(markedId: string) {
   const queryClient = useQueryClient();
@@ -250,7 +252,7 @@ export function useUndoSame(markedId: string) {
     void queryClient.invalidateQueries({ queryKey: patientKey(record.id), exact: true });
     void queryClient.invalidateQueries({ queryKey: searchesKey });
     return record;
-  });
+  }, { tellsRefusal: false });
 }
 
 /**
@@ -290,6 +292,12 @@ export function SameAsNote({ marked, kept, justNow, undo }: {
     if (state.kind === "no_answer")
       main.current?.focus();
   }, [state.kind]);
+  // A refusal the form shows is said, and seen; one put away with Keep the mark is not.
+  const { said } = undo;
+  useEffect(() => {
+    if (asking && state.kind === "refused")
+      said();
+  }, [asking, state.kind, said]);
 
   async function send() {
     setProblem(null);

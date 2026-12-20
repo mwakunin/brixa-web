@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type Appointment, appointmentLine, bookableClinics, bookBody, type BookDraft, CANCEL_REASONS, changeable, changeBody, type ChangeDraft, chosenDay, dayBounds, doneTitle, EMPTY_BOOKING, heldPick, NO_DAY, NOTE_MAX, reminderToCome, reviewBounds, reviewDay, reviewFields, standing } from "./appointments";
+import { type Appointment, appointmentLine, bookableClinics, bookBody, bookedDone, type BookDraft, CANCEL_REASONS, changeable, changeBody, type ChangeDraft, chosenDay, dayBounds, doneTitle, EMPTY_BOOKING, heldPick, NO_DAY, NOTE_MAX, reminderToCome, reviewBounds, reviewDay, reviewFields, standing } from "./appointments";
 import { NO_REASON } from "./reasons";
 
 const today = "2026-12-15";
@@ -116,6 +116,20 @@ describe("booking", () => {
       reminderToCome("2026-12-22", evening),
     ]).toEqual([false, true, false, true]);
     expect(bookBody({ ...ready, pick: { when: "another", day: today } }, withPhone, [general], today, false, morning)).toMatchObject({ ok: true, body: { date: today, texts: false } });
+  });
+
+  it("says a reminder text goes as the API's answer comes: a booking sent before 17:00 the day before and answered after says none", () => {
+    const evening = new Date("2026-12-15T14:00:00.000Z");
+    const built = bookBody({ ...ready, pick: { when: "another", day: "2026-12-16" } }, withPhone, [general], today, false, new Date(evening.getTime() - 60_000));
+    if (!built.ok)
+      throw new Error("The booking has a problem");
+
+    expect(built.body.texts).toBe(true);
+    expect([bookedDone(built.body, "2026-12-16", new Date(evening.getTime() - 1_000)), bookedDone(built.body, "2026-12-16", evening)]).toEqual([
+      { how: "booked", clinic: "General OPD", date: "2026-12-16", texts: true },
+      { how: "booked", clinic: "General OPD", date: "2026-12-16", texts: false },
+    ]);
+    expect(bookedDone({ ...built.body, texts: false }, "2026-12-22", evening)).toMatchObject({ texts: false });
   });
 
   it("waits for an answer about texts still being saved, whatever the record says meanwhile", () => {

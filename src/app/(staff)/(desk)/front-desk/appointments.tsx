@@ -23,6 +23,7 @@ import {
   bookableClinics,
   type BookBody,
   bookBody,
+  bookedDone,
   type BookDraft,
   type BookProblems,
   CANCEL_REASONS,
@@ -163,7 +164,7 @@ function BookAppointment({ record, saved, draft, onDraft, onChange, onDone, onBa
     // The patient's list and that day's bookings, the desk's own for today, are read again when next shown.
     void queryClient.invalidateQueries({ queryKey: patientAppointmentsKey(body.patientId), exact: true });
     void queryClient.invalidateQueries({ queryKey: appointmentsKey(booked.date), exact: true });
-    return { how: "booked", clinic: body.clinic, date: booked.date, texts: body.texts };
+    return bookedDone(body, booked.date, apiNow());
   });
   const { state } = book;
   const waiting = waitingIn(state);

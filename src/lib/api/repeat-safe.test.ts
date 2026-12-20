@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { onlineManager, QueryClient } from "@tanstack/react-query";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -360,6 +360,23 @@ describe("a record read afresh after an answer given again", () => {
     giveOlder("read before");
 
     expect([await fresh, queryClient.getQueryData(["p-1"])]).toEqual(["read since", "read since"]);
+  });
+
+  it("is sent even while the browser says it is offline, so the write's deadline ends it rather than the connection's return", async () => {
+    chooseFacility("f-main");
+    const { key } = toSend(null, visit, "f-main");
+    onlineManager.setOnline(false);
+    try {
+      const fresh = readAfresh(new QueryClient(), key, ["p-1"], async () => {
+        throw new DOMException("The deadline passed", "AbortError");
+      });
+      const paused = new Promise(resolve => setTimeout(resolve, 200, "paused"));
+
+      expect(await Promise.race([fresh.catch((error: Error) => error.name), paused])).toBe("AbortError");
+    }
+    finally {
+      onlineManager.setOnline(true);
+    }
   });
 
   it("is not made once the tab has moved to another facility, nor when it moves while the read before is stopped", async () => {

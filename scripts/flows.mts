@@ -1777,6 +1777,43 @@ const detailsFlow: Flow = {
       expect("the undo refused and put away, opened again", await why.count(), 0);
     });
 
+    await step("an undo refused while Correct the details hides it is said once the record is opened again, after another patient", async () => {
+      await search.fill(otherOp);
+      await otherRow.click();
+      await foundAs.waitFor();
+      await openMarked.click();
+      await heading(page).filter({ hasText: otherName }).waitFor();
+      const undoCall = (url: URL) => url.pathname === `/patients/${otherId}/same-person/undo`;
+      let refuse!: () => void;
+      const refusing = new Promise<void>(resolve => (refuse = resolve));
+      await page.route(undoCall, async (route) => {
+        if (route.request().method() !== "POST")
+          return route.continue();
+        await refusing;
+        await route.fulfill({ status: 409, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" }, json: { message: "Flows: refused, as made up", code: "flows_refused" } });
+      });
+      await page.getByRole("button", { name: "Not the same person: undo" }).click();
+      const why = page.getByLabel("Why they are not the same person");
+      await why.fill("Flows: refused out of sight");
+      const answered = page.waitForEvent("requestfinished", request => request.method() === "POST" && undoCall(new URL(request.url())));
+      await page.getByRole("button", { name: "Undo the mark" }).click();
+      // The refusal comes while Correct the details hides the note; the clerk then goes to another patient.
+      await correct.click();
+      await save.waitFor();
+      refuse();
+      await within("the undo, refused", answered);
+      await page.unroute(undoCall);
+      await page.waitForTimeout(300);
+      await search.fill(otherOp);
+      await otherRow.click();
+      await foundAs.waitFor();
+      await openMarked.click();
+      await heading(page).filter({ hasText: otherName }).waitFor();
+      await page.getByRole("alert").filter({ hasText: "Flows: refused, as made up" }).waitFor();
+      expect("the reason, as it was sent", await why.inputValue(), "Flows: refused out of sight");
+      await page.getByRole("button", { name: "Keep the mark" }).click();
+    });
+
     await step("the mark is undone with why there, too short said at its field, and a read of the record under way does not bring the mark back", async () => {
       await search.fill(otherOp);
       await otherRow.click();
@@ -1821,7 +1858,7 @@ const detailsFlow: Flow = {
     });
 
     const nationalId = `N${RUN}`.toUpperCase();
-    await step("an ID number on file is corrected in place, alone; corrected to one the record has already, that is said at the number", async () => {
+    await step("an ID number on file is corrected in place, its kind and number sent together; corrected to one the record has already, that is said at the number", async () => {
       sent.length = 0;
       const onFile = (await recordOf(patientId)).identifiers.find(identifier => identifier.type === "national_id")!;
       await correct.click();
@@ -1830,7 +1867,7 @@ const detailsFlow: Flow = {
       await changing.getByLabel("Number", { exact: true }).fill(nationalId);
       await save.click();
       await page.getByRole("status").filter({ hasText: "Saved: the National ID on file." }).waitFor();
-      expect("what was sent", sent.map(change => [change.method, change.path, change.body]), [["PATCH", `/patients/${patientId}/identifiers/${onFile.id}`, { value: nationalId }]]);
+      expect("what was sent", sent.map(change => [change.method, change.path, change.body]), [["PATCH", `/patients/${patientId}/identifiers/${onFile.id}`, { type: "national_id", value: nationalId }]]);
       expect("the ID number", (await recordOf(patientId)).identifiers.find(identifier => identifier.id === onFile.id)?.value, nationalId);
 
       sent.length = 0;
@@ -1883,7 +1920,7 @@ const detailsFlow: Flow = {
       await page.getByRole("group", { name: "Why there is none" }).waitFor({ state: "detached" });
       await save.click();
       await page.getByRole("status").filter({ hasText: "Saved: the National ID on file and a new ID number." }).waitFor();
-      expect("what was sent, the passport first", sent.map(change => [change.path, change.body]), [[`/patients/${otherId}/identifiers`, { type: "passport", value: secondPassport }], [`/patients/${otherId}/identifiers/${onFile.id}`, { type: "sha_number" }]]);
+      expect("what was sent, the passport first", sent.map(change => [change.path, change.body]), [[`/patients/${otherId}/identifiers`, { type: "passport", value: secondPassport }], [`/patients/${otherId}/identifiers/${onFile.id}`, { type: "sha_number", value: nationalId }]]);
       const added = (await recordOf(otherId)).identifiers.find(identifier => identifier.type === "passport")!;
       expect("the ID numbers", (await recordOf(otherId)).identifiers.map(identifier => [identifier.type, identifier.value]).sort(), [["passport", secondPassport], ["sha_number", nationalId]]);
 
@@ -1897,7 +1934,7 @@ const detailsFlow: Flow = {
       await page.getByRole("group", { name: "Why there is none" }).getByRole("button", { name: "Not carrying it today" }).click();
       await save.click();
       await page.getByRole("status").filter({ hasText: "Saved: the Passport on file and why there is no ID." }).waitFor();
-      expect("what was sent, the reason first", sent.map(change => [change.path, change.body]), [[`/patients/${otherId}`, { noIdReason: "not_carried" }], [`/patients/${otherId}/identifiers/${added.id}`, { type: "sha_number" }]]);
+      expect("what was sent, the reason first", sent.map(change => [change.path, change.body]), [[`/patients/${otherId}`, { noIdReason: "not_carried" }], [`/patients/${otherId}/identifiers/${added.id}`, { type: "sha_number", value: secondPassport }]]);
       const record = await recordOf(otherId);
       expect("the record", [record.noIdReason, record.identifiers.map(identifier => [identifier.type, identifier.value]).sort()], ["not_carried", [["sha_number", nationalId], ["sha_number", secondPassport]]]);
       await search.fill(familyName);
@@ -4752,6 +4789,8 @@ const resultsFlow: Flow = {
       await page.route(finishCall, route => (route.request().method() === "POST" ? route.abort("connectionreset") : route.continue()));
       await page.getByRole("button", { name: `Send ${fourth} to wait for the results` }).click();
       await page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
+      // Try again only sends them on: a review typed now would not be booked.
+      expect("while sending them on awaits its answer: the review's two fields", [await page.getByLabel("Review in", { exact: true }).isDisabled(), await page.getByLabel("or on", { exact: true }).isDisabled()], [true, true]);
       await page.unroute(finishCall);
       await resulted(taken[3]!.specimen, taken[3]!.count, count(analytes.count, 13.1), false);
       await queue.getByRole("button", { name: `Call in ${second}` }).click({ timeout: 45_000 });

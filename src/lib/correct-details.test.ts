@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { PatientRecord } from "./patients";
 
 import { ApiError } from "./api/refusal";
-import { addedContact, afterProgress, asksWhyNoId, changedSinceOpened, changesAnything, confirmed, contactEdited, contactKept, correction, type CorrectionForm, CorrectionRefused, detailsDraft, detailsProblem, edited, emptyContact, idEdited, idKept, openedForm, refusedAt, shownForm, sinceOpened } from "./correct-details";
+import { addedContact, afterProgress, asksWhyNoId, changedSinceOpened, changesAnything, confirmed, contactEdited, contactKept, correction, type CorrectionForm, CorrectionRefused, detailsDraft, detailsProblem, edited, emptyContact, idEdited, idKept, openedForm, refusedAt, seenSince, shownForm, sinceOpened } from "./correct-details";
 
 const today = "2026-12-14";
 
@@ -100,20 +100,20 @@ describe("what changed", () => {
     expect(correction(record, { ...draft, noId: "none_held" }, today)).toMatchObject({ ok: true, changed: [] });
   });
 
-  it("is an ID number on file put right in place: its number, its kind or both, each sent alone", () => {
+  it("is an ID number on file put right in place: its number, its kind or both, sent as a pair", () => {
     const sha = { id: "i-2", type: "sha_number" as const, value: "SHA-55", addedAt: "2026-03-03T06:00:00.000Z" };
     const two = { ...record, identifiers: [...record.identifiers, sha] };
     const typed = detailsDraft(two);
 
     expect(correction(two, { ...typed, ids: [{ ...typed.ids[0], value: " 31204568 " }, typed.ids[1]] }, today)).toEqual({
       ok: true,
-      correction: { details: null, ids: [{ at: 0, id: "i-1", body: { value: "31204568" }, demotes: false }], newId: null, contacts: [], newContacts: [] },
+      correction: { details: null, ids: [{ at: 0, id: "i-1", body: { type: "national_id", value: "31204568" }, demotes: false }], newId: null, contacts: [], newContacts: [] },
       changed: ["the National ID on file"],
     });
     expect(changesAnything({ details: null, ids: [{ at: 0, id: "i-1", body: { value: "31204568" }, demotes: false }], newId: null, contacts: [], newContacts: [] })).toBe(true);
     expect(correction(two, { ...typed, ids: [{ ...typed.ids[0], type: "passport" }, { ...typed.ids[1], type: "other", value: "SHA-56" }] }, today)).toMatchObject({
       ok: true,
-      correction: { details: null, ids: [{ at: 0, id: "i-1", body: { type: "passport" } }, { at: 1, id: "i-2", body: { type: "other", value: "SHA-56" } }] },
+      correction: { details: null, ids: [{ at: 0, id: "i-1", body: { type: "passport", value: "31204567" } }, { at: 1, id: "i-2", body: { type: "other", value: "SHA-56" } }] },
       changed: ["the National ID on file", "the SHA number on file"],
     });
     // Typed again as it is, with spaces round it: nothing changed.
@@ -327,6 +327,27 @@ describe("a correction made at another desk while the form is open", () => {
     expect([changed.length, changedSinceOpened(record, now, typed, today)]).toEqual([1, changed]);
   });
 
+  it("lists a change to an ID number added since it opened against the number as first seen, over a press that saved it and stopped short", () => {
+    const birth = { id: "i-4", type: "birth_certificate" as const, value: "B1", addedAt: "2026-12-14T06:00:00.000Z" };
+    const now = { ...record, identifiers: [...record.identifiers, birth] };
+    // The form as it opened, with the number as it was first seen.
+    const seen = seenSince(record, now);
+    expect(seenSince(seen, now)).toBe(seen);
+    expect(seenSince(record, record)).toBe(record);
+    const typed = idEdited(opened, shownForm(opened, detailsDraft(now)), 1, { value: "B2" });
+    const first = correction(now, shownForm(typed, detailsDraft(now)), today);
+    if (!first.ok)
+      throw new Error("The correction has a problem");
+    // B2 is saved, and a next of kin after it refused: the record says B2 now.
+    const saved = { ...birth, value: "B2" };
+    const later = { ...record, identifiers: [record.identifiers[0]!, saved] };
+    const after = afterProgress(typed, first.correction, { details: null, identifiers: [{ at: 1, identifier: saved }], idAdded: false, contacts: [] });
+
+    expect(changedSinceOpened(seenSince(seen, later), later, after, today)).toEqual(first.changed);
+    // Against the number as saved, the correction would be lost.
+    expect(changedSinceOpened(record, later, after, today)).toEqual([]);
+  });
+
   it("keeps someone being added, and a number being added, as typed", () => {
     const typed = edited(opened, draft, { newIdNumber: "A123", contacts: [...draft.contacts, { ...emptyContact, name: "Grace Njeri" }] });
 
@@ -341,7 +362,9 @@ describe("a number another patient has, saved anyway", () => {
     if (!found.ok)
       throw new Error("The correction has a problem");
 
-    expect(found.correction.ids.map(one => one.body)).toEqual([{ type: "passport" }]);
+    // Sent as a pair, though only its kind changed: the API checks the number the clerk sees, even one changed at another
+    // desk between the read and the save.
+    expect(found.correction.ids.map(one => one.body)).toEqual([{ type: "passport", value: "31204567" }]);
     expect(confirmed(found.correction, { step: { identifier: 0 }, sent: { type: "passport", value: "31204567" } }).ids.map(one => one.body)).toEqual([{ type: "passport", value: "31204567", confirmNotDuplicate: true }]);
   });
 
