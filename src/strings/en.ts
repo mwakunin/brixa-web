@@ -1871,6 +1871,7 @@ export const en = {
     thePayment: "The payment",
     checking: "Reading the payment…",
     readFailed: (why: string) => `The payment could not be read: ${why}`,
+    readAgainFailed: (why: string) => `The payment could not be read again, so what is shown may be old: ${why}`,
     how: "How",
     takenBy: "Taken by",
     takenAt: (name: string, when: string) => `${name}, at ${when}`,

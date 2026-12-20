@@ -41,7 +41,8 @@ export function Approvals() {
   const [month, setMonth] = useState(false);
   const list = useApprovals(month ? addDays(today, -MONTH) : null);
   const filters = list.data ? typeFilters(list.data.types) : [];
-  const openings = useOpenings(filters.some(filter => filter.type === "break_glass"));
+  const reviews = filters.some(filter => filter.type === "break_glass");
+  const openings = useOpenings(reviews);
   const locked = new Set((openings.data?.breakGlass ?? []).filter(grant => grant.patientLocked).map(grant => grant.id));
   const [only, setOnly] = useState<ShownType | null>(null);
   const offered = offeredFilters(filters, only);
@@ -69,7 +70,9 @@ export function Approvals() {
         className="self-start"
         onClick={() => {
           void list.refetch();
-          void openings.refetch();
+          // Only a read this person makes: refetch would send it even while it is off.
+          if (reviews)
+            void openings.refetch();
         }}
       >
         {en.errors.tryAgain}

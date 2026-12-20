@@ -127,16 +127,15 @@ export function ApprovalPanel({ id, approval, listsRead, readProblem, locked, pe
 
   const decide = useRepeatSafe<Deciding, Decided>(action, async ({ key, body }, signal) => {
     try {
-      const decided = await sendDecision(shownType!, id, body, key, signal);
-      // An approved waiver, credit note, write-off or reversal changes what is due at the cashier; a refund, what is to pay out.
-      void queryClient.invalidateQueries({ queryKey: dueKey });
-      void queryClient.invalidateQueries({ queryKey: adjustmentsKey });
-      void queryClient.invalidateQueries({ queryKey: toPayKey });
-      return decided;
+      return await sendDecision(shownType!, id, body, key, signal);
     }
     finally {
       // Decided, or refused because it was withdrawn or decided meanwhile: the lists say which once read again.
       void queryClient.invalidateQueries({ queryKey: approvalsKey });
+      // An approved waiver, credit note, write-off or reversal changes what is due at the cashier; a refund, what is to pay out.
+      void queryClient.invalidateQueries({ queryKey: dueKey });
+      void queryClient.invalidateQueries({ queryKey: adjustmentsKey });
+      void queryClient.invalidateQueries({ queryKey: toPayKey });
       void queryClient.invalidateQueries({ queryKey: unreviewedKey });
     }
   });
@@ -223,6 +222,8 @@ export function ApprovalPanel({ id, approval, listsRead, readProblem, locked, pe
         </div>
       </div>
       <Work workRef={work}>
+        {/* On a phone the list, and the failed read it tells, are hidden while a request is open: said here too. */}
+        {readProblem && <div className="flex flex-col md:hidden">{readProblem}</div>}
         {result && (
           <Alert variant="done">
             <AlertTitle>{result === "reviewed" ? words.reviewedDone : result === "rejected" ? words.rejectedDone(words.types[type]) : words.approvedDone(words.types[type])}</AlertTitle>

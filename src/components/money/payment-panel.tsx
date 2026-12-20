@@ -124,6 +124,14 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
     }
   });
   const { state } = putRight;
+  // Done, at the first press, a Try again, or while this payment was left and opened again: the form is left empty, so
+  // the same thing is not sent twice.
+  const [seen, setSeen] = useState(state);
+  if (seen !== state) {
+    setSeen(state);
+    if (state.kind === "done")
+      setDraft(emptyPutRight);
+  }
   const waiting = waitingIn(state);
   const held = state.kind === "sending" || waiting !== null;
   // While what was sent waits for its answer, it shows as it was sent.
@@ -139,6 +147,7 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
     if (state.kind === "done" || state.kind === "no_answer")
       main.current?.focus();
   }, [state.kind]);
+
 
   const back = onBack && (
     <Button variant="link" className="self-start" onClick={onBack}>
@@ -169,9 +178,8 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
   }
 
   async function press() {
-    let ended;
     if (waiting) {
-      ended = await putRight.press(waiting.body);
+      await putRight.press(waiting.body);
     }
     else {
       const result = putRightFor(draft, { asks, unallocatedCents: payment!.unallocatedCents, lines });
@@ -183,11 +191,8 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
       setProblems({});
       // A refund's amount kept as sent, all that was left unless typed, so it shows as sent while its answer is awaited.
       const sent = draft.choice === "refund" ? { ...draft, amount: refundAmount(draft, payment!.unallocatedCents) } : draft;
-      ended = await putRight.press({ send: result.send, draft: sent });
+      await putRight.press({ send: result.send, draft: sent });
     }
-    // Done, at the first press or a Try again: the form is left empty, so the same thing is not sent twice.
-    if (ended.kind === "done")
-      setDraft(emptyPutRight);
   }
 
   const offered: PutRight[] = asks ? ["reverse", "refund"] : allocations.length > 0 ? ["reverse", "move", "refund", "credit"] : ["reverse", "refund"];
@@ -223,6 +228,12 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
         </div>
       </div>
       <Work workRef={work}>
+        {record.isError && (
+          <Alert variant="problem">
+            <AlertDescription>{words.readAgainFailed(failureText(record.error))}</AlertDescription>
+            <Button variant="link" className="self-start" onClick={() => void record.refetch()}>{en.errors.tryAgain}</Button>
+          </Alert>
+        )}
         {state.kind === "done" && (
           <Alert variant="done">
             <AlertTitle>{words.done[state.result]}</AlertTitle>
