@@ -61,6 +61,21 @@ export function Approvals() {
   }
 
   const failed = list.error ?? openings.error;
+  const failure = failed && (
+    <Alert variant="problem">
+      <AlertDescription>{words.readFailed(failureText(failed))}</AlertDescription>
+      <Button
+        variant="link"
+        className="self-start"
+        onClick={() => {
+          void list.refetch();
+          void openings.refetch();
+        }}
+      >
+        {en.errors.tryAgain}
+      </Button>
+    </Alert>
+  );
   return (
     <main className="flex min-h-0 w-full flex-1 gap-5 p-3 md:px-6 md:py-4">
       <section aria-label={words.waiting} className={cn("min-h-0 w-full shrink-0 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-4 md:flex md:w-[320px] md:p-5 lg:w-[360px] xl:w-[400px] 2xl:w-[460px]", chosenId ? "hidden" : "flex")}>
@@ -84,21 +99,7 @@ export function Approvals() {
           />
         )}
         {/* A read that failed says so, beside the lists last read when there are some. */}
-        {failed && (
-          <Alert variant="problem">
-            <AlertDescription>{words.readFailed(failureText(failed))}</AlertDescription>
-            <Button
-              variant="link"
-              className="self-start"
-              onClick={() => {
-                void list.refetch();
-                void openings.refetch();
-              }}
-            >
-              {en.errors.tryAgain}
-            </Button>
-          </Alert>
-        )}
+        {failure}
       </section>
       {chosenId
         ? (
@@ -107,6 +108,7 @@ export function Approvals() {
               id={chosenId}
               approval={chosen}
               listsRead={list.isSuccess}
+              readProblem={failure}
               locked={grant?.patientLocked ?? false}
               person={person}
               why={whys[chosenId]}

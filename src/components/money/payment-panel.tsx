@@ -169,18 +169,22 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
   }
 
   async function press() {
+    let ended;
     if (waiting) {
-      await putRight.press(waiting.body);
-      return;
+      ended = await putRight.press(waiting.body);
     }
-    const result = putRightFor(draft, { asks, unallocatedCents: payment!.unallocatedCents, lines });
-    if (!result.ok) {
-      setProblems(result.problems);
-      setPointed(count => count + 1);
-      return;
+    else {
+      const result = putRightFor(draft, { asks, unallocatedCents: payment!.unallocatedCents, lines });
+      if (!result.ok) {
+        setProblems(result.problems);
+        setPointed(count => count + 1);
+        return;
+      }
+      setProblems({});
+      // A refund's amount kept as sent, all that was left unless typed, so it shows as sent while its answer is awaited.
+      const sent = draft.choice === "refund" ? { ...draft, amount: refundAmount(draft, payment!.unallocatedCents) } : draft;
+      ended = await putRight.press({ send: result.send, draft: sent });
     }
-    setProblems({});
-    const ended = await putRight.press({ send: result.send, draft });
     // Done, at the first press or a Try again: the form is left empty, so the same thing is not sent twice.
     if (ended.kind === "done")
       setDraft(emptyPutRight);
@@ -191,7 +195,8 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
   const choices = payment.reversalRequestId ? offered.filter(choice => choice !== "reverse") : offered;
   const amount = formatKes(payment.amountCents);
   const refundCents = centsFromShillings(refundAmount(shown, payment.unallocatedCents));
-  const nothingLeft = shown.choice === "refund" && payment.unallocatedCents === 0;
+  // What the payment allows limits a new press, never the Try again of one awaiting its answer.
+  const nothingLeft = shown.choice === "refund" && payment.unallocatedCents === 0 && !waiting;
   const chosenBill = allocations.find(allocation => allocation.id === shown.allocationId);
   const chosenLine = lines.find(line => line.id === shown.lineId);
   const label = state.kind === "sending"
@@ -350,7 +355,7 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
         )}
         <HowItWorks lines={words.howLines} />
       </Work>
-      {!payment.reversedAt && (
+      {(!payment.reversedAt || waiting) && (
         <Foot>
           {state.kind === "no_answer" && (
             <Alert variant="problem">

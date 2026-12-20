@@ -2546,6 +2546,21 @@ const approvalsFlow: Flow = {
       expect("the way to look further back, gone", await page.getByRole("button", { name: "Show the last 31 days" }).count(), 0);
     });
 
+    await step("on a phone, a request chosen whose lists cannot be read says so, with Try again", async () => {
+      const chosen = new URL(page.url()).search;
+      expect("a request chosen", chosen.startsWith("?request="), true);
+      const listCall = (url: URL) => url.href.startsWith(`${API_URL}/approvals`);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.route(listCall, route => route.abort("connectionreset"));
+      await page.reload();
+      const failed = page.getByRole("region", { name: "The request" }).getByRole("alert").filter({ hasText: "What waits for you could not be read" });
+      await failed.waitFor();
+      await page.unroute(listCall);
+      await failed.getByRole("button", { name: "Try again" }).click();
+      await heading(page).filter({ hasText: "KES 50" }).waitFor();
+      await page.setViewportSize({ width: 1366, height: 768 });
+    });
+
     await step("the administrator sees the locked record opened first, and reviews it with a note", async () => {
       const { context: second } = await freshContext(browser);
       const admin = await second.newPage();
@@ -2553,9 +2568,11 @@ const approvalsFlow: Flow = {
         await authRoom(1);
         await signInAs(admin, seeded("admin"), SEED_PASSWORD);
         await admin.waitForURL("**/approvals");
+        const mine = admin.getByRole("region", { name: "Waiting for you" }).getByRole("button").filter({ hasText: opened });
+        // Locked only once the openings are read too: until then it is listed as a private record opened.
+        await mine.filter({ hasText: "Locked record opened" }).waitFor();
         const first = admin.getByRole("region", { name: "Waiting for you" }).getByRole("list").first().getByRole("button").first();
         expect("the first row, a locked record opened", (await first.innerText()).replace(/\s+/g, " ").replace(/\d\d:\d\d/, "HH:MM").startsWith("Locked record opened"), true);
-        const mine = admin.getByRole("region", { name: "Waiting for you" }).getByRole("button").filter({ hasText: opened });
         expect("this flow's opening, Look now", (await mine.innerText()).replace(/\s+/g, " ").replace(/\d\d:\d\d/, "HH:MM").replace(/by .+, HH:MM/, "by DOCTOR, HH:MM"), `Locked record opened ${opened} by DOCTOR, HH:MM Look now`);
         await mine.click();
         await admin.getByText("A locked record", { exact: true }).waitFor();
@@ -2709,8 +2726,8 @@ const moneyFlow: Flow = {
         if (lost)
           return route.continue();
         lost = true;
-        // Asked for, but the answer never reaches the page.
-        await route.fetch();
+        // Asked for, but the answer never reaches the page. Its id is kept, for the request to be withdrawn whatever happens next.
+        reversalId = (await (await route.fetch()).json() as { id: string }).id;
         await route.abort("connectionreset");
       });
       await page.getByRole("button", { name: "Ask to reverse the payment of KES 200" }).click();
@@ -2722,8 +2739,8 @@ const moneyFlow: Flow = {
       expect("one key, sent twice", keys.length === 2 && keys[0] === keys[1], true);
       await page.getByRole("status").filter({ hasText: "Asked to reverse the payment." }).waitFor();
       await page.unroute(askCall);
-      reversalId = (await paymentNow(mistakeId)).reversalRequestId ?? "";
-      expect("one request, waiting", reversalId !== "", true);
+      expect("one request, waiting", (await paymentNow(mistakeId)).reversalRequestId, reversalId);
+      expect("the form, left empty, so the same is not asked twice", await page.getByRole("button", { name: /^Ask to reverse/ }).count(), 0);
       await page.getByText("A request to reverse it is waiting for approval.").waitFor();
     });
 

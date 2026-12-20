@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { approvalsKey, unreviewedKey } from "@/hooks/use-approvals";
 import { useBusinessDate } from "@/hooks/use-business-date";
 import { dueKey } from "@/hooks/use-cashier";
+import { toPayKey } from "@/hooks/use-payments";
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { adjustmentsKey } from "@/hooks/use-waivers";
 import { api } from "@/lib/api/client";
@@ -76,11 +77,13 @@ async function sendDecision(type: ShownType, id: string, body: Deciding, key: st
  * whoever took it (rule 24), in its own words. A request decided already
  * shows who decided it, when, and why a rejection.
  */
-export function ApprovalPanel({ id, approval, listsRead, locked, person, why: drafted, setWhy, note: typed, setNote, next, more, onChoose }: {
+export function ApprovalPanel({ id, approval, listsRead, readProblem, locked, person, why: drafted, setWhy, note: typed, setNote, next, more, onChoose }: {
   id: string;
   /** The request as the lists last said, null while they are read or once it has left them. */
   approval: Approval | null;
   listsRead: boolean;
+  /** The lists' read failed: said here too, as on a phone the lists are hidden while a request is chosen. */
+  readProblem: React.ReactNode;
   /** A private record opened that is a staff member's or a known person's whole record. */
   locked: boolean;
   /** For a private record opened: how many this person opened that wait for a review. */
@@ -125,9 +128,10 @@ export function ApprovalPanel({ id, approval, listsRead, locked, person, why: dr
   const decide = useRepeatSafe<Deciding, Decided>(action, async ({ key, body }, signal) => {
     try {
       const decided = await sendDecision(shownType!, id, body, key, signal);
-      // An approved waiver, credit note, write-off or reversal changes what is due at the cashier.
+      // An approved waiver, credit note, write-off or reversal changes what is due at the cashier; a refund, what is to pay out.
       void queryClient.invalidateQueries({ queryKey: dueKey });
       void queryClient.invalidateQueries({ queryKey: adjustmentsKey });
+      void queryClient.invalidateQueries({ queryKey: toPayKey });
       return decided;
     }
     finally {
@@ -170,7 +174,7 @@ export function ApprovalPanel({ id, approval, listsRead, locked, person, why: dr
                 <p className="max-w-[420px] text-secondary-foreground">{words.notFoundHelp}</p>
               </>
             )
-          : <h1 role="status" className="text-title font-bold">{words.checking}</h1>}
+          : readProblem || <h1 role="status" className="text-title font-bold">{words.checking}</h1>}
       </section>
     );
   }
@@ -185,7 +189,7 @@ export function ApprovalPanel({ id, approval, listsRead, locked, person, why: dr
   const shownWhy = waiting?.body.decision === "reject" ? sentWhy(waiting.body) : why;
   const shownNote = waiting?.body.decision === "review" ? sentNote(waiting.body) : note;
   const held = state.kind === "sending" || waiting !== null;
-  const after = type === "refund" ? words.after.refund(asker) : words.after[type];
+  const after = words.after[type];
 
   function reject() {
     const found = reasonProblem(why, "other");

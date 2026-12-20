@@ -67,9 +67,8 @@ export function PaymentFinder({ terms, setTerms, chosenId, onChoose, labelledBy,
     setProblem(search ? undefined : words.tooShort);
     if (!search)
       return;
-    // The same search again is a look for what has changed since.
-    if (JSON.stringify(search) === JSON.stringify(terms.search))
-      void queryClient.invalidateQueries({ queryKey: [...paymentSearchKey, search] });
+    // Each Find is a look for what has changed since, a search made earlier included.
+    void queryClient.invalidateQueries({ queryKey: [...paymentSearchKey, search] });
     setTerms(known => ({ ...known, search }));
   }
 

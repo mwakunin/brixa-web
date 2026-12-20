@@ -2033,7 +2033,7 @@ export const en = {
       credit_note: "Once approved, it comes off the bill. What was paid of it goes back to the payment, to refund or use.",
       write_off: "Once approved, it comes off what is owed.",
       adjustment_reversal: "Once approved, the bill owes it again.",
-      refund: (name: string) => `Once approved, ${name || "the cashier"} pays it out.`,
+      refund: "Once approved, the cashier pays it out.",
       payment_reversal: "It is reversed at once: its receipt no longer counts, and the bill it paid is owed again.",
       break_glass: "Reviewing says you have looked at why it was opened. Speak to them if it was not needed.",
     },
