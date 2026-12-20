@@ -17,7 +17,7 @@ import { en } from "@/strings/en";
 export default function Home() {
   const { facility } = useWorking();
   const router = useRouter();
-  const desk = desksFor(facility.roles)[0];
+  const desk = desksFor(facility.roles, facility.standingIn)[0];
 
   useEffect(() => {
     if (desk)

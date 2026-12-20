@@ -12,9 +12,15 @@ describe("the desks a person has", () => {
     expect(desksFor(["nurse"]).map(desk => desk.id)).toEqual(["triage"]);
   });
 
-  it("are the waivers for those who approve them: a finance manager, or the facility admin", () => {
-    expect(desksFor(["finance_manager"]).map(desk => desk.id)).toEqual(["waivers"]);
-    expect(desksFor(["facility_admin"]).map(desk => desk.id)).toEqual(["waivers"]);
+  it("are Approvals for those who decide requests: a finance manager, or the facility admin", () => {
+    expect(desksFor(["finance_manager"]).map(desk => desk.id)).toEqual(["approvals"]);
+    expect(desksFor(["facility_admin"]).map(desk => desk.id)).toEqual(["approvals"]);
+  });
+
+  it("add Approvals for someone standing in for one who decides, after their own desks, and nothing else of the role", () => {
+    expect(desksFor(["nurse"], [{ forRole: "facility_admin" }]).map(desk => desk.id)).toEqual(["triage", "approvals"]);
+    expect(desksFor(["records_clerk", "cashier"], [{ forRole: "finance_manager" }]).map(desk => desk.id)).toEqual(["front-desk", "cashier", "approvals"]);
+    expect(desksFor(["nurse"], []).map(desk => desk.id)).toEqual(["triage"]);
   });
 
   it("are listed front desk first, whatever order the roles come in", () => {

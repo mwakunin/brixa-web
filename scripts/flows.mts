@@ -2327,25 +2327,39 @@ const cashierFlow: Flow = {
   },
 };
 
-const waiversFlow: Flow = {
-  name: "waivers",
-  about: "the in-charge sees the waivers the cashier asked for, approves one, which takes it off the bill, and rejects the next",
+const approvalsFlow: Flow = {
+  name: "approvals",
+  about: "finance sees what waits, by type: approves a refund through a lost answer under one key, a payment's reversal, which reverses it, and a waiver, which comes off the bill, and rejects another with its reason kept while a third is looked at; looks back 31 days; the administrator looks first at a locked record opened and reviews it with a note",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
-    // The front desk and the cashier, at other computers: a made-up patient's test is billed, and two waivers asked for on it.
+    // The front desk, the cashier and the doctor, at other computers: a made-up patient's test is billed and two waivers
+    // asked for on it; a second pays twice, and the cashier asks for one back and the other reversed; a third's locked
+    // record is opened by the doctor.
     const clerk = await request.newContext();
     const cashier = await request.newContext();
-    const familyName = `Flows${RUN}`;
+    const familyName = `FlowsW${RUN}`;
     const name = `Imani ${familyName}`;
+    const payer = `Baraka ${familyName}`;
+    const opened = `Zawadi ${familyName}`;
     let facilityId = "";
     let visitId = "";
     let patientId = "";
     let invoiceId = "";
     let testItems: string[] = [];
     let cashierName = "";
+    let refundId = "";
+    let reversalId = "";
+    let reversedPaymentId = "";
+    let lockedId = "";
+    let lockedVisitId = "";
     const waivers: { id: string; amountCents: number; reason: string }[] = [];
     const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    const ok = async (what: string, sent: Promise<APIResponse>, status = 200) => {
+      const answered = await sent;
+      expect(what, answered.status(), status);
+      return answered.json();
+    };
     // What the API's list of money due says is due on the made-up visit: the list comes oldest first, 200 at a time.
     const dueOnVisit = async () => {
       for (let offset = 0; ;) {
@@ -2365,132 +2379,241 @@ const waiversFlow: Flow = {
       const { adjustments } = await answered.json() as { adjustments: { id: string; status: string; rejectionReason: string | null; rejectionNote: string | null }[] };
       return adjustments.find(adjustment => adjustment.id === id);
     };
+    const list = () => page.getByRole("region", { name: "Waiting for you" });
+    const row = (who: string, amount?: string) => list().getByRole("button").filter({ hasText: who }).filter({ hasText: amount ?? "" });
+    const fact = (label: string) => page.locator("dt", { hasText: label }).first().locator("xpath=following-sibling::dd").innerText();
+    const register = async (givenName: string) => (await ok(`registering ${givenName}`, clerk.post(`${API_URL}/patients`, { headers: as(), data: { givenName, familyName, sex: "female", dateOfBirth: "1988-06-02", noPhoneReason: "no_phone", noIdReason: "not_carried" } }), 201) as { id: string }).id;
 
     await step("the front desk sends a made-up patient to the lab, and the cashier bills the test and asks for two waivers on it", async () => {
       await apiSignIn(clerk, seeded("frontdesk"), SEED_PASSWORD);
       const { facilities } = await (await clerk.get(`${API_URL}/me/facilities`)).json() as { facilities: { id: string; name: string }[] };
       facilityId = facilities.find(facility => facility.name === "Sample Hospital")?.id ?? "";
-      const registered = await clerk.post(`${API_URL}/patients`, { headers: as(), data: { givenName: "Imani", familyName, sex: "female", dateOfBirth: "1988-06-02", noPhoneReason: "no_phone", noIdReason: "not_carried" } });
-      expect("registering the patient", registered.status(), 201);
-      patientId = (await registered.json() as { id: string }).id;
-      const opened = await clerk.post(`${API_URL}/encounters`, { headers: as(), data: { patientId, kind: "opd", queueAt: null } });
-      expect("opening the visit", opened.status(), 201);
-      visitId = (await opened.json() as { id: string }).id;
+      patientId = await register("Imani");
+      visitId = (await ok("opening the visit", clerk.post(`${API_URL}/encounters`, { headers: as(), data: { patientId, kind: "opd", queueAt: null } }), 201) as { id: string }).id;
       const { tests } = await (await clerk.get(`${API_URL}/lab-tests`, { headers: { "x-facility-id": facilityId } })).json() as { tests: { id: string; name: string }[] };
-      const entered = await clerk.post(`${API_URL}/encounters/${visitId}/walk-in-orders`, { headers: as(), data: { selfRequested: true, labTestIds: [tests.find(test => test.name === "Malaria rapid test")?.id] } });
-      expect("entering the test", entered.status(), 201);
-      testItems = (await entered.json() as { items: { id: string }[] }).items.map(item => item.id);
+      const entered = await ok("entering the test", clerk.post(`${API_URL}/encounters/${visitId}/walk-in-orders`, { headers: as(), data: { selfRequested: true, labTestIds: [tests.find(test => test.name === "Malaria rapid test")?.id] } }), 201) as { items: { id: string }[] };
+      testItems = entered.items.map(item => item.id);
       await apiSignIn(cashier, seeded("cashier"), SEED_PASSWORD);
-      const billed = await cashier.post(`${API_URL}/encounters/${visitId}/bill-now`, { headers: as() });
-      expect("billing the test", billed.status(), 201);
-      invoiceId = (await billed.json() as { id: string }).id;
+      invoiceId = (await ok("billing the test", cashier.post(`${API_URL}/encounters/${visitId}/bill-now`, { headers: as() }), 201) as { id: string }).id;
       for (const [amountCents, reason] of [[10_000, "Flows: to approve"], [5_000, "Flows: to reject"]] as const) {
-        const asked = await cashier.post(`${API_URL}/invoices/${invoiceId}/adjustments`, { headers: as(), data: { kind: "waiver", amountCents, reason } });
-        expect("asking for a waiver", asked.status(), 201);
-        const waiver = await asked.json() as { id: string; requestedByName: string };
+        const waiver = await ok("asking for a waiver", cashier.post(`${API_URL}/invoices/${invoiceId}/adjustments`, { headers: as(), data: { kind: "waiver", amountCents, reason } }), 201) as { id: string; requestedByName: string };
         waivers.push({ id: waiver.id, amountCents, reason });
         cashierName = waiver.requestedByName;
       }
     });
 
-    await step("the in-charge lands on the waivers, named in the header, with both waiting, the longest waiting first", async () => {
+    await step("a second made-up patient pays twice, and the cashier asks for one back and the other reversed", async () => {
+      const payerId = await register("Baraka");
+      const pay = async (amountCents: number, reference: string) => (await ok("taking a payment", cashier.post(`${API_URL}/payments`, { headers: as(), data: { patientId: payerId, method: "bank", reference, amountCents } }), 201) as { id: string }).id;
+      const kept = await pay(30_000, `FT FLOWS ${RUN} KEPT`);
+      refundId = (await ok("asking for a refund", cashier.post(`${API_URL}/payments/${kept}/refunds`, { headers: as(), data: { reason: "Flows: paid twice" } }), 201) as { id: string }).id;
+      reversedPaymentId = await pay(20_000, `FT FLOWS ${RUN} TWICE`);
+      reversalId = (await ok("asking for a reversal", cashier.post(`${API_URL}/payments/${reversedPaymentId}/reversals`, { headers: as(), data: { reason: "recorded_twice" } }), 201) as { id: string }).id;
+    });
+
+    await step("a third made-up patient's record is locked, and the doctor opens it", async () => {
+      lockedId = await register("Zawadi");
+      lockedVisitId = (await ok("opening the visit", clerk.post(`${API_URL}/encounters`, { headers: as(), data: { patientId: lockedId, kind: "opd", queueAt: null } }), 201) as { id: string }).id;
+      const admin = await elsewhereAs("admin");
+      await ok("locking the record of a known person", admin.put(`${API_URL}/patients/${lockedId}/record-lock`, { headers: as(), data: { recordLock: "known_person", reason: "Flows: a known person" } }));
+      const doctor = await elsewhereAs("doctor");
+      await ok("opening the locked record", doctor.post(`${API_URL}/patients/${lockedId}/break-glass`, { headers: as(), data: { reason: "Flows: an old result to check" } }), 201);
+      await doctor.dispose();
+      await admin.dispose();
+    });
+
+    await step("finance lands on Approvals, named in the header, with what waits by type, the longest waiting first, and no private records", async () => {
       await authRoom(1);
       await signInAs(page, seeded("finance"), SEED_PASSWORD);
-      await page.waitForURL("**/waivers");
-      await page.locator("header").getByText("Waivers", { exact: true }).waitFor();
-      const queue = page.getByRole("region", { name: /^Waiting for you/ });
-      const rows = queue.getByRole("button", { name: new RegExp(`^${name}`) });
-      await rows.first().waitFor();
-      // Each row: who, the bill and when it was asked, and how much; the time and the bill's number as they come.
-      const texts = (await rows.allInnerTexts()).map(text => text.replace(/\s+/g, " ").replace(/INV-\S+/, "INV").replace(/\d\d:\d\d/, "HH:MM"));
-      expect("the patient's two waivers, the longest waiting first", texts, [`${name} INV · asked at HH:MM KES 100`, `${name} INV · asked at HH:MM KES 50`]);
+      await page.waitForURL("**/approvals");
+      await page.locator("header").getByText("Approvals", { exact: true }).waitFor();
+      await row(name).first().waitFor();
+      // Each row: what it is, for whom, on what, who asked and when, and how much; the times and numbers as they come.
+      const texts = (await list().getByRole("button").filter({ hasText: familyName }).allInnerTexts())
+        .map(text => text.replace(/\s+/g, " ").replace(/(INV|RCT)-\S+/, "$1").replace(/\d\d:\d\d/, "HH:MM"));
+      expect("this flow's requests, the longest waiting first", texts, [
+        `Waiver ${name} INV · asked by ${cashierName}, HH:MM KES 100`,
+        `Waiver ${name} INV · asked by ${cashierName}, HH:MM KES 50`,
+        `Refund ${payer} RCT · asked by ${cashierName}, HH:MM KES 300`,
+        `Reverse a payment ${payer} RCT · asked by ${cashierName}, HH:MM KES 200`,
+      ]);
+      const filters = await page.getByRole("group", { name: "Show" }).getByRole("button").allInnerTexts();
+      // Only the types with something waiting are offered, of those finance decides: other runs may leave credit notes and the like.
+      const offered = filters.map(text => text.replace(/\s*\d+$/, ""));
+      const financeDecides = ["All", "Waivers", "Credit notes", "Write-offs", "Undoing", "Refunds", "Reversals"];
+      expect("the filters, of the types waiting that finance decides", [offered.every(name => financeDecides.includes(name)), ["All", "Waivers", "Refunds", "Reversals"].every(name => offered.includes(name))], [true, true]);
+      expect("no filter offered for a type with nothing waiting", filters.filter(text => /\s0$/.test(text.trim())), []);
     });
 
-    await step("choosing a waiver shows who it is for, how much, on which bill, who asked and why", async () => {
-      await page.getByRole("region", { name: /^Waiting for you/ }).getByRole("button", { name: new RegExp(`^${name}.*KES 100$`) }).click();
-      await heading(page).filter({ hasText: name }).waitFor();
-      expect("the address", new URL(page.url()).search, `?waiver=${waivers[0].id}`);
-      const fact = (label: string) => page.locator("dt", { hasText: label }).locator("xpath=following-sibling::dd").innerText();
-      expect("what it shows", [await fact("To waive"), await fact("On the bill"), await fact("Asked by"), await fact("Why")].map(text => text.replace(/\d\d:\d\d/, "HH:MM").replace(/INV-\S+?,/, "INV,")), ["KES 100", "INV, a bill of KES 300", `${cashierName}, at HH:MM`, "Flows: to approve"]);
+    await step("the refund, filtered to, shows who asked, why and the payment, and is approved through a lost answer under one key", async () => {
+      await page.getByRole("button", { name: /^Refunds \d+$/ }).click();
+      expect("only refunds listed", (await list().getByRole("list").first().getByRole("button").allInnerTexts()).every(text => text.startsWith("Refund")), true);
+      await row(payer).click();
+      expect("the address", new URL(page.url()).search, `?request=${refundId}`);
+      await heading(page).filter({ hasText: "Refund of KES 300" }).waitFor();
+      expect("what it shows", [await fact("Asked by"), await fact("Why"), await fact("The payment")].map(text => text.replace(/\d\d:\d\d/, "HH:MM").replace(/RCT-\S+/, "RCT")), [`${cashierName}, at HH:MM`, "Flows: paid twice", "RCT"]);
+      const keys: string[] = [];
+      let lost = false;
+      const approveCall = `${API_URL}/refunds/${refundId}/approve`;
+      await page.route(approveCall, async (route) => {
+        keys.push(route.request().headers()["idempotency-key"] ?? "");
+        if (lost)
+          return route.continue();
+        lost = true;
+        // Approved, but the answer never reaches the page.
+        await route.fetch();
+        await route.abort("connectionreset");
+      });
+      await page.getByRole("button", { name: "Approve the refund" }).click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("no Reject while the answer is awaited", await page.getByRole("button", { name: "Reject, with a reason" }).count(), 0);
+      const second = page.waitForResponse(response => response.url() === approveCall);
+      await page.getByRole("button", { name: "Try again: save the decision" }).click();
+      expect("the answer, replayed", (await second).headers()["idempotent-replayed"], "true");
+      expect("one key, sent twice", keys.length === 2 && keys[0] === keys[1], true);
+      await page.getByRole("status").filter({ hasText: "Refund: approved" }).waitFor();
+      await page.unroute(approveCall);
+      const { refunds } = await ok("reading the refunds to pay", cashier.get(`${API_URL}/refunds?toPay=true`, { headers: as() })) as { refunds: { id: string }[] };
+      expect("the refund, waiting for the cashier to pay it", refunds.some(refund => refund.id === refundId), true);
+      await list().getByRole("button").filter({ hasText: payer }).filter({ hasText: /Approved\s*by .+, \d\d:\d\d/ }).waitFor();
     });
 
-    await step("approving it takes it off the bill, and it is decided today; the next waiver is offered", async () => {
+    await step("the payment's reversal says why, and approving it reverses the payment", async () => {
+      await page.getByRole("button", { name: /^Reversals \d+$/ }).click();
+      await row(payer, "KES 200").click();
+      await heading(page).filter({ hasText: "Reverse a payment of KES 200" }).waitFor();
+      expect("why", await fact("Why"), "Recorded twice");
+      await page.getByRole("button", { name: "Reverse the payment" }).click();
+      await page.getByRole("status").filter({ hasText: "Reverse a payment: approved" }).waitFor();
+      const payment = await ok("reading the payment", cashier.get(`${API_URL}/payments/${reversedPaymentId}`, { headers: as() })) as { reversedAt: string | null };
+      expect("the payment, reversed", payment.reversedAt !== null, true);
+    });
+
+    await step("a waiver approved comes off the bill", async () => {
+      await page.getByRole("button", { name: /^Waivers \d+$/ }).click();
+      await row(name, "KES 100").click();
+      expect("what it shows", [await fact("On the bill"), await fact("Why")].map(text => text.replace(/INV-\S+/, "INV")), ["INV", "Flows: to approve"]);
       await page.getByRole("button", { name: "Approve the waiver" }).click();
-      await page.getByRole("status").filter({ hasText: /^Approved: KES 100 off INV-/ }).waitFor();
-      const list = page.getByRole("region", { name: /^Waiting for you/ });
-      await list.getByText(/^Decided today/).waitFor();
-      await list.getByRole("listitem").filter({ hasText: name }).filter({ hasText: /Approved\s*by .+, \d\d:\d\d/ }).waitFor();
+      await page.getByRole("status").filter({ hasText: "Waiver: approved" }).waitFor();
       expect("what the API says is due, the waiver approved", await dueOnVisit(), 20_000);
-      // Next is the waiver that has waited longest: this flow's second, unless another patient's waits from before.
-      const { adjustments } = await (await context.request.get(`${API_URL}/adjustments?status=pending`, { headers: { "x-facility-id": facilityId } })).json() as { adjustments: { kind: string; requestedAt: string; patient: { name: string } | null }[] };
-      const oldest = adjustments.filter(adjustment => adjustment.kind === "waiver").sort((a, b) => a.requestedAt.localeCompare(b.requestedAt))[0];
-      expect("a waiver still waiting, this flow's second at least", oldest !== undefined, true);
-      await page.getByRole("button", { name: `Next: ${oldest.patient?.name ?? "A payer's bill"}` }).waitFor();
+      await page.getByRole("button", { name: /^Next: / }).waitFor();
     });
 
-    await step("the next is rejected, its reason kept while another waiver is looked at, and the bill stays due in full", async () => {
-      // This flow's second waiver, chosen from the list, whichever Next offers.
-      await page.getByRole("region", { name: /^Waiting for you/ }).getByRole("button", { name: new RegExp(`^${name}.*KES 50$`) }).click();
-      expect("the address", new URL(page.url()).search, `?waiver=${waivers[1].id}`);
-      await page.locator("dt", { hasText: "Why" }).locator("xpath=following-sibling::dd").filter({ hasText: "Flows: to reject" }).waitFor();
-      // Every rejection sent for this waiver, whatever the API made of it.
+    await step("the other is rejected, its reason kept while another request is looked at, and the bill stays due in full", async () => {
+      await row(name, "KES 50").click();
+      expect("the address", new URL(page.url()).search, `?request=${waivers[1].id}`);
+      const why = (said: string) => page.locator("dt", { hasText: "Why" }).locator("xpath=following-sibling::dd").filter({ hasText: said });
+      await why("Flows: to reject").waitFor();
       const rejectsSent: string[] = [];
       const counting = (sent: PageRequest) => {
         if (sent.method() === "POST" && new URL(sent.url()).pathname === `/adjustments/${waivers[1].id}/reject`)
           rejectsSent.push(sent.url());
       };
       page.on("request", counting);
-      // Rejected without a reason, the screen asks for one and sends nothing.
-      await page.getByRole("button", { name: "Reject the waiver" }).click();
+      // Rejected without a reason, the screen asks for one and sends nothing; Other needs words typed.
+      await page.getByRole("button", { name: "Reject, with a reason" }).click();
       await page.getByText("Choose why you reject it.").waitFor();
-      expect("the waiver still waiting", (await waiverNow(waivers[1].id))?.status, "pending");
-      // Other needs words typed.
       await page.getByRole("button", { name: "Other", exact: true }).click();
-      await page.getByRole("button", { name: "Reject the waiver" }).click();
+      await page.getByRole("button", { name: "Reject, with a reason" }).click();
       await page.getByText("Say why, for Other.").waitFor();
       expect("rejections sent, by the presses that lacked a reason", rejectsSent.length, 0);
       await page.getByRole("button", { name: "Talk to me first" }).click();
       const note = page.getByLabel("Anything to add (needed for Other)");
       await note.fill("Flows: come and see me");
-      // Turned to the first waiver and back before it is sent, what was chosen and typed is kept.
-      const why = (said: string) => page.locator("dt", { hasText: "Why" }).locator("xpath=following-sibling::dd").filter({ hasText: said });
-      await page.evaluate(id => window.history.replaceState(null, "", `?waiver=${id}`), waivers[0].id);
-      await why("Flows: to approve").waitFor();
-      await page.getByRole("region", { name: /^Waiting for you/ }).getByRole("button", { name: new RegExp(`^${name}.*KES 50$`) }).click();
+      // Turned to the refund decided and back before it is sent, what was chosen and typed is kept.
+      await page.evaluate(id => window.history.replaceState(null, "", `?request=${id}`), refundId);
+      await why("Flows: paid twice").waitFor();
+      await row(name, "KES 50").click();
       await why("Flows: to reject").waitFor();
       expect("why, as chosen and typed", [await page.getByRole("button", { name: "Talk to me first" }).getAttribute("aria-pressed"), await note.inputValue()], ["true", "Flows: come and see me"]);
-      await page.getByRole("button", { name: "Reject the waiver" }).click();
-      await page.getByRole("status").filter({ hasText: /^Rejected: what is unpaid on INV-\S+ stays due/ }).waitFor();
+      await page.getByRole("button", { name: "Reject, with a reason" }).click();
+      await page.getByRole("status").filter({ hasText: "Waiver: rejected" }).waitFor();
       expect("what the API says is due, the waiver rejected", await dueOnVisit(), 20_000);
       page.off("request", counting);
       expect("rejections sent, in all", rejectsSent.length, 1);
       const rejected = await waiverNow(waivers[1].id);
       expect("why the API keeps it rejected", [rejected?.rejectionReason, rejected?.rejectionNote], ["talk_first", "Flows: come and see me"]);
+      // Chosen again from what was decided, it says who rejected it and why.
+      await page.evaluate(() => window.history.replaceState(null, "", window.location.pathname));
+      await row(name, "KES 50").filter({ hasText: /Rejected/ }).click();
+      expect("why it was rejected", await fact("Rejected because"), "Talk to me first: Flows: come and see me");
     });
 
-    await step("the waivers left waiting are withdrawn, and what the visit owes is paid, or the visit cancelled if never billed, so no list keeps a made-up patient", async () => {
-      if (!facilityId || !visitId)
+    await step("finance looks back 31 days", async () => {
+      await page.getByRole("button", { name: /^All \d+$/ }).click();
+      await page.getByRole("button", { name: "Show the last 31 days" }).click();
+      await list().getByRole("heading", { name: /^Decided, the last 31 days/ }).waitFor();
+      expect("the way to look further back, gone", await page.getByRole("button", { name: "Show the last 31 days" }).count(), 0);
+    });
+
+    await step("the administrator sees the locked record opened first, and reviews it with a note", async () => {
+      const { context: second } = await freshContext(browser);
+      const admin = await second.newPage();
+      try {
+        await authRoom(1);
+        await signInAs(admin, seeded("admin"), SEED_PASSWORD);
+        await admin.waitForURL("**/approvals");
+        const first = admin.getByRole("region", { name: "Waiting for you" }).getByRole("list").first().getByRole("button").first();
+        expect("the first row, a locked record opened", (await first.innerText()).replace(/\s+/g, " ").replace(/\d\d:\d\d/, "HH:MM").startsWith("Locked record opened"), true);
+        const mine = admin.getByRole("region", { name: "Waiting for you" }).getByRole("button").filter({ hasText: opened });
+        expect("this flow's opening, Look now", (await mine.innerText()).replace(/\s+/g, " ").replace(/\d\d:\d\d/, "HH:MM").replace(/by .+, HH:MM/, "by DOCTOR, HH:MM"), `Locked record opened ${opened} by DOCTOR, HH:MM Look now`);
+        await mine.click();
+        await admin.getByText("A locked record", { exact: true }).waitFor();
+        expect("why it was opened", await admin.locator("dt", { hasText: "Why" }).locator("xpath=following-sibling::dd").innerText(), "Flows: an old result to check");
+        await admin.getByLabel("A note on this opening (optional)").fill("Flows: asked the doctor");
+        await admin.getByRole("button", { name: "Mark it reviewed" }).click();
+        await admin.getByRole("status").filter({ hasText: "Reviewed" }).waitFor();
+        const api = await elsewhereAs("admin");
+        const { breakGlass } = await ok("reading the openings", api.get(`${API_URL}/break-glass`, { headers: as() })) as { breakGlass: { patient: { id: string }; review: { note: string | null } | null }[] };
+        await api.dispose();
+        expect("the review, with its note", breakGlass.filter(grant => grant.patient.id === lockedId).map(grant => grant.review?.note), ["Flows: asked the doctor"]);
+      }
+      finally {
+        await second.close();
+      }
+    });
+
+    await step("what is left is withdrawn, undone or paid, the record unlocked and the visits closed, so no list keeps a made-up patient", async () => {
+      if (!facilityId)
         return;
-      // Never billed, as when the cashier could not sign in: the front desk cancels the test and the visit.
-      if (!invoiceId) {
-        for (const item of testItems) {
-          const cancelled = await clerk.post(`${API_URL}/order-items/${item}/cancel`, { headers: as(), data: { reason: "Entered by pnpm flows" } });
-          expect("cancelling the test", cancelled.status(), 200);
+      if (visitId && !invoiceId) {
+        // Never billed, as when the cashier could not sign in: the front desk cancels the test and the visit.
+        for (const item of testItems)
+          await ok("cancelling the test", clerk.post(`${API_URL}/order-items/${item}/cancel`, { headers: as(), data: { reason: "Entered by pnpm flows" } }));
+        await ok("cancelling the visit", clerk.post(`${API_URL}/encounters/${visitId}/cancel`, { headers: as(), data: { reason: "Opened by pnpm flows" } }));
+      }
+      else if (visitId) {
+        for (const waiver of waivers) {
+          const withdrawn = await cashier.post(`${API_URL}/adjustments/${waiver.id}/withdraw`, { headers: as() });
+          // Decided already: nothing to withdraw.
+          expect("withdrawing a waiver still waiting", [200, 409].includes(withdrawn.status()), true);
         }
-        const cancelled = await clerk.post(`${API_URL}/encounters/${visitId}/cancel`, { headers: as(), data: { reason: "Opened by pnpm flows" } });
-        expect("cancelling the visit", cancelled.status(), 200);
-        return;
+        const owing = await dueOnVisit();
+        if (owing)
+          await ok(`settling the ${owing / 100} shillings the visit owes`, cashier.post(`${API_URL}/payments`, { headers: as(), data: { patientId, method: "bank", reference: `FT FLOWS ${RUN} WAIVERS`, amountCents: owing, encounterId: visitId } }), 201);
       }
-      for (const waiver of waivers) {
-        const withdrawn = await cashier.post(`${API_URL}/adjustments/${waiver.id}/withdraw`, { headers: as() });
-        // Decided already, by the in-charge: nothing to withdraw.
-        expect("withdrawing a waiver still waiting", [200, 409].includes(withdrawn.status()), true);
+      const finance = await elsewhereAs("finance");
+      if (refundId) {
+        // Still waiting: the cashier withdraws it. Approved and not paid out: finance undoes it, so no cashier is asked to pay it.
+        const withdrawn = await cashier.post(`${API_URL}/refunds/${refundId}/withdraw`, { headers: as() });
+        if (withdrawn.status() !== 200)
+          await ok("undoing the refund", finance.post(`${API_URL}/refunds/${refundId}/reverse`, { headers: as(), data: { reason: "Flows: done with" } }));
       }
-      const owing = await dueOnVisit();
-      if (owing) {
-        const settled = await cashier.post(`${API_URL}/payments`, { headers: as(), data: { patientId, method: "bank", reference: `FT FLOWS ${RUN} WAIVERS`, amountCents: owing, encounterId: visitId } });
-        expect(`settling the ${owing / 100} shillings visit ${visitId} owes`, settled.status(), 201);
+      if (reversalId) {
+        const withdrawn = await cashier.post(`${API_URL}/payment-reversals/${reversalId}/withdraw`, { headers: as() });
+        expect("withdrawing a reversal still waiting", [200, 409].includes(withdrawn.status()), true);
       }
+      await finance.dispose();
+      if (lockedId) {
+        const admin = await elsewhereAs("admin");
+        const { breakGlass } = await (await admin.get(`${API_URL}/break-glass?unreviewed=true`, { headers: as() })).json() as { breakGlass: { id: string; patient: { id: string } }[] };
+        for (const grant of breakGlass.filter(one => one.patient.id === lockedId))
+          await ok("reviewing the opening", admin.post(`${API_URL}/break-glass/${grant.id}/review`, { headers: as(), data: {} }));
+        await ok("unlocking the record", admin.put(`${API_URL}/patients/${lockedId}/record-lock`, { headers: as(), data: { recordLock: null, reason: "Flows: done with" } }));
+        await admin.dispose();
+      }
+      if (lockedVisitId)
+        await ok("closing the visit", clerk.post(`${API_URL}/encounters/${lockedVisitId}/close`, { headers: as() }));
     }, { always: true });
 
     await clerk.dispose();
@@ -7343,7 +7466,7 @@ const appointmentsFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, waiversFlow, leftFlow];
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, leftFlow];
 
 // ---------------------------------------------------------------------------
 // The run

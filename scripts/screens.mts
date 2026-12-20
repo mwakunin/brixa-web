@@ -47,6 +47,10 @@ const SIZES = [
   { name: "tablet-portrait", width: 768, height: 1024 },
 ] as const;
 
+// Approvals is the one screen the owner may use on a phone (CLAUDE.md §2): it is also looked at a phone's width.
+const PHONE = { name: "phone", width: 390, height: 844 } as const;
+const sizesFor = (route: string) => (route.startsWith("/approvals") ? [...SIZES, PHONE] : SIZES);
+
 // The app's own settings, read by Next's own loader as `next dev` reads them: the same files in the same
 // order, `$NAME` references expanded, and a value set in the shell winning over them all.
 nextEnv.loadEnvConfig(path.resolve(import.meta.dirname, ".."), true, { info: () => {}, error: console.error });
@@ -115,7 +119,7 @@ function quiet(page: Page): () => Promise<boolean> {
 
 for (const [index, route] of pages.entries()) {
   const slug = route === "/" ? "home" : route.replace(/^\/|\/$/g, "").replace(/[^\w-]+/g, "_");
-  for (const size of SIZES) {
+  for (const size of sizesFor(route)) {
     const page = await context.newPage();
     await page.setViewportSize({ width: size.width, height: size.height });
     const settled = quiet(page);
@@ -123,7 +127,7 @@ for (const [index, route] of pages.entries()) {
     // A page is ready once its heading shows ("Checking that you are signed in…" and the like have none), and
     // then whatever it asks for next has come. One that never shows a heading, such as a request that failed, is
     // reported, not scanned as if it were the page asked for.
-    const headed = await page.locator("h1").first().waitFor({ timeout: 30_000 }).then(() => true, () => false);
+    const headed = await page.locator("h1:visible").first().waitFor({ timeout: 30_000 }).then(() => true, () => false);
     const ready = headed && await settled();
     const file = `${index + 1}-${slug}-${size.name}.png`;
     await page.screenshot({ path: path.join(OUT, file), fullPage: true });

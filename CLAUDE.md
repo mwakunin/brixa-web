@@ -124,7 +124,7 @@ pnpm screens --as <desk> /route [/another]
 - **The browser:** it uses the machine's Chromium (`CHROMIUM_PATH`, else `/usr/bin/chromium`), so nothing is downloaded.
 
 **Before a screen is called done:**
-1. Look at each route's `pilot-desk` screenshot. Look at the other sizes once for a new screen, then again only when a change moves its layout or the owner asks: every image read stays in the conversation and is paid for on each later turn. The axe scan covers every size either way. Approvals, which the owner may use on a phone, is also looked at 390 × 844 wide: the script gains that size with the Approvals screen.
+1. Look at each route's `pilot-desk` screenshot. Look at the other sizes once for a new screen, then again only when a change moves its layout or the owner asks: every image read stays in the conversation and is paid for on each later turn. The axe scan covers every size either way. Approvals, which the owner may use on a phone, is also looked at 390 × 844 wide, a size the script adds for its routes.
 2. Compare it with the mockup's screen for that desk, and with what `docs/outpatient-journey.md` decided for it.
 3. Fix what differs or reads badly.
 4. Show the owner the screenshots beside the mockup.
@@ -140,7 +140,7 @@ pnpm flows                  # every flow
 pnpm flows sign-in picker   # some, by name
 ```
 
-- **What it does:** each flow walks one journey in a real browser against the API, step by step. Today the flows are `sign-in`, `picker`, `invitation` (which sets up two-step sign-in), `two-step` (backup codes), `reset`, `front-desk`, `register`, `details`, `appointments`, `triage`, `consultation`, `lab`, `reject`, `correction`, `results`, `results-to-review`, `cancel`, `break-glass`, `pharmacy`, `cashier`, `waivers` and `left`. Each step's name says what must hold, for example "a second tab choosing another facility does not move the first tab's requests". A failure names the flow and the step, says what was there, and exits 1.
+- **What it does:** each flow walks one journey in a real browser against the API, step by step. Today the flows are `sign-in`, `picker`, `invitation` (which sets up two-step sign-in), `two-step` (backup codes), `reset`, `front-desk`, `register`, `details`, `appointments`, `triage`, `consultation`, `lab`, `reject`, `correction`, `results`, `results-to-review`, `cancel`, `break-glass`, `pharmacy`, `cashier`, `approvals` and `left`. Each step's name says what must hold, for example "a second tab choosing another facility does not move the first tab's requests". A failure names the flow and the step, says what was there, and exits 1.
 - **Emails:** in development, the API keeps every email it would have sent in its `.dev-mail/` folder. Flows read invitation and reset links from there (`DEV_MAIL_DIR`, else `../api/.dev-mail`).
 - **Data:** flows sign in as seeded staff without changing them, and leave made-up people and patients (`… Flows…`) behind until a re-seed. What each flow makes, changes and cleans up is in `docs/flows.md`: read it before writing or changing a flow, and change it with the flow.
 - **Codes:** every sign-in asks for a code after the password. Seeded staff share one development authenticator, whose code `scripts/dev-code.mts` works out from the secret in brixa-api's `src/dev/two-factor.ts` (the two must match). To sign in by hand, `pnpm dev:code` in brixa-api prints it. A made-up person's code comes from the setup key their setup page showed.
