@@ -34545,6 +34545,9 @@ export interface paths {
                                 capturedAt: string;
                                 cancelledAt: string | null;
                                 cancellationReason: string | null;
+                                /** Format: uuid */
+                                invoiceId: string | null;
+                                invoiceNumber: string | null;
                             }[];
                             totalCents: number;
                         };
@@ -34699,6 +34702,9 @@ export interface paths {
                             capturedAt: string;
                             cancelledAt: string | null;
                             cancellationReason: string | null;
+                            /** Format: uuid */
+                            invoiceId: string | null;
+                            invoiceNumber: string | null;
                         };
                     };
                 };
@@ -34838,7 +34844,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Cancel a charge */
+        /**
+         * Cancel a charge
+         * @description One not on a live bill, with why; one on a bill is taken off by a credit note (`on_invoice`).
+         */
         post: {
             parameters: {
                 query?: never;
@@ -39065,7 +39074,11 @@ export interface paths {
                                 amountCents: number;
                                 /** @enum {string} */
                                 status: "pending" | "approved" | "rejected" | "withdrawn";
+                                /** Format: uuid */
+                                documentId: string | null;
                                 number: string | null;
+                                payoutStartedByName: string | null;
+                                payoutStartedAt: string | null;
                                 paidAt: string | null;
                                 reversedAt: string | null;
                             }[];
@@ -39276,7 +39289,11 @@ export interface paths {
                                 amountCents: number;
                                 /** @enum {string} */
                                 status: "pending" | "approved" | "rejected" | "withdrawn";
+                                /** Format: uuid */
+                                documentId: string | null;
                                 number: string | null;
+                                payoutStartedByName: string | null;
+                                payoutStartedAt: string | null;
                                 paidAt: string | null;
                                 reversedAt: string | null;
                             }[];
@@ -39475,7 +39492,11 @@ export interface paths {
                                 amountCents: number;
                                 /** @enum {string} */
                                 status: "pending" | "approved" | "rejected" | "withdrawn";
+                                /** Format: uuid */
+                                documentId: string | null;
                                 number: string | null;
+                                payoutStartedByName: string | null;
+                                payoutStartedAt: string | null;
                                 paidAt: string | null;
                                 reversedAt: string | null;
                             }[];
@@ -39683,7 +39704,11 @@ export interface paths {
                                 amountCents: number;
                                 /** @enum {string} */
                                 status: "pending" | "approved" | "rejected" | "withdrawn";
+                                /** Format: uuid */
+                                documentId: string | null;
                                 number: string | null;
+                                payoutStartedByName: string | null;
+                                payoutStartedAt: string | null;
                                 paidAt: string | null;
                                 reversedAt: string | null;
                             }[];
@@ -39892,7 +39917,11 @@ export interface paths {
                                 amountCents: number;
                                 /** @enum {string} */
                                 status: "pending" | "approved" | "rejected" | "withdrawn";
+                                /** Format: uuid */
+                                documentId: string | null;
                                 number: string | null;
+                                payoutStartedByName: string | null;
+                                payoutStartedAt: string | null;
                                 paidAt: string | null;
                                 reversedAt: string | null;
                             }[];
@@ -41182,6 +41211,10 @@ export interface paths {
                             decidedBy: string | null;
                             decidedByName: string | null;
                             decidedAt: string | null;
+                            /** Format: uuid */
+                            payoutStartedBy: string | null;
+                            payoutStartedByName: string | null;
+                            payoutStartedAt: string | null;
                             /** @enum {string|null} */
                             rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
                             rejectionNote: string | null;
@@ -41372,6 +41405,10 @@ export interface paths {
                                 decidedBy: string | null;
                                 decidedByName: string | null;
                                 decidedAt: string | null;
+                                /** Format: uuid */
+                                payoutStartedBy: string | null;
+                                payoutStartedByName: string | null;
+                                payoutStartedAt: string | null;
                                 /** @enum {string|null} */
                                 rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
                                 rejectionNote: string | null;
@@ -41553,6 +41590,10 @@ export interface paths {
                             decidedBy: string | null;
                             decidedByName: string | null;
                             decidedAt: string | null;
+                            /** Format: uuid */
+                            payoutStartedBy: string | null;
+                            payoutStartedByName: string | null;
+                            payoutStartedAt: string | null;
                             /** @enum {string|null} */
                             rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
                             rejectionNote: string | null;
@@ -41752,6 +41793,10 @@ export interface paths {
                             decidedBy: string | null;
                             decidedByName: string | null;
                             decidedAt: string | null;
+                            /** Format: uuid */
+                            payoutStartedBy: string | null;
+                            payoutStartedByName: string | null;
+                            payoutStartedAt: string | null;
                             /** @enum {string|null} */
                             rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
                             rejectionNote: string | null;
@@ -41939,6 +41984,10 @@ export interface paths {
                             decidedBy: string | null;
                             decidedByName: string | null;
                             decidedAt: string | null;
+                            /** Format: uuid */
+                            payoutStartedBy: string | null;
+                            payoutStartedByName: string | null;
+                            payoutStartedAt: string | null;
                             /** @enum {string|null} */
                             rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
                             rejectionNote: string | null;
@@ -42067,6 +42116,401 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/refunds/{id}/start-payout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start paying out an approved refund by M-Pesa or bank
+         * @description Before the money moves. From then only I record it, nobody else starts or pays it out, finance does not reverse it, and my shift does not close, until I record it or it is released. Starting one already mine changes nothing.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Done */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            paymentId: string;
+                            receiptNumber: string;
+                            patient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                opNumber: string | null;
+                            } | null;
+                            /** Format: uuid */
+                            documentId: string | null;
+                            number: string | null;
+                            amountCents: number;
+                            reason: string;
+                            /** @enum {string} */
+                            status: "pending" | "approved" | "rejected" | "withdrawn";
+                            /** Format: uuid */
+                            requestedBy: string;
+                            requestedByName: string | null;
+                            requestedAt: string;
+                            /** Format: uuid */
+                            decidedBy: string | null;
+                            decidedByName: string | null;
+                            decidedAt: string | null;
+                            /** Format: uuid */
+                            payoutStartedBy: string | null;
+                            payoutStartedByName: string | null;
+                            payoutStartedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
+                            /** Format: uuid */
+                            paidBy: string | null;
+                            paidByName: string | null;
+                            paidAt: string | null;
+                            /** @enum {string|null} */
+                            method: "cash" | "card" | "bank" | "mpesa" | null;
+                            reference: string | null;
+                            reversedAt: string | null;
+                            reversalReason: string | null;
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not possible as asked; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            code: string;
+                        };
+                    };
+                };
+                /** @description Not a refund id */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "id"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/refunds/{id}/release-payout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Release a refund payout started and not recorded
+         * @description By the cashier who started it; or by finance or the in-charge, with a reason. Anyone may then pay it out, or finance reverse it.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            /** @description Why, for another's */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        reason?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Done */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            paymentId: string;
+                            receiptNumber: string;
+                            patient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                opNumber: string | null;
+                            } | null;
+                            /** Format: uuid */
+                            documentId: string | null;
+                            number: string | null;
+                            amountCents: number;
+                            reason: string;
+                            /** @enum {string} */
+                            status: "pending" | "approved" | "rejected" | "withdrawn";
+                            /** Format: uuid */
+                            requestedBy: string;
+                            requestedByName: string | null;
+                            requestedAt: string;
+                            /** Format: uuid */
+                            decidedBy: string | null;
+                            decidedByName: string | null;
+                            decidedAt: string | null;
+                            /** Format: uuid */
+                            payoutStartedBy: string | null;
+                            payoutStartedByName: string | null;
+                            payoutStartedAt: string | null;
+                            /** @enum {string|null} */
+                            rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
+                            rejectionNote: string | null;
+                            /** Format: uuid */
+                            paidBy: string | null;
+                            paidByName: string | null;
+                            paidAt: string | null;
+                            /** @enum {string|null} */
+                            method: "cash" | "card" | "bank" | "mpesa" | null;
+                            reference: string | null;
+                            reversedAt: string | null;
+                            reversalReason: string | null;
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not possible as asked; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            code: string;
+                        };
+                    };
+                };
+                /** @description Invalid request */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "fieldName"
+                             *           ],
+                             *           "message": "Expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/refunds/{id}/pay": {
         parameters: {
             query?: never;
@@ -42078,7 +42522,7 @@ export interface paths {
         put?: never;
         /**
          * Pay out an approved refund
-         * @description Numbered and printed now. Cash and card need my open shift; cash comes out of its drawer.
+         * @description Numbered and printed now. Cash and card need my open shift; cash comes out of its drawer. M-Pesa and bank need the payout started by me first; a payout another cashier started is theirs.
          */
         post: {
             parameters: {
@@ -42138,6 +42582,10 @@ export interface paths {
                             decidedBy: string | null;
                             decidedByName: string | null;
                             decidedAt: string | null;
+                            /** Format: uuid */
+                            payoutStartedBy: string | null;
+                            payoutStartedByName: string | null;
+                            payoutStartedAt: string | null;
                             /** @enum {string|null} */
                             rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
                             rejectionNote: string | null;
@@ -42277,7 +42725,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel an approved refund, or reverse one paid out in error
-         * @description Its amount returns to the payment's credit; a paid one's document is voided. Not by whoever paid it out.
+         * @description Its amount returns to the payment's credit; a paid one's document is voided. Not by whoever paid it out, and not while a payout is started: release it first.
          */
         post: {
             parameters: {
@@ -42335,6 +42783,10 @@ export interface paths {
                             decidedBy: string | null;
                             decidedByName: string | null;
                             decidedAt: string | null;
+                            /** Format: uuid */
+                            payoutStartedBy: string | null;
+                            payoutStartedByName: string | null;
+                            payoutStartedAt: string | null;
                             /** @enum {string|null} */
                             rejectionReason: "not_justified" | "wrong_amount_or_item" | "talk_first" | "other" | null;
                             rejectionNote: string | null;

@@ -3,12 +3,14 @@
 import { useId } from "react";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { useWorking } from "@/components/facility-gate";
 import { Button } from "@/components/ui/button";
 import { useBusinessDate } from "@/hooks/use-business-date";
 import { useRefundsToPay } from "@/hooks/use-payments";
 import { failureText } from "@/lib/api/refusal";
 import { printedSince } from "@/lib/dates";
 import { formatKes } from "@/lib/money";
+import { payoutStage } from "@/lib/payments";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
@@ -16,11 +18,13 @@ const words = en.cashier.refunds;
 
 /**
  * Refunds approved and not paid out yet, the oldest approved first: any
- * cashier with a shift pays them. Shown only when there are some.
+ * cashier with a shift pays them. Shown only when there are some. One
+ * being paid out says by whom, since when.
  */
 export function RefundsToPay({ chosenId, onChoose }: { chosenId: string | null; onChoose: (id: string) => void }) {
   const id = useId();
   const today = useBusinessDate();
+  const { facility } = useWorking();
   const toPay = useRefundsToPay();
   const refunds = toPay.data;
   if (!toPay.isError && (!refunds || refunds.length === 0))
@@ -35,6 +39,13 @@ export function RefundsToPay({ chosenId, onChoose }: { chosenId: string | null; 
         <ul aria-labelledby={id} className="flex flex-col gap-2">
           {refunds.map((refund) => {
             const pressed = refund.id === chosenId;
+            const stage = payoutStage(refund, facility.membershipId);
+            const since = (at: string) => printedSince(new Date(at), today);
+            const line = stage === "mine"
+              ? words.yoursSince(since(refund.payoutStartedAt!))
+              : stage === "theirs"
+                ? words.beingPaidOut(refund.payoutStartedByName ?? "", since(refund.payoutStartedAt!))
+                : words.approvedBy(refund.decidedByName ?? "", since(refund.decidedAt ?? refund.requestedAt));
             return (
               <li key={refund.id}>
                 <button
@@ -48,7 +59,7 @@ export function RefundsToPay({ chosenId, onChoose }: { chosenId: string | null; 
                 >
                   <span className="flex min-w-0 flex-col">
                     <span className={pressed ? "font-bold" : "font-semibold"}>{refund.patient?.name ?? en.money.noPatient}</span>
-                    <span className={cn("text-sm", pressed ? "text-foreground" : "text-muted-foreground")}>{words.approvedBy(refund.decidedByName ?? "", printedSince(new Date(refund.decidedAt ?? refund.requestedAt), today))}</span>
+                    <span className={cn("text-sm", pressed ? "text-foreground" : "text-muted-foreground")}>{line}</span>
                   </span>
                   <span className={cn("whitespace-nowrap", pressed ? "font-bold" : "font-semibold")}>{formatKes(refund.amountCents)}</span>
                 </button>

@@ -1,4 +1,5 @@
 import type { paths } from "@/lib/api/schema";
+import type { Charge } from "@/lib/cashier";
 
 import { businessDate } from "@/lib/dates";
 import { centsFromShillings } from "@/lib/money";
@@ -21,7 +22,7 @@ export type Invoice = paths["/invoices/{id}"]["get"]["responses"][200]["content"
 export const REVERSAL_REASONS: readonly ReversalReason[] = ["wrong_patient", "wrong_amount", "recorded_twice", "other"];
 
 /** What is wrong with a payment: each puts it right its own way. */
-export type PutRight = "reverse" | "move" | "refund" | "credit";
+export type PutRight = "reverse" | "move" | "refund" | "credit" | "release";
 
 /**
  * What a search sends: the words typed, and the day when one is given. The
@@ -59,6 +60,29 @@ export function creditLines(invoices: readonly Invoice[]): CreditLine[] {
       .filter(line => line.amountCents > 0));
 }
 
+/** A charge of the visit no bill asks for yet: cancelled at once, not credited. */
+export interface UnbilledCharge {
+  /** Unique on the screen beside the `CreditLine`s. */
+  id: string;
+  chargeId: string;
+  description: string;
+  amountCents: number;
+}
+
+/** The charges standing on a payment's visits, with something charged, that no bill asks for yet. */
+export function unbilledCharges(charges: readonly Charge[]): UnbilledCharge[] {
+  return charges
+    .filter(charge => charge.cancelledAt === null && charge.invoiceId === null && charge.amountCents > 0)
+    .map(charge => ({ id: `charge:${charge.id}`, chargeId: charge.id, description: charge.name, amountCents: charge.amountCents }));
+}
+
+export type PaymentRefund = PaymentRecord["refunds"][number];
+
+/** A payment's refunds a cashier has started paying out and not recorded: finance or the in-charge may release them. */
+export function heldPayouts(payment: PaymentRecord): PaymentRefund[] {
+  return payment.refunds.filter(refund => refund.payoutStartedAt !== null && refund.paidAt === null && refund.reversedAt === null);
+}
+
 /** What is chosen and typed to put a payment right, kept as it is while the panel is open. */
 export interface PutRightDraft {
   choice: PutRight | null;
@@ -66,15 +90,17 @@ export interface PutRightDraft {
   why: ReasonPick<ReversalReason>;
   /** The bill it is wrongly on: one of its allocations. */
   allocationId: string | null;
-  /** The charge to credit: a `CreditLine`'s id. */
+  /** The charge to credit, a `CreditLine`'s id, or to cancel, an `UnbilledCharge`'s. */
   lineId: string | null;
+  /** The payout to release, when the payment has more than one held. */
+  refundId: string | null;
   /** In shillings, as typed; null until something is, when it is all the payment has left. */
   amount: string | null;
-  /** Why it is taken off a bill, given back or credited. */
+  /** Why it is taken off a bill, given back, credited, cancelled or released. */
   reason: string;
 }
 
-export const emptyPutRight: PutRightDraft = { choice: null, why: NO_REASON, allocationId: null, lineId: null, amount: null, reason: "" };
+export const emptyPutRight: PutRightDraft = { choice: null, why: NO_REASON, allocationId: null, lineId: null, refundId: null, amount: null, reason: "" };
 
 /** What is sent: on the Money desk, done or asked for; at the cashier, asked for. */
 export type PutRightSend
@@ -82,9 +108,11 @@ export type PutRightSend
     | { kind: "ask_reversal"; reason: ReversalReason; note?: string }
     | { kind: "move"; allocationId: string; reason: string }
     | { kind: "refund"; amountCents: number; reason: string }
-    | { kind: "credit"; invoiceId: string; amountCents: number; reason: string };
+    | { kind: "credit"; invoiceId: string; amountCents: number; reason: string }
+    | { kind: "cancel_charge"; chargeId: string; reason: string }
+    | { kind: "release"; refundId: string; reason: string };
 
-export type PutRightField = "choice" | "why" | "bill" | "line" | "amount" | "reason";
+export type PutRightField = "choice" | "why" | "bill" | "line" | "payout" | "amount" | "reason";
 
 /** The amount to give back, as typed, or until it is, all the payment has left. */
 export function refundAmount(draft: PutRightDraft, unallocatedCents: number): string {
@@ -94,11 +122,19 @@ export function refundAmount(draft: PutRightDraft, unallocatedCents: number): st
 /**
  * What to send for the draft, or what must be put right first. The cashier
  * asks for a reversal, with its reason as a code; the Money desk reverses
- * it, with the reason in words. A charge is credited whole, its name kept
- * in the reason. The API checks the rest: an amount larger than what is
- * left, a payment taken by whoever reverses it, a reason too short.
+ * it, with the reason in words. A billed charge is credited whole, its name
+ * kept in the reason; one not billed yet is cancelled. A payout held is
+ * released, the only one or the one chosen. The API checks the rest: an
+ * amount larger than what is left, a payment taken by whoever reverses it,
+ * a reason too short.
  */
-export function putRightFor(draft: PutRightDraft, { asks, unallocatedCents, lines }: { asks: boolean; unallocatedCents: number; lines: readonly CreditLine[] }): { ok: true; send: PutRightSend } | { ok: false; problems: Partial<Record<PutRightField, string>> } {
+export function putRightFor(draft: PutRightDraft, { asks, unallocatedCents, lines, unbilled = [], held = [] }: {
+  asks: boolean;
+  unallocatedCents: number;
+  lines: readonly CreditLine[];
+  unbilled?: readonly UnbilledCharge[];
+  held?: readonly PaymentRefund[];
+}): { ok: true; send: PutRightSend } | { ok: false; problems: Partial<Record<PutRightField, string>> } {
   const words = en.money;
   const reason = draft.reason.trim().replace(/\s+/g, " ");
   switch (draft.choice) {
@@ -132,14 +168,26 @@ export function putRightFor(draft: PutRightDraft, { asks, unallocatedCents, line
     }
     case "credit": {
       const line = lines.find(known => known.id === draft.lineId);
+      const charge = unbilled.find(known => known.id === draft.lineId);
       const problems: Partial<Record<PutRightField, string>> = {};
-      if (!line)
+      if (!line && !charge)
         problems.line = words.chooseCharge;
       if (!reason)
         problems.reason = words.sayReason;
-      return line && reason
+      if (!reason || (!line && !charge))
+        return { ok: false, problems };
+      return line
         ? { ok: true, send: { kind: "credit", invoiceId: line.invoiceId, amountCents: line.amountCents, reason: words.creditReason(line.description, reason) } }
-        : { ok: false, problems };
+        : { ok: true, send: { kind: "cancel_charge", chargeId: charge!.chargeId, reason } };
+    }
+    case "release": {
+      const refund = held.length === 1 ? held[0] : held.find(known => known.id === draft.refundId);
+      const problems: Partial<Record<PutRightField, string>> = {};
+      if (!refund)
+        problems.payout = words.choosePayout;
+      if (!reason)
+        problems.reason = words.sayReason;
+      return refund && reason ? { ok: true, send: { kind: "release", refundId: refund.id, reason } } : { ok: false, problems };
     }
   }
 }
@@ -161,6 +209,32 @@ export const NO_REFUND_PAY: RefundPayDraft = { method: null, reference: "" };
  * from the drawer, with nothing typed; M-Pesa, card and bank paid outside
  * the app, with their reference.
  */
+/** Where a refund to pay out stands for this cashier: nobody has started it, they have, or another cashier has. */
+export type PayoutStage = "open" | "mine" | "theirs";
+
+export function payoutStage(refund: Pick<Refund, "payoutStartedBy">, membershipId: string): PayoutStage {
+  if (refund.payoutStartedBy === null)
+    return "open";
+  return refund.payoutStartedBy === membershipId ? "mine" : "theirs";
+}
+
+/** What a press on the payout panel sends: start it, release it, or pay it out. */
+export type PayoutSend = { step: "start" } | { step: "release" } | { step: "pay"; pay: { method: RefundMethod; reference?: string } };
+
+/**
+ * What the main button sends, or what must be put right first. M-Pesa and
+ * bank money moves outside the app, so a payout by them not started yet is
+ * started first, with nothing typed; once started, the cashier records it
+ * with its reference, or pays it in cash or card instead. Cash and card are
+ * paid at once.
+ */
+export function payoutFor(draft: RefundPayDraft, stage: Exclude<PayoutStage, "theirs">): { ok: true; send: PayoutSend } | { ok: false; problems: Partial<Record<"method" | "reference", string>> } {
+  if (stage === "open" && (draft.method === "mpesa" || draft.method === "bank"))
+    return { ok: true, send: { step: "start" } };
+  const result = refundPayFor(draft);
+  return result.ok ? { ok: true, send: { step: "pay", pay: result.pay } } : result;
+}
+
 export function refundPayFor(draft: RefundPayDraft): { ok: true; pay: { method: RefundMethod; reference?: string } } | { ok: false; problems: Partial<Record<"method" | "reference", string>> } {
   const words = en.cashier.refunds;
   if (draft.method === null)

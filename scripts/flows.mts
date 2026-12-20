@@ -2641,12 +2641,12 @@ const approvalsFlow: Flow = {
 
 const moneyFlow: Flow = {
   name: "money",
-  about: "the cashier finds a payment and asks for it to be reversed through a lost answer under one key, withdraws the request, and asks to give money back; finance, on the Money desk, finds payments by name and day, reverses one, asks for a credit note on a charge, and takes a payment off a bill; once the refund is approved, the cashier pays it out by M-Pesa and its slip prints",
+  about: "the cashier finds a payment and asks for it to be reversed through a lost answer under one key, withdraws the request, and asks to give money back; finance, on the Money desk, finds payments by name and day, reverses one, asks for a credit note on a charge, cancels one not billed yet, and takes a payment off a bill; once the refund is approved, the cashier starts its M-Pesa payout, finance releases it, the cashier starts it again and pays it, its slip prints, and finance prints it again from the payment",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
     // The front desk and the cashier, at other computers: a made-up patient's test is billed and paid with KES 300 over,
-    // and a second payment is taken by mistake.
+    // a second test is entered and not billed, and a second payment is taken by mistake.
     const familyName = `FlowsM${RUN}`;
     const name = `Neema ${familyName}`;
     const referenceOne = `FT FLOWS ${RUN} ONE`;
@@ -2664,6 +2664,10 @@ const moneyFlow: Flow = {
     let reversalId = "";
     let refundId = "";
     let creditId = "";
+    let unbilledId = "";
+    // Finance, at another computer, from the Money desk on: one sign-in for every step.
+    let financeContext: BrowserContext | null = null;
+    let finance: Page | null = null;
     const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
     const ok = async (what: string, sent: Promise<APIResponse>, status = 200) => {
       const answered = await sent;
@@ -2679,7 +2683,7 @@ const moneyFlow: Flow = {
     const found = (text: string) => page.getByRole("list").getByRole("button").filter({ hasText: text });
     const kes = (cents: number) => `KES ${(cents / 100).toLocaleString("en-KE")}`;
 
-    await step("a made-up patient's test is billed and paid with KES 300 over, and a second payment is taken by mistake", async () => {
+    await step("a made-up patient's test is billed and paid with KES 300 over, a second is entered and not billed, and a second payment is taken by mistake", async () => {
       clerk = await elsewhereAs("frontdesk");
       const { facilities } = await (await clerk.get(`${API_URL}/me/facilities`)).json() as { facilities: { id: string; name: string }[] };
       facilityId = facilities.find(facility => facility.name === "Sample Hospital")?.id ?? "";
@@ -2693,6 +2697,11 @@ const moneyFlow: Flow = {
       billCents = bill.totalCents;
       invoiceNumber = ((await ok("reading the bill", cashier.get(`${API_URL}/invoices/${invoiceId}`, { headers: as() }))) as { number: string }).number;
       paidId = (await ok("taking the payment", cashier.post(`${API_URL}/payments`, { headers: as(), data: { patientId, method: "bank", reference: referenceOne, amountCents: billCents + 30_000, invoiceId } }), 201) as { id: string }).id;
+      await ok("entering a second test", clerk.post(`${API_URL}/encounters/${visitId}/walk-in-orders`, { headers: as(), data: { selfRequested: true, labTestIds: [tests.find(test => test.name !== "Malaria rapid test")?.id] } }), 201);
+      const { charges } = await ok("reading the visit's charges", cashier.get(`${API_URL}/encounters/${visitId}/charges`, { headers: as() })) as { charges: { id: string; invoiceId: string | null; amountCents: number }[] };
+      const unbilled = charges.filter(charge => charge.invoiceId === null);
+      unbilledId = unbilled[0]?.id ?? "";
+      expect("one charge not billed yet, with something charged", [unbilled.length, (unbilled[0]?.amountCents ?? 0) > 0], [1, true]);
       mistakeId = (await ok("taking a payment by mistake", cashier.post(`${API_URL}/payments`, { headers: as(), data: { patientId, method: "bank", reference: referenceTwo, amountCents: 20_000 } }), 201) as { id: string }).id;
       expect("what is left on the first payment", (await paymentNow(paidId)).unallocatedCents, 30_000);
     });
@@ -2771,81 +2780,116 @@ const moneyFlow: Flow = {
     });
 
     await step("finance has Approvals and Money; on Money, a name is found only with the day it was paid", async () => {
-      const { context: second } = await freshContext(browser);
-      const finance = await second.newPage();
-      try {
-        await authRoom(1);
-        await signInAs(finance, seeded("finance"), SEED_PASSWORD);
-        await finance.waitForURL("**/approvals");
-        await finance.locator("header").getByRole("link", { name: "Money" }).click();
-        await finance.waitForURL("**/money");
-        await heading(finance).filter({ hasText: "No payment chosen" }).waitFor();
-        const label = "Receipt number, M-Pesa code, or the patient's number or name";
-        await finance.getByLabel(label).fill(name);
-        await finance.getByRole("button", { name: "Find", exact: true }).click();
-        await finance.getByText("No payment matches.").waitFor();
-        await finance.getByLabel("Paid on").fill(await finance.evaluate(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi" }).format(new Date())));
-        await finance.getByRole("button", { name: "Find", exact: true }).click();
-        const rows = finance.getByRole("list").getByRole("button").filter({ hasText: name });
-        await rows.nth(1).waitFor();
-        expect("both payments, the newest first", (await rows.allInnerTexts()).map(text => text.includes(referenceTwo)), [true, false]);
+      financeContext = (await freshContext(browser)).context;
+      finance = await financeContext.newPage();
+      await authRoom(1);
+      await signInAs(finance, seeded("finance"), SEED_PASSWORD);
+      await finance.waitForURL("**/approvals");
+      await finance.locator("header").getByRole("link", { name: "Money" }).click();
+      await finance.waitForURL("**/money");
+      await heading(finance).filter({ hasText: "No payment chosen" }).waitFor();
+      const label = "Receipt number, M-Pesa code, or the patient's number or name";
+      await finance.getByLabel(label).fill(name);
+      await finance.getByRole("button", { name: "Find", exact: true }).click();
+      await finance.getByText("No payment matches.").waitFor();
+      await finance.getByLabel("Paid on").fill(await finance.evaluate(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi" }).format(new Date())));
+      await finance.getByRole("button", { name: "Find", exact: true }).click();
+      const rows = finance.getByRole("list").getByRole("button").filter({ hasText: name });
+      await rows.nth(1).waitFor();
+      expect("both payments, the newest first", (await rows.allInnerTexts()).map(text => text.includes(referenceTwo)), [true, false]);
 
-        // The mistake is reversed outright.
-        await rows.filter({ hasText: referenceTwo }).click();
-        await heading(finance).filter({ hasText: "KES 200" }).waitFor();
-        await finance.getByRole("button", { name: "Recorded by mistake", exact: true }).click();
-        await finance.getByRole("button", { name: "Wrong patient", exact: true }).click();
-        await finance.getByLabel("Anything to add (needed for Other)").fill("Flows: another patient's");
-        await finance.getByRole("button", { name: "Reverse the payment of KES 200" }).click();
-        await finance.getByRole("status").filter({ hasText: "The payment is reversed." }).waitFor();
-        await finance.getByText(/^Reversed /).waitFor();
-        expect("no way to put it right again", await finance.getByRole("group", { name: "What is wrong?" }).count(), 0);
-        expect("the payment, reversed", (await paymentNow(mistakeId)).reversedAt !== null, true);
+      // The mistake is reversed outright.
+      await rows.filter({ hasText: referenceTwo }).click();
+      await heading(finance).filter({ hasText: "KES 200" }).waitFor();
+      await finance.getByRole("button", { name: "Recorded by mistake", exact: true }).click();
+      await finance.getByRole("button", { name: "Wrong patient", exact: true }).click();
+      await finance.getByLabel("Anything to add (needed for Other)").fill("Flows: another patient's");
+      await finance.getByRole("button", { name: "Reverse the payment of KES 200" }).click();
+      await finance.getByRole("status").filter({ hasText: "The payment is reversed." }).waitFor();
+      await finance.getByText(/^Reversed /).waitFor();
+      expect("no way to put it right again", await finance.getByRole("group", { name: "What is wrong?" }).count(), 0);
+      expect("the payment, reversed", (await paymentNow(mistakeId)).reversedAt !== null, true);
 
-        // A charge on the other's bill is credited, whole.
-        await rows.filter({ hasText: referenceOne }).click();
-        await heading(finance).filter({ hasText: kes(billCents + 30_000) }).waitFor();
-        expect("what was asked to be given back", await finance.locator("dt", { hasText: "Given back" }).locator("xpath=following-sibling::dd").innerText(), "KES 300, waiting for approval");
-        await finance.getByRole("button", { name: "A charge was wrong", exact: true }).click();
-        await finance.getByRole("button", { name: /^Malaria rapid test/ }).click();
-        await finance.getByRole("textbox", { name: "Why" }).fill("Flows: not done");
-        await finance.getByRole("button", { name: `Ask for a credit note of ${kes(billCents)}` }).click();
-        await finance.getByRole("status").filter({ hasText: "The credit note is asked for." }).waitFor();
-        const { adjustments } = await ok("reading the bill's adjustments", cashier!.get(`${API_URL}/adjustments?encounterId=${visitId}`, { headers: as() })) as { adjustments: { id: string; kind: string; status: string; amountCents: number; reason: string }[] };
-        const credit = adjustments.find(adjustment => adjustment.kind === "credit_note");
-        creditId = credit?.id ?? "";
-        expect("the credit note", [credit?.status, credit?.amountCents, credit?.reason.endsWith(": Flows: not done")], ["pending", billCents, true]);
+      // A charge on the other's bill is credited, whole.
+      await rows.filter({ hasText: referenceOne }).click();
+      await heading(finance).filter({ hasText: kes(billCents + 30_000) }).waitFor();
+      expect("what was asked to be given back", await finance.locator("dt", { hasText: "Given back" }).locator("xpath=following-sibling::dd").innerText(), "KES 300, waiting for approval");
+      await finance.getByRole("button", { name: "A charge was wrong", exact: true }).click();
+      await finance.getByRole("button", { name: /^Malaria rapid test/ }).click();
+      await finance.getByRole("textbox", { name: "Why" }).fill("Flows: not done");
+      await finance.getByRole("button", { name: `Ask for a credit note of ${kes(billCents)}` }).click();
+      await finance.getByRole("status").filter({ hasText: "The credit note is asked for." }).waitFor();
+      const { adjustments } = await ok("reading the bill's adjustments", cashier!.get(`${API_URL}/adjustments?encounterId=${visitId}`, { headers: as() })) as { adjustments: { id: string; kind: string; status: string; amountCents: number; reason: string }[] };
+      const credit = adjustments.find(adjustment => adjustment.kind === "credit_note");
+      creditId = credit?.id ?? "";
+      expect("the credit note", [credit?.status, credit?.amountCents, credit?.reason.endsWith(": Flows: not done")], ["pending", billCents, true]);
 
-        // The payment is taken off its bill, and stays as credit.
-        await finance.getByRole("button", { name: "Against the wrong bill", exact: true }).click();
-        await finance.getByRole("button", { name: new RegExp(`^${invoiceNumber}`) }).click();
-        await finance.getByRole("textbox", { name: "Why" }).fill("Flows: for another visit");
-        await finance.getByRole("button", { name: `Take it off ${invoiceNumber}` }).click();
-        await finance.getByRole("status").filter({ hasText: "Taken off the bill." }).waitFor();
-        const after = await paymentNow(paidId);
-        expect("the payment, on no bill now", [after.allocations.every(allocation => allocation.reversedAt !== null), after.unallocatedCents], [true, billCents + 30_000]);
-      }
-      finally {
-        await second.close();
-      }
+      // The charge not billed yet is cancelled, at once.
+      await finance.getByRole("button", { name: "A charge was wrong", exact: true }).click();
+      await finance.getByRole("button", { name: /, not billed yet, KES / }).click();
+      await finance.getByRole("textbox", { name: "Why" }).fill("Flows: not wanted");
+      await finance.getByRole("button", { name: /^Cancel the charge of KES / }).click();
+      await finance.getByRole("status").filter({ hasText: "The charge is cancelled." }).waitFor();
+      const { charges } = await ok("reading the visit's charges", cashier!.get(`${API_URL}/encounters/${visitId}/charges`, { headers: as() })) as { charges: { id: string; cancelledAt: string | null }[] };
+      expect("the charge, cancelled", charges.find(charge => charge.id === unbilledId)?.cancelledAt !== null, true);
+      unbilledId = "";
+
+      // The payment is taken off its bill, and stays as credit.
+      await finance.getByRole("button", { name: "Against the wrong bill", exact: true }).click();
+      await finance.getByRole("button", { name: new RegExp(`^${invoiceNumber}`) }).click();
+      await finance.getByRole("textbox", { name: "Why" }).fill("Flows: for another visit");
+      await finance.getByRole("button", { name: `Take it off ${invoiceNumber}` }).click();
+      await finance.getByRole("status").filter({ hasText: "Taken off the bill." }).waitFor();
+      const after = await paymentNow(paidId);
+      expect("the payment, on no bill now", [after.allocations.every(allocation => allocation.reversedAt !== null), after.unallocatedCents], [true, billCents + 30_000]);
     });
 
     let refundApproved = false;
-    await step("once approved, the cashier pays the refund out by M-Pesa, is asked how and for the code first, and the slip prints at once", async () => {
-      const finance = await elsewhereAs("finance");
-      await ok("approving the refund", finance.post(`${API_URL}/refunds/${refundId}/approve`, { headers: as() }));
+    const refundNow = async () => ((await ok("reading the refunds", cashier!.get(`${API_URL}/refunds`, { headers: as() }))) as { refunds: { id: string; payoutStartedAt: string | null; paidAt: string | null }[] }).refunds.find(refund => refund.id === refundId);
+    const toPay = page.getByRole("region", { name: /^To pay out/ });
+    const row = toPay.getByRole("button").filter({ hasText: name });
+    await step("once approved, the cashier chooses M-Pesa and starts the payout before any code is asked, and the list says who is paying it out", async () => {
+      const approver = await elsewhereAs("finance");
+      await ok("approving the refund", approver.post(`${API_URL}/refunds/${refundId}/approve`, { headers: as() }));
       refundApproved = true;
-      await finance.dispose();
+      await approver.dispose();
       await page.goto(`${APP_URL}/cashier`);
-      const toPay = page.getByRole("region", { name: /^To pay out/ });
-      const row = toPay.getByRole("button").filter({ hasText: name });
       await row.click();
       await heading(page).filter({ hasText: "To pay back KES 300" }).waitFor();
       expect("the address, an id only", new URL(page.url()).search, `?refund=${refundId}`);
-      const pay = page.getByRole("button", { name: "Pay KES 300 and print the slip" });
-      await pay.click();
+      await page.getByRole("button", { name: "Pay KES 300 and print the slip" }).click();
       await page.getByText("Choose how it is given back.").waitFor();
       await page.getByRole("button", { name: "M-Pesa", exact: true }).click();
+      expect("no code until it is started", await page.getByLabel("M-Pesa code").count(), 0);
+      await page.getByRole("button", { name: "Start paying out KES 300" }).click();
+      await page.getByText(/^You started paying this out at /).waitFor();
+      await page.getByLabel("M-Pesa code").waitFor();
+      await page.getByRole("button", { name: "Pay KES 300 and print the slip" }).waitFor();
+      await row.filter({ hasText: "You are paying it out, since " }).waitFor();
+      expect("the payout, started", (await refundNow())?.payoutStartedAt !== null, true);
+    });
+
+    await step("finance sees who is paying it out, and releases it from the Money desk, saying why", async () => {
+      await finance!.goto(`${APP_URL}/money?payment=${paidId}`);
+      await heading(finance!).filter({ hasText: kes(billCents + 30_000) }).waitFor();
+      const givenBack = await finance!.locator("dt", { hasText: "Given back" }).locator("xpath=following-sibling::dd").innerText();
+      expect("who is paying it out", /^KES 300, being paid out by .+ since \d\d:\d\d$/.test(givenBack), true);
+      await finance!.getByRole("button", { name: "Release a payout", exact: true }).click();
+      await finance!.getByRole("button", { name: "Release the payout of KES 300" }).click();
+      await finance!.getByText("Say why, in a few words.").waitFor();
+      await finance!.getByRole("textbox", { name: "Why" }).fill("Flows: the phone was off");
+      await finance!.getByRole("button", { name: "Release the payout of KES 300" }).click();
+      await finance!.getByRole("status").filter({ hasText: "The payout is released." }).waitFor();
+      expect("the payout, released", (await refundNow())?.payoutStartedAt, null);
+    });
+
+    await step("the cashier starts it again, types the code, pays it, and the slip prints at once", async () => {
+      await page.reload();
+      await heading(page).filter({ hasText: "To pay back KES 300" }).waitFor();
+      await row.filter({ hasText: /^.*Approved by / }).waitFor();
+      await page.getByRole("button", { name: "M-Pesa", exact: true }).click();
+      await page.getByRole("button", { name: "Start paying out KES 300" }).click();
+      const pay = page.getByRole("button", { name: "Pay KES 300 and print the slip" });
       await pay.click();
       await page.getByText("Type the reference.", { exact: true }).waitFor();
       await page.getByLabel("M-Pesa code").fill(`FLOWS${RUN}`.toUpperCase());
@@ -2857,15 +2901,31 @@ const moneyFlow: Flow = {
       await page.getByRole("button", { name: "Print the slip again" }).waitFor();
     });
 
+    await step("finance prints the refund's slip again from the payment", async () => {
+      await finance!.reload();
+      await heading(finance!).filter({ hasText: kes(billCents + 30_000) }).waitFor();
+      const print = finance!.getByRole("button", { name: /^Print RFD-/ });
+      const [slip] = await Promise.all([financeContext!.waitForEvent("page"), print.click()]);
+      await slip.waitForURL(/^blob:/);
+      await slip.close();
+    });
+
     await step("what is left is withdrawn and the bill paid again, so no list keeps a made-up patient", async () => {
+      await financeContext?.close();
       if (!cashier || !facilityId)
         return;
+      if (unbilledId)
+        await ok("cancelling the charge not billed", cashier.post(`${API_URL}/charges/${unbilledId}/cancel`, { headers: as(), data: { reason: "Flows: cleaning up" } }));
       if (creditId || refundApproved) {
         const finance = await elsewhereAs("finance");
         // Only whoever asked withdraws it: finance.
         if (creditId)
           await ok("withdrawing the credit note", finance.post(`${API_URL}/adjustments/${creditId}/withdraw`, { headers: as() }));
         // A refund approved is reversed, paid out or not, by someone other than who paid it: a slip printed is voided.
+        // A payout started, and not finished, is released first.
+        const refund = refundApproved ? await refundNow() : undefined;
+        if (refund?.payoutStartedAt && !refund.paidAt)
+          await ok("releasing the payout", finance.post(`${API_URL}/refunds/${refundId}/release-payout`, { headers: as(), data: { reason: "Flows: cleaning up" } }));
         if (refundApproved)
           await ok("reversing the refund approved", finance.post(`${API_URL}/refunds/${refundId}/reverse`, { headers: as(), data: { reason: "Flows: cleaning up" } }));
         await finance.dispose();
