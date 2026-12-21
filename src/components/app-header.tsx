@@ -35,7 +35,7 @@ export function AppHeader() {
       <span className="text-muted-foreground">{facility.name}</span>
       {desks.length > 1
         ? (
-            <nav aria-label={en.header.yourDesks} className="flex gap-1 rounded-full bg-secondary p-1">
+            <nav aria-label={en.header.yourDesks} className="flex flex-wrap gap-1 rounded-[26px] bg-secondary p-1">
               {desks.map(desk => (
                 <Link
                   key={desk.id}

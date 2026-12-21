@@ -66,6 +66,14 @@ export function useStockItems() {
   });
 }
 
+/** Every stock item, retired ones too (`GET /stock-items`): for what a drug is counted in, and the items it is stocked as. */
+export function useAllStockItems() {
+  return useQuery({
+    queryKey: stockItemsKey,
+    queryFn: async () => (await unwrap(api.GET("/stock-items"))).items,
+  });
+}
+
 /** The stock items that are controlled drugs here, retired ones too (`GET /stock-items`): asked for by a pharmacist, before a witness. */
 export function useControlledItems() {
   return useQuery({

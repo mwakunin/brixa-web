@@ -207,6 +207,7 @@ Paths are `brixa-api`'s. Each read that names a patient is audited by the API, s
 | 16 | Deliveries | The same; receiving and reversing are not the admin's | `GET /goods-received?storeId=` (the latest 50), `GET /goods-received/{id}`, `GET /stock-items`, `GET /staff/names` | `POST /goods-received` with `checkedBy`, each line in packs or loose units, never both; `POST /stock-batches/{id}/reverse` with why |
 | 18 | Counts | Storekeeper, pharmacist, pharmacy technician; the facility admin reads | `GET /stock-takes?storeId=` (and `status=counting`, for the one open), `GET /stock-takes/{id}` (read every half minute while it is counted), `GET /stock-adjustments?storeId=` (what came of each correction), `GET /stock-items`, `GET /staff/names`, `GET /stock-items/{id}/batches` for a batch not on the sheet (gap 55) | `POST /stock-takes` (the whole pharmacy, or some items; also from Stock's Count this item), `PUT /stock-takes/{id}/counts` as each box is left, `POST /stock-takes/{id}/submit` with a witness when a controlled drug is on the sheet, which only a pharmacist may send; `POST /stock-takes/{id}/cancel` with why |
 | 19 | Write-offs | Storekeeper, pharmacist, pharmacy technician; the facility admin reads | `GET /stock-adjustments?storeId=`, without a count's corrections (`GET /stock-takes?storeId=` tells them), `GET /stores/{id}/stock` (what has expired, and what is on the shelf), `GET /stock-items`, `GET /stock-items/{id}/batches` for a batch with none left, `GET /staff/names`, `GET /documents/{id}/pdf` for the disposal form (not the technician) | `POST /stock-adjustments` with a witness when a controlled drug is taken off, which only a pharmacist may ask for; `POST /stock-adjustments/{id}/withdraw` by whoever asked. Approved under Approvals |
+| 20 | Controlled drugs | Pharmacist; the facility admin reads | `GET /controlled-drugs` (each with its schedule or who added it, and its balance), `GET /controlled-register?drugCode=&storeId=&from=&to=` once a medicine is opened, for the days asked for, 500 entries at a time (audited, so never read again by itself), `GET /stock-items` (the unit, and which items to count), `GET /drugs?q=` for one to add | `POST /controlled-drugs`, for good, by a pharmacist; `POST /stock-takes` for a count of what is in the cupboard, finished on Counts with a witness. The print is the browser's, of the days shown, read again first |
 
 ## What the sketch asks of the API
 
@@ -291,8 +292,8 @@ Found while drawing each screen against the API, settled by the walkthrough and 
 46. **Stores:**
     - a delivery records who checked it;
     - a witness on each controlled issue, count and disposal;
-    - the pharmacist adds an item to the controlled list, never removes a scheduled one;
-    - a print view of the register per drug;
+    - ~~the pharmacist adds an item to the controlled list, never removes a scheduled one;~~ built with board 20
+    - ~~a print view of the register per drug;~~ built with board 20
     - an approved write-off prints the disposal form.
 47. **A deputy's approver role** is given from a date until a date, and ends by itself.
 48. **"Balance Friday":** a note with a date on what a patient owes (within the first month).

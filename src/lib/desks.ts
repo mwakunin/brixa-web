@@ -25,6 +25,8 @@ export const DESKS = [
   { id: "deliveries", path: "/deliveries", roles: ["storekeeper", "pharmacist", "pharm_tech", "facility_admin"] },
   { id: "counts", path: "/counts", roles: ["storekeeper", "pharmacist", "pharm_tech", "facility_admin"] },
   { id: "write-offs", path: "/write-offs", roles: ["storekeeper", "pharmacist", "pharm_tech", "facility_admin"] },
+  // The register names patients: the pharmacist keeps it, and the administrator reads it.
+  { id: "controlled-drugs", path: "/controlled-drugs", roles: ["pharmacist", "facility_admin"] },
 ] as const satisfies readonly { id: string; path: `/${string}`; roles: readonly MembershipRole[]; standIn?: true }[];
 
 export type Desk = (typeof DESKS)[number];

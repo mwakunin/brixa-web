@@ -8660,7 +8660,249 @@ const writeOffsFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, leftFlow];
+const controlledFlow: Flow = {
+  name: "controlled-drugs",
+  about: "the pharmacist opens morphine's register, read only then, for the days asked for; reads it again once more was entered; prints it as the paper register is laid out, read again first; counts what is in the cupboard from it; is refused one controlled already, and adds a medicine to the controlled list through a lost answer; the administrator reads the register, and neither counts nor adds",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    let pharmacist: APIRequestContext | null = null;
+    let facilityId = "";
+    let storeId = "";
+    interface Listed { code: string; genericName: string; strength: string; form: string; addedByName: string | null; stores: { storeId: string; balance: number }[] }
+    interface Entry { quantityIn: number; quantityOut: number; balance: number; patient: { name: string } | null; witness: string | null }
+    let morphine: Listed;
+    let balance = 0;
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    const read = async (path: string) => {
+      const answered = await pharmacist!.get(`${API_URL}${path}`, { headers: as() });
+      expect(`reading ${path.split("?")[0]}`, answered.status(), 200);
+      return answered.json();
+    };
+    const listed = async () => (await read("/controlled-drugs")).drugs as Listed[];
+    const nameOf = (drug: Pick<Listed, "genericName" | "strength" | "form">) => `${drug.genericName} ${drug.strength}, ${drug.form.toLowerCase()}`;
+    const today = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10);
+    const entriesFrom = async (from: string, to: string) => (await read(`/controlled-register?drugCode=${encodeURIComponent(morphine.code)}&storeId=${storeId}&from=${from}&to=${to}`)) as { balanceBefore: number; lines: Entry[] };
+    const list = (on = page) => on.getByRole("region", { name: "Controlled drugs", exact: true });
+    const panel = (on = page) => on.getByRole("region", { name: "The register", exact: true });
+    const sheet = page.locator(".print-sheet");
+    const reads: string[] = [];
+    page.on("request", (made) => {
+      if (made.method() === "GET" && new URL(made.url()).pathname === "/controlled-register")
+        reads.push(made.url());
+    });
+    /** One count is open at a time: what this run or one stopped part way left. */
+    const clear = async () => {
+      for (const take of (await read(`/stock-takes?storeId=${storeId}&status=counting`)).takes as { id: string }[])
+        await pharmacist!.post(`${API_URL}/stock-takes/${take.id}/cancel`, { headers: as(), data: { reason: "Flows: left open" } });
+    };
+
+    await step("the pharmacist sees what is controlled here, and no register is read until one is opened", async () => {
+      await authRoom(1);
+      await signInAs(page, seeded("pharmacy"), SEED_PASSWORD);
+      await page.waitForURL("**/pharmacy");
+      sessions.set(seeded("pharmacy"), await context.storageState());
+      pharmacist = await elsewhereAs("pharmacy");
+      facilityId = ((await (await pharmacist.get(`${API_URL}/me/facilities`)).json()).facilities as { id: string; name: string }[]).find(one => one.name === "Sample Hospital")!.id;
+      storeId = ((await read("/stores")).stores as { id: string; kind: string; isActive: boolean }[]).find(one => one.kind === "pharmacy" && one.isActive)!.id;
+      await clear();
+      morphine = (await listed()).find(one => one.genericName === "Morphine")!;
+      balance = morphine.stores.find(one => one.storeId === storeId)!.balance;
+      await page.getByRole("link", { name: "Controlled drugs" }).click();
+      await list().getByRole("listitem").filter({ hasText: "Morphine" }).filter({ hasText: `${balance} ` }).waitFor();
+      await panel().getByText("No register open").waitFor();
+      expect("registers read", reads.length, 0);
+    });
+
+    await step("opened, it shows this month's entries after what was brought forward, ending on the balance now", async () => {
+      await list().getByRole("button", { name: `Open ${nameOf(morphine)}` }).click();
+      const { balanceBefore, lines } = await entriesFrom(`${today.slice(0, 8)}01`, today);
+      const rows = panel().getByRole("row");
+      await rows.nth(1).getByText("Brought forward").waitFor();
+      expect("the keyboard, at the register's head", await focused(panel().getByRole("heading", { level: 1 })), true);
+      expect("rows: the head, what was brought forward, and each entry", await rows.count(), lines.length + 2);
+      expect("brought forward", await rows.nth(1).getByRole("cell").last().innerText(), String(balanceBefore));
+      expect("the balance at the end", await rows.last().getByRole("cell").last().innerText(), String(balance));
+      await panel().getByText(`Balance ${balance} `).waitFor();
+      const seen = lines.find(one => one.witness !== null);
+      if (seen)
+        await panel().getByText(`witness ${seen.witness}`).first().waitFor();
+    });
+
+    await step("days out of order are not read, and say so at the field; days with nothing entered say that", async () => {
+      const before = reads.length;
+      const last = panel().getByLabel("To", { exact: true });
+      await last.fill("2026-01-01");
+      await panel().getByRole("button", { name: "Show these days" }).click();
+      await panel().getByText("Choose a day on or after the first.").waitFor();
+      expect("the keyboard, at the last day", await focused(last), true);
+      expect("registers read", reads.length - before, 0);
+      await panel().getByLabel("From", { exact: true }).fill("2026-01-01");
+      await panel().getByRole("button", { name: "Show these days" }).click();
+      await panel().getByText("Nothing was entered on these days.").waitFor();
+      expect("registers read", reads.length - before, 1);
+    });
+
+    await step("once more was entered than it shows, it says so, and is read again", async () => {
+      await panel().getByLabel("From", { exact: true }).fill(`${today.slice(0, 8)}01`);
+      await panel().getByLabel("To", { exact: true }).fill(today);
+      await panel().getByRole("button", { name: "Show these days" }).click();
+      await panel().getByText("Nothing was entered on these days.").waitFor({ state: "detached" });
+      // The list told of one more than the register shows, as when a delivery is typed at another desk.
+      await page.route(url => url.pathname === "/controlled-drugs" && url.origin === API_URL, async (route) => {
+        const answered = await route.fetch();
+        const body = await answered.json() as { drugs: Listed[] };
+        for (const store of body.drugs.find(one => one.code === morphine.code)!.stores)
+          store.balance += 1;
+        await route.fulfill({ response: answered, json: body });
+      });
+      await panel().getByRole("button", { name: "Show these days" }).click();
+      await panel().getByText("More was entered since this was read.").waitFor();
+      await page.unrouteAll({ behavior: "wait" });
+      await panel().getByRole("button", { name: "Read it again" }).click();
+      await panel().getByText("More was entered since this was read.").waitFor({ state: "detached" });
+    });
+
+    await step("printed, it is read again first, and only the register is on the paper, each entry with its witness", async () => {
+      await page.evaluate(() => {
+        const seen = globalThis as unknown as { printed: number; print: () => void };
+        seen.printed = 0;
+        seen.print = () => {
+          seen.printed += 1;
+        };
+      });
+      const before = reads.length;
+      await panel().getByRole("button", { name: "Print the register" }).click();
+      await sheet.waitFor({ state: "attached" });
+      expect("times printed", await page.evaluate(() => (globalThis as unknown as { printed: number }).printed), 1);
+      expect("read again first", reads.length - before, 1);
+      expect("on the screen", await sheet.isVisible(), false);
+      const { lines } = await entriesFrom(`${today.slice(0, 8)}01`, today);
+      await page.emulateMedia({ media: "print" });
+      try {
+        expect("on the paper", await sheet.isVisible(), true);
+        expect("the desk, on the paper", await page.locator("main").isVisible(), false);
+        // The sheet's head and the columns', what was brought forward, each entry, the balance at the end, and where it is signed.
+        expect("rows on the paper", await sheet.locator("tr").count(), lines.length + 5);
+        const witnessed = lines.filter(one => one.witness !== null);
+        expect("witnesses on the paper", (await sheet.locator("tr > td:nth-child(9)").allInnerTexts()).filter(said => said !== "").length, witnessed.length);
+      }
+      finally {
+        await page.emulateMedia({ media: null });
+      }
+    });
+
+    await step("a press starts the count of what is in the cupboard, and nothing else", async () => {
+      await panel().getByRole("button", { name: "Count the morphine now, with a witness" }).click();
+      await page.waitForURL("**/counts");
+      await page.getByRole("region", { name: "The count" }).getByRole("heading", { level: 1, name: /^STK-/ }).waitFor();
+      const [take] = (await read(`/stock-takes?storeId=${storeId}&status=counting`)).takes as { id: string }[];
+      const { lines } = await read(`/stock-takes/${take.id}`) as { lines: { name: string }[] };
+      expect("what is counted", [...new Set(lines.map(line => line.name.split(" ")[0]))], ["Morphine"]);
+      await clear();
+    });
+
+    await step("one controlled already is not offered; one that became so meanwhile is refused, and says so", async () => {
+      await page.goto(`${APP_URL}/controlled-drugs`);
+      await list().getByRole("button", { name: "Add a controlled item" }).click();
+      const form = page.getByRole("region", { name: "Add a controlled item" });
+      const find = form.getByLabel("Which medicine?");
+      const press = form.getByRole("button", { name: "Add it to the controlled list" });
+      await press.click();
+      await form.getByText("Find the medicine and choose it.").waitFor();
+      expect("the keyboard, at the search", await focused(find), true);
+      await find.fill("morphine");
+      await form.getByRole("listitem").filter({ hasText: nameOf(morphine) }).filter({ hasText: "Controlled already" }).waitFor();
+      expect("morphine, to press", await form.getByRole("button", { name: nameOf(morphine), exact: true }).count(), 0);
+      // The browser is told it is not controlled, as a search made before someone else added it would say.
+      await page.route(url => url.pathname === "/drugs", async (route) => {
+        const answered = await route.fetch();
+        const { drugs } = await answered.json() as { drugs: object[] };
+        await route.fulfill({ response: answered, json: { drugs: drugs.map(drug => ({ ...drug, controlled: false })) } });
+      });
+      await find.fill("morphine 10");
+      await form.getByRole("button", { name: nameOf(morphine), exact: true }).click();
+      await press.click();
+      await alert(page, "That drug is already controlled here").waitFor();
+      await page.unrouteAll({ behavior: "wait" });
+    });
+
+    await step("a medicine is added for good through a lost answer, under one key", async () => {
+      // The browser is told it was added, and lists it from then on: added for true, it could never be taken off again.
+      const adding = ((await read("/drugs?q=ceftriaxone")).drugs as Listed[])[0];
+      const added = { code: adding.code, genericName: adding.genericName, strength: adding.strength, form: adding.form, schedule: null, addedAt: new Date().toISOString(), addedByName: "Faith Atieno", stores: [] };
+      const name = nameOf(adding);
+      await page.goto(`${APP_URL}/controlled-drugs`);
+      await list().getByRole("button", { name: "Add a controlled item" }).click();
+      const form = page.getByRole("region", { name: "Add a controlled item" });
+      const find = form.getByLabel("Which medicine?");
+      const press = form.getByRole("button", { name: "Add it to the controlled list" });
+      await find.fill(`${adding.genericName} ${adding.strength}`);
+      await form.getByRole("button", { name, exact: true }).first().click();
+      await form.getByText("It stays on the list for good").waitFor();
+      const sent: string[] = [];
+      const keys: (string | undefined)[] = [];
+      await page.route(url => url.pathname === "/controlled-drugs" && url.origin === API_URL, async (route) => {
+        const made = route.request();
+        if (made.method() === "GET") {
+          const answered = await route.fetch();
+          const { drugs } = await answered.json() as { drugs: unknown[] };
+          await route.fulfill({ response: answered, json: { drugs: keys.length > 1 ? [...drugs, added] : drugs } });
+          return;
+        }
+        if (made.method() !== "POST") {
+          await route.fallback();
+          return;
+        }
+        keys.push(made.headers()["idempotency-key"]);
+        sent.push((made.postDataJSON() as { drugCode: string }).drugCode);
+        if (keys.length === 1)
+          await route.abort("connectionreset");
+        else
+          await route.fulfill({ status: 201, json: added, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" } });
+      });
+      await press.click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("another chosen meanwhile", await form.getByRole("button", { name: "Choose another" }).isEnabled(), false);
+      await form.getByRole("button", { name: "Try again" }).click();
+      await panel().getByRole("heading", { level: 1, name }).waitFor();
+      expect("the medicine sent", sent, [adding.code, adding.code]);
+      expect("sent twice under one key", [keys.length, new Set(keys).size, keys[0] !== undefined], [2, 1, true]);
+      await panel().getByText("Added here by Faith Atieno").waitFor();
+      // Not stocked: there is nothing to count.
+      expect("a count offered", await panel().getByRole("button", { name: /^Count the/ }).count(), 0);
+      await page.unrouteAll({ behavior: "wait" });
+    });
+
+    await step("the administrator reads and prints the register, and neither counts nor adds", async () => {
+      const { context: desk } = await freshContext(browser);
+      try {
+        const theirs = await desk.newPage();
+        await authRoom(1);
+        await signInAs(theirs, seeded("admin"), SEED_PASSWORD);
+        await theirs.waitForURL("**/approvals");
+        await theirs.getByRole("link", { name: "Controlled drugs" }).click();
+        await list(theirs).getByRole("button", { name: `Open ${nameOf(morphine)}` }).click();
+        await panel(theirs).getByText("Brought forward").waitFor();
+        await panel(theirs).getByRole("button", { name: "Print the register" }).waitFor();
+        expect("a count offered", await panel(theirs).getByRole("button", { name: /^Count the/ }).count(), 0);
+        expect("adding offered", await list(theirs).getByRole("button", { name: "Add a controlled item" }).count(), 0);
+      }
+      finally {
+        await desk.close();
+      }
+    });
+
+    await step("no count is left open", async () => {
+      if (pharmacist && storeId !== "")
+        await clear();
+      await pharmacist?.dispose();
+      await context.close();
+    }, { always: true });
+  },
+};
+
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, leftFlow];
 
 // ---------------------------------------------------------------------------
 // The run
