@@ -52,21 +52,22 @@ export function itemsFound<Item extends { name: string; code: string }>(items: r
   });
 }
 
+/** A whole number as typed: "0", "2", "1,000" or "1 000". Null for anything else: "1,5" may be meant as a decimal. */
+function wholeTyped(typed: string): number | null {
+  const text = typed.trim();
+  return /^(?:\d+|\d{1,3}(?:[, ]\d{3})+)$/.test(text) ? Number(text.replace(/[, ]/g, "")) : null;
+}
+
 /** A reorder level as typed: a whole number of base units, zero for never. Null for anything else. */
 export function levelTyped(typed: string): number | null {
-  const text = typed.trim().replace(/[, ]/g, "");
-  if (!/^\d{1,9}$/.test(text))
-    return null;
-  return Number(text);
+  const level = wholeTyped(typed);
+  return level !== null && level < 1_000_000_000 ? level : null;
 }
 
 /** A whole number above zero, as typed: "2", "1,000". Null for anything else. */
 function countTyped(typed: string): number | null {
-  const text = typed.trim();
-  if (!/^(?:\d+|\d{1,3}(?:[, ]\d{3})+)$/.test(text))
-    return null;
-  const count = Number(text.replace(/[, ]/g, ""));
-  return count > 0 && count <= 1_000_000_000 ? count : null;
+  const count = wholeTyped(typed);
+  return count !== null && count > 0 && count <= 1_000_000_000 ? count : null;
 }
 
 /** Who receives a delivery, and reverses a line of one typed wrong: the API's `RECEIVERS`. */

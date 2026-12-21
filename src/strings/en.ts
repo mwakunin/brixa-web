@@ -2385,7 +2385,7 @@ export const en = {
       waiting: "Finished: the differences wait for approval",
       waitingHelp: "Someone who did not count, and did not see it counted, approves them. The next count starts once they have decided.",
       corrected: "Corrected",
-      correctedHelp: (who: string) => `The differences were approved${who === "" ? "" : ` by ${who}`}, and the stock now says what was counted.`,
+      correctedHelp: (who: string) => `The differences were approved${who === "" ? "" : ` by ${who}`}, and put right in the stock.`,
       rejected: "The differences were not approved",
       rejectedHelp: (who: string, why: string) => [who === "" ? "" : `Decided by ${who}.`, why].filter(Boolean).join(" "),
       withdrawn: "The differences were withdrawn",

@@ -112,11 +112,24 @@ export function useCounts(storeId: string | undefined) {
   });
 }
 
-/** A count's sheet (`GET /stock-takes/{id}`), read again every half minute while it is counted: blind until it is finished. */
+/**
+ * A count's sheet (`GET /stock-takes/{id}`), read again every half minute
+ * while it is counted: blind until it is finished. Found finished or
+ * cancelled by someone else, the store's counts and corrections are read
+ * again too, for the next one to be started.
+ */
 export function useCount(id: string | null) {
+  const queryClient = useQueryClient();
   return useQuery({
     queryKey: countKey(id ?? ""),
-    queryFn: async () => unwrap(api.GET("/stock-takes/{id}", { params: { path: { id: id! } } })),
+    queryFn: async () => {
+      const take = await unwrap(api.GET("/stock-takes/{id}", { params: { path: { id: id! } } }));
+      if (take.status !== "counting" && queryClient.getQueryData<Take>(countKey(take.id))?.status === "counting") {
+        void queryClient.invalidateQueries({ queryKey: countsKey(take.storeId) });
+        void queryClient.invalidateQueries({ queryKey: stockAdjustmentsKey(take.storeId) });
+      }
+      return take;
+    },
     enabled: id !== null,
     refetchInterval: query => (query.state.data?.status === "counting" ? COUNT_CHECK_MS : false),
   });

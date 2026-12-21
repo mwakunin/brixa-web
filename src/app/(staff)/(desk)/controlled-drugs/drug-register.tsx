@@ -48,6 +48,8 @@ export function DrugRegister({ drug, store, unit, balancesReading }: { drug: Con
   const [printing, setPrinting] = useState<"reading" | { problem: string } | null>(null);
   const register = useRegister(drug.code, store.id, shown);
   useEffect(() => head.current?.focus(), []);
+  // The balances are read with each register: the list may have been open since before something was entered at another desk.
+  useEffect(() => void queryClient.invalidateQueries({ queryKey: controlledDrugsKey }), [queryClient, shown]);
 
   const name = drugName(drug);
   const balance = balanceIn(drug, store.id);

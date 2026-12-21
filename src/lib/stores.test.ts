@@ -51,7 +51,7 @@ describe("a reorder level as typed", () => {
   });
 
   it("is nothing for anything else", () => {
-    for (const typed of ["", "-1", "2.5", "ten", "1234567890"])
+    for (const typed of ["", "-1", "2.5", "ten", "1234567890", "1,5", "1 5", "10,00", ",5"])
       expect(levelTyped(typed), typed).toBeNull();
   });
 });

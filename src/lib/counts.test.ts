@@ -45,7 +45,7 @@ describe("a count as typed", () => {
   it("is a whole number, nought included", () => {
     expect(countTyped("0")).toBe(0);
     expect(countTyped("1,200")).toBe(1200);
-    for (const typed of ["", "2.5", "-3", "ten"])
+    for (const typed of ["", "2.5", "2,5", "1 5", "-3", "ten"])
       expect(countTyped(typed), typed).toBeNull();
   });
 

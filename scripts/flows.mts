@@ -8441,6 +8441,17 @@ const countsFlow: Flow = {
       await cancelIt("Flows: only looked at");
     });
 
+    await step("cancelled by someone else meanwhile, the sheet says so and the next count can be started", async () => {
+      await tick([item.name]);
+      const box = boxOf(batches[0].batchNumber);
+      await box.waitFor();
+      expect("cancelled elsewhere", (await keeper!.post(`${API_URL}/stock-takes/${(await latest()).id}/cancel`, { headers: as(), data: { reason: "Flows: cancelled elsewhere" } })).status(), 200);
+      await box.fill("5");
+      await box.press("Enter");
+      await count().getByText("This count was cancelled").waitFor();
+      await list().getByRole("button", { name: "A shelf or some items" }).waitFor({ timeout: 10_000 });
+    });
+
     await step("the whole pharmacy is one press, and a sheet with a controlled drug is not a storekeeper's to finish", async () => {
       await list().getByRole("button", { name: "The whole pharmacy" }).click();
       await count().getByText("so a pharmacist finishes the count, before a witness").waitFor();
@@ -8834,6 +8845,25 @@ const controlledFlow: Flow = {
         await panel().getByText(`witness ${seen.witness}`).first().waitFor();
     });
 
+    await step("opened after the balance moved at another desk, it is read with the balance as it is now", async () => {
+      const call = (url: URL) => url.pathname === "/controlled-drugs" && url.origin === API_URL;
+      // The list as it was read before one went out at another desk.
+      await page.route(call, async (route) => {
+        const answered = await route.fetch();
+        const body = await answered.json() as { drugs: Listed[] };
+        for (const store of body.drugs.find(one => one.code === morphine.code)!.stores)
+          store.balance += 1;
+        await route.fulfill({ response: answered, json: body });
+      });
+      await page.reload();
+      await list().getByRole("listitem").filter({ hasText: "Morphine" }).filter({ hasText: `${balance + 1} ` }).waitFor();
+      await page.unrouteAll({ behavior: "wait" });
+      await list().getByRole("button", { name: `Open ${nameOf(morphine)}` }).click();
+      await panel().getByText(`Balance ${balance} `).waitFor({ timeout: 10_000 });
+      await panel().getByRole("row").nth(1).getByText("Brought forward").waitFor();
+      expect("more said to be entered since", await panel().getByText("More was entered since this was read.").count(), 0);
+    });
+
     await step("days out of order are not read, and say so at the field; days with nothing entered say that", async () => {
       const before = reads.length;
       const last = panel().getByLabel("To", { exact: true });
@@ -8852,10 +8882,15 @@ const controlledFlow: Flow = {
       await panel().getByLabel("From", { exact: true }).fill(`${today.slice(0, 8)}01`);
       await panel().getByLabel("To", { exact: true }).fill(today);
       const before = reads.length;
+      const { lines } = await entriesFrom(`${today.slice(0, 8)}01`, today);
+      const came = page.waitForResponse(one => one.request().method() === "GET" && new URL(one.url()).pathname === "/controlled-register");
       await panel().getByRole("button", { name: "Show these days" }).click();
-      await panel().getByText("Nothing was entered on these days.").waitFor({ state: "detached" });
+      await (await came).finished();
+      await panel().getByText("Reading the register").waitFor({ state: "detached" });
       await page.waitForTimeout(300);
       expect("registers read, for days shown a moment ago", reads.length - before, 1);
+      // Early in a month nothing may be entered yet, and it says so.
+      expect("said to have nothing entered", await panel().getByText("Nothing was entered on these days.").count(), lines.length === 0 ? 1 : 0);
       // The list told of one more than the register shows, as when a delivery is typed at another desk.
       await page.route(url => url.pathname === "/controlled-drugs" && url.origin === API_URL, async (route) => {
         const answered = await route.fetch();
@@ -9111,7 +9146,6 @@ const loadSheetsFlow: Flow = {
     let keeper: APIRequestContext | null = null;
     let facilityId = "";
     let storeId = "";
-    let priceChangeId = "";
     interface Item { id: string; code: string; name: string; baseUnit: string; packSize: number; isActive: boolean; drug: { code: string; controlled: boolean } | null }
     interface Held { batches: { batchId: string; batchNumber: string | null; onHand: number }[] }
     let paracetamol: Item;
@@ -9236,8 +9270,7 @@ const loadSheetsFlow: Flow = {
       expect("sent twice under one key", [keys.length, new Set(keys).size, keys[0] !== undefined], [2, 1, true]);
       await items.getByText("Its prices wait in Approvals").waitFor();
       expect("the item, as loaded", [(await ourItem())?.name, (await ourItem())?.packSize], ["Flows gauze", 12]);
-      const changes = ((await read("/price-changes?status=pending")).changes as { id: string; effectiveFrom: string; lines: { code: string; unitPriceCents: number }[] }[]).filter(one => one.lines.some(line => line.code === CODE));
-      priceChangeId = changes[0]?.id ?? "";
+      const changes = ((await read("/price-changes?status=pending")).changes as { effectiveFrom: string; lines: { code: string; unitPriceCents: number }[] }[]).filter(one => one.lines.some(line => line.code === CODE));
       expect("one price asked for, from that day", changes.map(one => [one.effectiveFrom, one.lines.map(line => [line.code, line.unitPriceCents])]), [[dayIn(7), [[CODE, 250]]]]);
     });
 
@@ -9300,9 +9333,10 @@ const loadSheetsFlow: Flow = {
 
     await step("the price asked for is withdrawn, the made-up store emptied and retired, and the made-up item retired", async () => {
       if (admin && facilityId !== "") {
-        if (priceChangeId !== "")
-          expect("withdrawing the price", (await admin.post(`${API_URL}/price-changes/${priceChangeId}/withdraw`, { headers: as() })).status(), 200);
         // One stopped part way left its own too.
+        const prices = ((await read("/price-changes?status=pending")).changes as { id: string; lines: { code: string }[] }[]).filter(one => one.lines.some(line => line.code.startsWith("FLOWS-")));
+        for (const { id } of prices)
+          expect("withdrawing the price", (await admin.post(`${API_URL}/price-changes/${id}/withdraw`, { headers: as() })).status(), 200);
         const stores = ((await read("/stores")).stores as { id: string; name: string; isActive: boolean }[]).filter(one => one.isActive && one.name.startsWith("Flows store "));
         for (const { id } of stores) {
           const lines = ((await read(`/stores/${id}/stock`)).items as Held[]).flatMap(one => one.batches).filter(batch => batch.onHand > 0).map(batch => ({ batchId: batch.batchId, quantity: -batch.onHand }));
