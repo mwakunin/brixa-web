@@ -2,6 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import type { Alerts, StockItem, Store } from "@/lib/stores";
@@ -13,11 +14,13 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Part, Row } from "@/components/work-list";
+import { WriteProblem } from "@/components/write-problem";
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
-import { alertsKey, stockKey, usePharmacyStore, useStock, useStockAlerts } from "@/hooks/use-stores";
+import { alertsKey, stockKey, usePharmacyStore, useStartCount, useStock, useStockAlerts } from "@/hooks/use-stores";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
+import { mayCount } from "@/lib/counts";
 import { printedDate } from "@/lib/dates";
 import { formatKes } from "@/lib/money";
 import { unitName } from "@/lib/pharmacy";
@@ -285,16 +288,38 @@ function ItemPanel({ item, store }: { item: StockItem; store: Store }) {
         )}
         <HowItWorks lines={words.how} />
       </Work>
-      {mayReceive(facility.roles) && (
-        <Foot>
-          <div className="flex flex-wrap gap-3">
-            <Button asChild className="flex-[0_1_320px]">
-              <Link href="/deliveries">{words.receive}</Link>
-            </Button>
-          </div>
-          <p className="text-sm text-muted-foreground">{words.pricesLine}</p>
-        </Foot>
-      )}
+      {mayCount(facility.roles) && <ItemFoot item={item} store={store} />}
     </section>
+  );
+}
+
+/** What is done with the item from here: counting it on the shelf, or receiving more. */
+function ItemFoot({ item, store }: { item: StockItem; store: Store }) {
+  const router = useRouter();
+  const { facility } = useWorking();
+  const count = useStartCount(store.id, item.stockItemId);
+  const { state } = count;
+
+  async function pressCount() {
+    const answer = await count.press({ stockItemIds: [item.stockItemId] });
+    if (answer.kind === "done")
+      router.push("/counts");
+  }
+
+  return (
+    <Foot>
+      <WriteProblem state={state} />
+      <div className="flex flex-wrap gap-3">
+        <Button className="flex-[0_1_320px]" disabled={state.kind === "sending"} onClick={() => void pressCount()}>
+          {state.kind === "sending" ? words.counting : state.kind === "no_answer" ? words.tryAgain : words.count}
+        </Button>
+        {mayReceive(facility.roles) && (
+          <Button asChild variant="second" className="flex-[0_1_260px]">
+            <Link href="/deliveries">{words.receive}</Link>
+          </Button>
+        )}
+      </div>
+      <p className="text-sm text-muted-foreground">{words.pricesLine}</p>
+    </Foot>
   );
 }

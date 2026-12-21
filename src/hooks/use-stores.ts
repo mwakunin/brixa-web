@@ -1,9 +1,13 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
+import type { Take } from "@/lib/counts";
+
+import { useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/refusal";
+import { IDEMPOTENCY_HEADER, putAnswer } from "@/lib/api/repeat-safe";
 import { pharmacyStore } from "@/lib/stores";
 
 /*
@@ -17,6 +21,13 @@ export const alertsKey = (storeId: string) => ["stores", storeId, "alerts"] as c
 export const stockItemsKey = ["stock-items"] as const;
 export const deliveriesKey = (storeId: string) => ["stores", storeId, "deliveries"] as const;
 export const deliveryKey = (id: string) => ["deliveries", id] as const;
+export const countsKey = (storeId: string) => ["stores", storeId, "counts"] as const;
+export const countKey = (id: string) => ["counts", id] as const;
+export const stockAdjustmentsKey = (storeId: string) => ["stores", storeId, "adjustments"] as const;
+export const itemBatchesKey = (stockItemId: string) => ["stock-items", stockItemId, "batches"] as const;
+
+/** How often an open count is read again: others may be counting with you. */
+const COUNT_CHECK_MS = 30_000;
 
 /** The store the pharmacy's stock is in (`GET /stores`): null when none is set up. */
 export function usePharmacyStore() {
@@ -69,5 +80,64 @@ export function useDelivery(id: string | null) {
     queryKey: deliveryKey(id ?? ""),
     queryFn: async () => unwrap(api.GET("/goods-received/{id}", { params: { path: { id: id! } } })),
     enabled: id !== null,
+  });
+}
+
+/** A store's counts, newest first (`GET /stock-takes`): the latest 50. */
+export function useCounts(storeId: string | undefined) {
+  return useQuery({
+    queryKey: countsKey(storeId ?? ""),
+    queryFn: async () => (await unwrap(api.GET("/stock-takes", { params: { query: { storeId: storeId! } } }))).takes,
+    enabled: storeId !== undefined,
+  });
+}
+
+/** A count's sheet (`GET /stock-takes/{id}`), read again every half minute while it is counted: blind until it is finished. */
+export function useCount(id: string | null) {
+  return useQuery({
+    queryKey: countKey(id ?? ""),
+    queryFn: async () => unwrap(api.GET("/stock-takes/{id}", { params: { path: { id: id! } } })),
+    enabled: id !== null,
+    refetchInterval: query => (query.state.data?.status === "counting" ? COUNT_CHECK_MS : false),
+  });
+}
+
+/** What was asked to be put right in a store's stock, newest first (`GET /stock-adjustments`): the latest 50, for where a count's correction stands. */
+export function useStockAdjustments(storeId: string | undefined) {
+  return useQuery({
+    queryKey: stockAdjustmentsKey(storeId ?? ""),
+    queryFn: async () => (await unwrap(api.GET("/stock-adjustments", { params: { query: { storeId: storeId! } } }))).adjustments,
+    enabled: storeId !== undefined,
+  });
+}
+
+/** Every batch of an item received here, those with none left too (`GET /stock-items/{id}/batches`): never how many. */
+export function useItemBatches(stockItemId: string) {
+  return useQuery({
+    queryKey: itemBatchesKey(stockItemId),
+    queryFn: async () => (await unwrap(api.GET("/stock-items/{id}/batches", { params: { path: { id: stockItemId } } }))).batches,
+    enabled: stockItemId !== "",
+  });
+}
+
+/** What a count starts with: the items to count, or the whole store when none are named. */
+export interface StartCount { stockItemIds?: string[] }
+
+/**
+ * Starts a count of the store, one item's (`about` it), a few or all of it.
+ * One is open at a time: the API refuses another, and the list read again
+ * shows the one open.
+ */
+export function useStartCount(storeId: string, about: string) {
+  const queryClient = useQueryClient();
+  return useRepeatSafe<StartCount, Take>(`start-count:${storeId}:${about}`, async ({ key, body }, signal) => {
+    try {
+      const take = await unwrap(api.POST("/stock-takes", { body: { storeId, ...body }, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
+      await putAnswer<Take>(queryClient, key, countKey(take.id), take);
+      return take;
+    }
+    finally {
+      void queryClient.invalidateQueries({ queryKey: countsKey(storeId) });
+    }
   });
 }

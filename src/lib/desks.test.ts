@@ -14,7 +14,7 @@ describe("the desks a person has", () => {
 
   it("are Approvals, then Money, for a finance manager or the facility admin", () => {
     expect(desksFor(["finance_manager"]).map(desk => desk.id)).toEqual(["approvals", "money"]);
-    expect(desksFor(["facility_admin"]).map(desk => desk.id)).toEqual(["approvals", "money", "stock", "deliveries"]);
+    expect(desksFor(["facility_admin"]).map(desk => desk.id)).toEqual(["approvals", "money", "stock", "deliveries", "counts"]);
   });
 
   it("add Approvals for someone standing in for one who decides, after their own desks, and nothing else of the role", () => {
@@ -45,12 +45,12 @@ describe("the desks a person has", () => {
 
 describe("the pharmacy", () => {
   it("is the desk of a pharmacist and of a pharmacy technician, with the stock beside it", () => {
-    expect(desksFor(["pharmacist"]).map(desk => desk.id)).toEqual(["pharmacy", "stock", "deliveries"]);
-    expect(desksFor(["pharm_tech"]).map(desk => desk.id)).toEqual(["pharmacy", "stock", "deliveries"]);
+    expect(desksFor(["pharmacist"]).map(desk => desk.id)).toEqual(["pharmacy", "stock", "deliveries", "counts"]);
+    expect(desksFor(["pharm_tech"]).map(desk => desk.id)).toEqual(["pharmacy", "stock", "deliveries", "counts"]);
   });
 
   it("leaves a storekeeper on the stock", () => {
-    expect(desksFor(["storekeeper"]).map(desk => desk.id)).toEqual(["stock", "deliveries"]);
+    expect(desksFor(["storekeeper"]).map(desk => desk.id)).toEqual(["stock", "deliveries", "counts"]);
   });
 });
 
