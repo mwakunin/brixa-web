@@ -8102,8 +8102,14 @@ const storesFlow: Flow = {
       await delivery().getByRole("button", { name: "Reverse the line" }).click();
       await delivery().getByText("Say what was typed wrong, in a few words.").waitFor();
       await delivery().getByLabel("Why").fill("Flows: the quantity was typed wrong");
+      // The note not read again after it: said, as the line does not show the reversal yet.
+      await page.route("**/goods-received/*", route => route.abort("connectionreset"));
       await delivery().getByRole("button", { name: "Reverse the line" }).click();
       await delivery().getByText("Line 1 reversed").waitFor();
+      await alert(page, "The delivery could not be read:").waitFor();
+      await delivery().getByText("Moses Kiprotich").waitFor();
+      await page.unroute("**/goods-received/*");
+      await delivery().getByRole("button", { name: "Try again" }).click();
       await delivery().getByText("Reversed: Flows: the quantity was typed wrong").waitFor();
       expect("on the shelf, as before", (await heldNow()).onHand, onHand);
     });
@@ -8383,6 +8389,56 @@ const countsFlow: Flow = {
       await count().getByRole("button", { name: "Keep counting" }).click();
       await cancelIt("Flows: counted another day");
       expect("on the shelf", (await heldNow(other.stockItemId)).onHand, other.onHand);
+    });
+
+    await step("what was typed waits on its sheet while another count is looked at: behind a save that got no answer, and after a refused one", async () => {
+      await tick([item.name, other.name]);
+      const first = boxOf(batches[0].batchNumber);
+      const second = boxOf(other.batches[0].batchNumber);
+      const opens = list().getByRole("button", { name: /^Open STK-/ });
+      const number = await count().getByRole("heading", { level: 1 }).innerText();
+      const goAway = async () => {
+        await opens.nth(1).click();
+        await count().getByRole("heading", { level: 1, name: number }).waitFor({ state: "detached" });
+      };
+      const comeBack = async () => {
+        await opens.first().click();
+        await count().getByRole("heading", { level: 1, name: number }).waitFor();
+      };
+      let drop = () => {};
+      const dropped = new Promise<void>((resolve) => {
+        drop = resolve;
+      });
+      await page.route("**/stock-takes/*/counts", async (route) => {
+        await dropped;
+        await route.abort("connectionreset");
+      });
+      await first.fill("11");
+      await first.press("Enter");
+      await second.fill("12");
+      await page.getByLabel("Find an item or batch").focus();
+      await goAway();
+      const failed = page.waitForEvent("requestfailed", made => made.url().endsWith("/counts"));
+      drop();
+      await failed;
+      await comeBack();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("the count sent, and the one behind it", [await first.inputValue(), await second.inputValue()], ["11", "12"]);
+      await page.unroute("**/stock-takes/*/counts");
+      await count().getByRole("button", { name: "Try again" }).click();
+      const keptAs = async (batchId: string, quantity: number) => (await latest()).lines.find(line => line.batchId === batchId)?.counted === quantity;
+      await until("both kept", async () => await keptAs(batches[0].batchId, 11) && await keptAs(other.batches[0].batchId, 12));
+      // Refused, said, and left: kept when the sheet is opened again, not shown as though it were.
+      await page.route("**/stock-takes/*/counts", route => route.fulfill({ status: 409, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" }, json: { message: "Flows: refused once", code: "flows_refused" } }));
+      await second.fill("13");
+      await page.getByLabel("Find an item or batch").focus();
+      await alert(page, "Flows: refused once").waitFor();
+      await page.unroute("**/stock-takes/*/counts");
+      await goAway();
+      await comeBack();
+      await until("the refused count kept", async () => keptAs(other.batches[0].batchId, 13));
+      expect("in its box", await second.inputValue(), "13");
+      await cancelIt("Flows: only looked at");
     });
 
     await step("the whole pharmacy is one press, and a sheet with a controlled drug is not a storekeeper's to finish", async () => {
@@ -8795,8 +8851,11 @@ const controlledFlow: Flow = {
     await step("once more was entered than it shows, it says so, and is read again", async () => {
       await panel().getByLabel("From", { exact: true }).fill(`${today.slice(0, 8)}01`);
       await panel().getByLabel("To", { exact: true }).fill(today);
+      const before = reads.length;
       await panel().getByRole("button", { name: "Show these days" }).click();
       await panel().getByText("Nothing was entered on these days.").waitFor({ state: "detached" });
+      await page.waitForTimeout(300);
+      expect("registers read, for days shown a moment ago", reads.length - before, 1);
       // The list told of one more than the register shows, as when a delivery is typed at another desk.
       await page.route(url => url.pathname === "/controlled-drugs" && url.origin === API_URL, async (route) => {
         const answered = await route.fetch();

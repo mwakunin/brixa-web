@@ -2726,6 +2726,7 @@ export const en = {
       too_long: "This file is too long to load. Check that it is the right one, or split it.",
       unreadable: "This file could not be read. Choose it again.",
     },
+    openingTooLong: "This file is too long to load. Check that it is the right one: the opening stock is loaded once, in one file, so do not split it.",
     checkingSheet: "Checking the sheet…",
     checkFailed: "The sheet was not checked",
     toPutRight: (rows: number) => (rows === 1 ? "1 row to put right" : `${rows} rows to put right`),

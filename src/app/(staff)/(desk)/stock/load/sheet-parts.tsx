@@ -76,7 +76,7 @@ export function SheetField({ kind, label, hint, sheet, problem, disabled, onShee
           className={cn("min-h-12 w-full min-w-0 rounded-lg border border-input bg-card px-3 py-2.5 text-base text-foreground file:mr-3 file:rounded file:border file:border-input file:bg-muted file:px-3 file:font-semibold disabled:bg-muted", problem && "border-2 border-problem-foreground")}
         />
         <p id={`${id}-hint`} className="text-sm break-words text-muted-foreground">{sheet ? `${words.chosen(sheet.name)}. ${hint}` : hint}</p>
-        {problem && <p id={`${id}-problem`} data-problem className="text-sm font-semibold text-problem-foreground">{words.fileProblems[problem]}</p>}
+        {problem && <p id={`${id}-problem`} data-problem className="text-sm font-semibold text-problem-foreground">{kind === "opening" && problem === "too_long" ? words.openingTooLong : words.fileProblems[problem]}</p>}
       </div>
       <a href={blankSheet(kind)} download={SHEETS[kind].file} className="flex min-h-11 items-center font-semibold text-link underline underline-offset-2 lg:mt-8">{words.blank}</a>
     </div>

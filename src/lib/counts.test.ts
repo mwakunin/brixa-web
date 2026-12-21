@@ -1,9 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { TakeLine } from "./counts";
 import type { ItemListed } from "./stores";
 
-import { countOutcome, countProblem, countsControlled, countsToKeep, countTyped, differing, draftsLeft, itemIdsOf, linesFound, mayCount, uncounted } from "./counts";
+import { countOutcome, countProblem, countsControlled, countsToKeep, countTyped, differing, draftsLeft, itemIdsOf, linesFound, mayCount, typingOn, uncounted } from "./counts";
 
 const line = (batchId: string, over: Partial<TakeLine> = {}): TakeLine => ({ batchId, code: "PCM-500", name: "Paracetamol 500 mg tablets", baseUnit: "tablet", batchNumber: "PC-3301", expiresOn: "2027-03-31", counted: null, countedAt: null, expected: null, difference: null, ...over });
 const item = (id: string, code: string, controlled: boolean | null) => ({ id, code, drug: controlled === null ? null : { controlled } }) as unknown as ItemListed;
@@ -54,6 +54,45 @@ describe("a count as typed", () => {
     expect(countProblem("58")).toBe(false);
     expect(countProblem(" ")).toBe(false);
     expect(countProblem(undefined)).toBe(false);
+  });
+});
+
+describe("what is typed on a sheet", () => {
+  it("is the same each time the sheet is shown, and its own", () => {
+    const typing = typingOn("t-1");
+    typing.change({ "b-1": "58", "b-2": "12" });
+    typing.left.add("b-1");
+    expect(typingOn("t-1").drafts()).toEqual({ "b-1": "58", "b-2": "12" });
+    expect([...typingOn("t-1").left]).toEqual(["b-1"]);
+    expect(typingOn("t-2").drafts()).toEqual({});
+  });
+
+  it("forgets only what was kept, and tells whoever shows it", () => {
+    const typing = typingOn("t-3");
+    typing.change({ "b-1": "58", "b-2": "12" });
+    typing.left.add("b-1").add("b-2");
+    const changed = vi.fn();
+    const stop = typing.watch(changed);
+    typing.kept(["b-1"]);
+    expect(typing.drafts()).toEqual({ "b-2": "12" });
+    expect([...typing.left]).toEqual(["b-2"]);
+    expect(changed).toHaveBeenCalledTimes(1);
+    stop();
+    typing.change({});
+    expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  it("is saved by one run at a time, joined by a sheet shown again", async () => {
+    let end: (kept: boolean) => void = () => {};
+    const first = typingOn("t-4").save(() => new Promise((resolve) => {
+      end = resolve;
+    }));
+    const second = vi.fn(async () => true);
+    const joined = typingOn("t-4").save(second);
+    end(false);
+    expect([await first, await joined]).toEqual([false, false]);
+    expect(second).not.toHaveBeenCalled();
+    expect(await typingOn("t-4").save(second)).toBe(true);
   });
 });
 

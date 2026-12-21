@@ -75,6 +75,55 @@ export function draftsLeft(drafts: CountDrafts, lines: readonly Pick<TakeLine, "
   return Object.fromEntries(Object.entries(drafts).filter(([batchId, typed]) => typed.trim() !== "" && (countTyped(typed) === null || countTyped(typed) !== counted.get(batchId))));
 }
 
+/**
+ * What is typed on one count's sheet and not kept yet, and the save under
+ * way. It outlives the sheet shown: a count waiting behind a save that got
+ * no answer is still there when the sheet is opened again.
+ */
+export class CountTyping {
+  private typed: CountDrafts = {};
+  private saving: Promise<boolean> | null = null;
+  private readonly watchers = new Set<() => void>();
+  /** The batches whose box was left: what is typed there is to be kept. */
+  readonly left = new Set<string>();
+
+  readonly drafts = (): CountDrafts => this.typed;
+
+  readonly watch = (changed: () => void): (() => void) => {
+    this.watchers.add(changed);
+    return () => void this.watchers.delete(changed);
+  };
+
+  change(next: CountDrafts): void {
+    this.typed = next;
+    [...this.watchers].forEach(changed => changed());
+  }
+
+  /** These were kept: forgotten. Another box may be half typed, and stays. */
+  kept(batchIds: readonly string[]): void {
+    batchIds.forEach(batchId => this.left.delete(batchId));
+    this.change(Object.fromEntries(Object.entries(this.typed).filter(([batchId]) => !batchIds.includes(batchId))));
+  }
+
+  /** Runs `keepAll`, or joins the one under way, whichever showing of the sheet began it. */
+  save(keepAll: () => Promise<boolean>): Promise<boolean> {
+    this.saving ??= keepAll().finally(() => {
+      this.saving = null;
+    });
+    return this.saving;
+  }
+}
+
+/** This tab's sheets being typed on: in memory only, like everything the API returned. */
+const sheets = new Map<string, CountTyping>();
+
+/** What is typed on the sheet of the count `takeId`, the same each time it is shown. */
+export function typingOn(takeId: string): CountTyping {
+  const known = sheets.get(takeId) ?? new CountTyping();
+  sheets.set(takeId, known);
+  return known;
+}
+
 /** The lines of a finished count that differ from what was expected. */
 export function differing<Line extends Pick<TakeLine, "difference">>(lines: readonly Line[]): Line[] {
   return lines.filter(line => line.difference !== null && line.difference !== 0);

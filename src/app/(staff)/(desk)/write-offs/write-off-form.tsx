@@ -56,7 +56,8 @@ export function WriteOffForm({ store, draft, setDraft, onAsked }: {
     const listKey = stockAdjustmentsKey(store.id);
     try {
       const made = await unwrap(api.POST("/stock-adjustments", { body: body.body, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
-      await putAnswer<StockAdjustment[]>(queryClient, key, listKey, list => list && [made, ...list.filter(one => one.id !== made.id)]);
+      // One listed already was read since it was made, and may be decided by now: it stays as read.
+      await putAnswer<StockAdjustment[]>(queryClient, key, listKey, list => list && (list.some(one => one.id === made.id) ? list : [made, ...list]));
       return made;
     }
     catch (error) {

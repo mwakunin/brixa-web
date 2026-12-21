@@ -1,10 +1,10 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 
-import type { CountDrafts, Take, TakeLine } from "@/lib/counts";
+import type { Take, TakeLine } from "@/lib/counts";
 
 import { Foot, HowItWorks, Pressed, showFirstProblem, Work } from "@/components/desk-panel";
 import { useWorking } from "@/components/facility-gate";
@@ -18,7 +18,7 @@ import { countKey, countsKey, stockAdjustmentsKey, useAllStockItems } from "@/ho
 import { api } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, putAnswer, waitingIn } from "@/lib/api/repeat-safe";
-import { countProblem, countsControlled, countsToKeep, draftsLeft, linesFound, uncounted } from "@/lib/counts";
+import { countProblem, countsControlled, countsToKeep, draftsLeft, linesFound, typingOn, uncounted } from "@/lib/counts";
 import { printedDate, printedSince } from "@/lib/dates";
 import { unitName, witnessRefused } from "@/lib/pharmacy";
 import { grouped, unitsCounted } from "@/lib/stores";
@@ -74,11 +74,9 @@ export function CountSheet({ take, counting }: { take: Take; counting: boolean }
     }
   });
 
-  // What was typed and is not kept yet. A press reads the latest, whatever was rendered when it began.
-  const [drafts, setDrafts] = useState<CountDrafts>(() => Object.fromEntries((sentBody<Keeping>(`count:${take.id}`)?.counts ?? []).map(one => [one.batchId, String(one.quantity)])));
-  const latest = useRef(drafts);
-  const left = useRef(new Set(Object.keys(drafts)));
-  const running = useRef<Promise<boolean> | null>(null);
+  // What was typed and is not kept yet, here or the last time the sheet was shown. A press reads the latest, whatever was rendered when it began.
+  const typing = typingOn(take.id);
+  const drafts = useSyncExternalStore(typing.watch, typing.drafts, typing.drafts);
   const [typed, setTyped] = useState("");
   // The lines still to count when that was pressed, kept as they are counted so none moves under the keyboard.
   const [only, setOnly] = useState<ReadonlySet<string> | null>(null);
@@ -102,32 +100,31 @@ export function CountSheet({ take, counting }: { take: Take; counting: boolean }
   const controlled = countsControlled(take.lines, items.data ?? []) || witnessAsked || finishing?.body.witnessId !== undefined;
   const finishes = !controlled || facility.roles.includes("pharmacist");
 
+  // Left unkept by a refusal said before the sheet was left: kept now, or the boxes would show it as though it were.
+  const keepLeft = useEffectEvent(() => {
+    if (counting && keep.state.kind === "ready" && typing.left.size > 0)
+      void save();
+  });
+
   useEffect(() => head.current?.focus(), []);
+  useEffect(() => keepLeft(), []);
   useEffect(() => {
     if (pointed > 0)
       showFirstProblem(work.current);
   }, [pointed]);
-
-  function changeDrafts(next: CountDrafts) {
-    latest.current = next;
-    setDrafts(next);
-  }
 
   /** The sheet as last read, by this press or since: never the one rendered when a press began. */
   const linesNow = () => queryClient.getQueryData<Take>(countKey(take.id))?.lines ?? take.lines;
 
   /** Keeps every count typed and left, one save at a time, until none is left. Whether all were kept. */
   function save(): Promise<boolean> {
-    running.current ??= keepAll().finally(() => {
-      running.current = null;
-    });
-    return running.current;
+    return typing.save(keepAll);
   }
 
   async function keepAll(): Promise<boolean> {
     let waiting = keeping;
     for (;;) {
-      const counts = countsToKeep(latest.current, left.current, linesNow());
+      const counts = countsToKeep(typing.drafts(), typing.left, linesNow());
       if (counts.length === 0 && !waiting)
         return true;
       const sent = waiting?.body.counts ?? counts;
@@ -135,20 +132,17 @@ export function CountSheet({ take, counting }: { take: Take; counting: boolean }
       const answer = await keep.press({ counts: sent });
       if (answer.kind !== "done")
         return false;
-      // Another box may be half typed: only what was sent is forgotten.
-      const ids = new Set(sent.map(one => one.batchId));
-      ids.forEach(batchId => left.current.delete(batchId));
-      changeDrafts(Object.fromEntries(Object.entries(latest.current).filter(([batchId]) => !ids.has(batchId))));
+      typing.kept(sent.map(one => one.batchId));
     }
   }
 
   function leave(batchId: string) {
-    if (latest.current[batchId] === undefined)
+    if (typing.drafts()[batchId] === undefined)
       return;
-    left.current.add(batchId);
+    typing.left.add(batchId);
     // Emptied, or typed again as it was kept: the box shows what is kept.
-    const { [batchId]: mine, ...others } = latest.current;
-    changeDrafts({ ...others, ...draftsLeft({ [batchId]: mine }, linesNow()) });
+    const { [batchId]: mine, ...others } = typing.drafts();
+    typing.change({ ...others, ...draftsLeft({ [batchId]: mine }, linesNow()) });
     void save();
   }
 
@@ -176,13 +170,13 @@ export function CountSheet({ take, counting }: { take: Take; counting: boolean }
     setAddFirst(adding);
     if (adding)
       return;
-    if (Object.values(latest.current).some(one => countProblem(one))) {
+    if (Object.values(typing.drafts()).some(one => countProblem(one))) {
       setTyped("");
       setOnly(null);
       setPointed(count => count + 1);
       return;
     }
-    Object.keys(latest.current).forEach(batchId => left.current.add(batchId));
+    Object.keys(typing.drafts()).forEach(batchId => typing.left.add(batchId));
     setKeepingLast(true);
     const kept = await save();
     flushSync(() => setKeepingLast(false));
@@ -246,8 +240,8 @@ export function CountSheet({ take, counting }: { take: Take; counting: boolean }
                           typed={drafts[line.batchId]}
                           held={finishing !== null || keepingLast || (keeping?.body.counts.some(one => one.batchId === line.batchId) ?? false)}
                           missing={asked && line.counted === null}
-                          onType={value => changeDrafts({ ...latest.current, [line.batchId]: value })}
-                          onEnter={() => void left.current.delete(line.batchId)}
+                          onType={value => typing.change({ ...typing.drafts(), [line.batchId]: value })}
+                          onEnter={() => void typing.left.delete(line.batchId)}
                           onLeave={() => leave(line.batchId)}
                           onNext={next}
                         />

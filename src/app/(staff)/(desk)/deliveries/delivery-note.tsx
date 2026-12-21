@@ -30,17 +30,18 @@ export function DeliveryNote({ id, receives }: { id: string; receives: boolean }
   const items = useAllStockItems();
   const [reversing, setReversing] = useState<NoteLine | null>(null);
 
+  // Said beside the note read before, too: a line just reversed may not show it yet.
+  const failed = note.error && (
+    <Alert variant="problem">
+      <AlertDescription>{words.noteFailed(failureText(note.error))}</AlertDescription>
+      <Button variant="link" className="self-start" onClick={() => void note.refetch()}>{en.errors.tryAgain}</Button>
+    </Alert>
+  );
+
   if (!note.data) {
     return (
       <section aria-label={words.theDelivery} className="flex min-w-0 flex-1 flex-col items-center justify-center gap-2 rounded-xl border border-border bg-card p-6 text-center">
-        {note.error
-          ? (
-              <Alert variant="problem">
-                <AlertDescription>{words.noteFailed(failureText(note.error))}</AlertDescription>
-                <Button variant="link" className="self-start" onClick={() => void note.refetch()}>{en.errors.tryAgain}</Button>
-              </Alert>
-            )
-          : <h1 role="status" className="text-title font-bold">{words.noteChecking}</h1>}
+        {failed ?? <h1 role="status" className="text-title font-bold">{words.noteChecking}</h1>}
       </section>
     );
   }
@@ -56,6 +57,7 @@ export function DeliveryNote({ id, receives }: { id: string; receives: boolean }
         <span className="text-lg text-secondary-foreground">{[shown.supplier ?? words.opening, printedDate(shown.receivedOn)].join(" · ")}</span>
       </div>
       <Work>
+        {failed}
         <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2 xl:grid-cols-3">
           {shown.supplierReference && <Fact label={words.reference}>{shown.supplierReference}</Fact>}
           <Fact label={words.receivedBy}>{shown.receivedByName}</Fact>

@@ -40,6 +40,8 @@ export function useRegister(drugCode: string, storeId: string, { from, to }: Day
       }
       return register;
     },
+    // Days shown a moment ago are read again too.
+    staleTime: 0,
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
