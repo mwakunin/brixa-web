@@ -99,6 +99,7 @@ export function AddControlled({ onAdded }: { onAdded: (drug: ControlledDrug) => 
                   }}
                 />
                 {drugs.isError && <p role="alert" className="text-sm font-semibold text-problem-foreground">{words.searchFailed(failureText(drugs.error))}</p>}
+                {current && drugs.isLoading && <p role="status" className="text-muted-foreground">{words.searching}</p>}
                 {current && drugs.data && found.length === 0 && <p className="text-secondary-foreground">{words.none}</p>}
                 {found.length > 0 && (
                   <ul aria-label={words.found} className="flex flex-col gap-1">

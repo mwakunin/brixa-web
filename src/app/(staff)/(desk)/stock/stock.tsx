@@ -74,7 +74,7 @@ export function StockDesk() {
             </Part>
           )
           : alerts.data && <AttentionList alerts={alerts.data} chosenId={chosenId} onChoose={setChosenId} />}
-        {(store.isPending || (stock.isPending && storeId !== undefined)) && !store.error && <p role="status" className="text-muted-foreground">{words.checking}</p>}
+        {(store.isPending || (storeId !== undefined && (stock.isPending || (typed.trim() === "" && alerts.isPending)))) && !store.error && <p role="status" className="text-muted-foreground">{words.checking}</p>}
         {[store.error, stock.error, alerts.error].filter(error => error !== null).slice(0, 1).map(error => (
           <Alert key="failed" variant="problem">
             <AlertDescription>{words.readFailed(failureText(error))}</AlertDescription>

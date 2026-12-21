@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import type { DeliveryDraft, Received, Store } from "@/lib/stores";
+import type { Received, Store } from "@/lib/stores";
 
 import { Foot, Work } from "@/components/desk-panel";
 import { useWorking } from "@/components/facility-gate";
@@ -10,6 +10,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Part, Row } from "@/components/work-list";
 import { useBusinessDate } from "@/hooks/use-business-date";
+import { useKeptDraft } from "@/hooks/use-kept-draft";
 import { sentBody } from "@/hooks/use-repeat-safe";
 import { useDeliveries, usePharmacyStore } from "@/hooks/use-stores";
 import { failureText } from "@/lib/api/refusal";
@@ -31,8 +32,8 @@ type Chosen = { kind: "new" } | { kind: "received"; received: Received } | { kin
  * on the right a new one to receive, or one received to read, and to reverse
  * a line of it typed wrong.
  *
- * The delivery being typed is kept here, so opening a note and coming back
- * loses nothing.
+ * The delivery being typed is kept, so opening a note or another desk and
+ * coming back loses nothing.
  */
 export function DeliveriesDesk() {
   const { facility } = useWorking();
@@ -42,10 +43,10 @@ export function DeliveriesDesk() {
   const notes = useDeliveries(store.data?.id);
   const [chosen, setChosen] = useState<Chosen>(receives ? { kind: "new" } : null);
   // As sent, while it waits for its answer or after it was refused, for the form to show again.
-  const [draft, setDraft] = useState<DeliveryDraft>(() => sentBody<Receiving>(RECEIVE)?.draft ?? emptyDelivery(today));
+  const { draft, change, clear } = useKeptDraft(RECEIVE, () => sentBody<Receiving>(RECEIVE)?.draft ?? emptyDelivery(today));
 
   function received(answer: Received) {
-    setDraft(emptyDelivery(today));
+    clear(emptyDelivery(today));
     setChosen({ kind: "received", received: answer });
   }
 
@@ -102,7 +103,7 @@ export function DeliveriesDesk() {
       {chosen === null || !store.data
         ? <Empty title={words.nothingChosen} help={words.nothingChosenHelp} />
         : chosen.kind === "new"
-          ? <DeliveryForm store={store.data} draft={draft} setDraft={setDraft} onReceived={received} />
+          ? <DeliveryForm store={store.data} draft={draft} setDraft={change} onReceived={received} />
           : chosen.kind === "received"
             ? (
                 <ReceivedPanel

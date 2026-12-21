@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import type { Take } from "@/lib/counts";
+import type { Take, TakeListed } from "@/lib/counts";
 import type { ItemListed } from "@/lib/stores";
 
 import { useRepeatSafe } from "@/hooks/use-repeat-safe";
@@ -115,7 +115,7 @@ export function useCounts(storeId: string | undefined) {
 /**
  * A count's sheet (`GET /stock-takes/{id}`), read again every half minute
  * while it is counted: blind until it is finished. Found finished or
- * cancelled by someone else, the store's counts and corrections are read
+ * cancelled by someone else, since it was read or listed, the store's counts and corrections are read
  * again too, for the next one to be started.
  */
 export function useCount(id: string | null) {
@@ -124,7 +124,9 @@ export function useCount(id: string | null) {
     queryKey: countKey(id ?? ""),
     queryFn: async () => {
       const take = await unwrap(api.GET("/stock-takes/{id}", { params: { path: { id: id! } } }));
-      if (take.status !== "counting" && queryClient.getQueryData<Take>(countKey(take.id))?.status === "counting") {
+      const known = queryClient.getQueryData<Take>(countKey(take.id));
+      const listed = queryClient.getQueryData<TakeListed[]>(countsKey(take.storeId))?.find(one => one.id === take.id);
+      if (take.status !== "counting" && [known?.status, listed?.status].includes("counting")) {
         void queryClient.invalidateQueries({ queryKey: countsKey(take.storeId) });
         void queryClient.invalidateQueries({ queryKey: stockAdjustmentsKey(take.storeId) });
       }

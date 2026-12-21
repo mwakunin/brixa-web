@@ -77,6 +77,8 @@ export function CountSheet({ take, counting }: { take: Take; counting: boolean }
   // What was typed and is not kept yet, here or the last time the sheet was shown. A press reads the latest, whatever was rendered when it began.
   const typing = typingOn(take.id);
   const drafts = useSyncExternalStore(typing.watch, typing.drafts, typing.drafts);
+  // Finishing waits for the last boxes to be kept, though the sheet was left and shown again: nothing typed, added or chosen meanwhile would go with it.
+  const keepingLast = useSyncExternalStore(typing.watch, typing.keepingLast, typing.keepingLast);
   const [typed, setTyped] = useState("");
   // The lines still to count when that was pressed, kept as they are counted so none moves under the keyboard.
   const [only, setOnly] = useState<ReadonlySet<string> | null>(null);
@@ -86,8 +88,6 @@ export function CountSheet({ take, counting }: { take: Take; counting: boolean }
   const [adding, setAdding] = useState(() => sentBody(addBatchAction(take.id)) !== null);
   // Finish was pressed with a batch still being added: the count would go without it.
   const [addFirst, setAddFirst] = useState(false);
-  // Finishing waits for the last boxes to be kept: nothing typed or chosen meanwhile would go with it.
-  const [keepingLast, setKeepingLast] = useState(false);
   const [cancelling, setCancelling] = useState(() => sentBody(`cancel-count:${take.id}`) !== null);
   const [witness, setWitness] = useState(() => sentBody<Finishing>(`finish-count:${take.id}`)?.witnessId ?? "");
   const [witnessAsked, setWitnessAsked] = useState(false);
@@ -177,9 +177,9 @@ export function CountSheet({ take, counting }: { take: Take; counting: boolean }
       return;
     }
     Object.keys(typing.drafts()).forEach(batchId => typing.left.add(batchId));
-    setKeepingLast(true);
+    typing.keepLast(true);
     const kept = await save();
-    flushSync(() => setKeepingLast(false));
+    flushSync(() => typing.keepLast(false));
     if (!kept)
       return;
     const toCount = uncounted(linesNow());

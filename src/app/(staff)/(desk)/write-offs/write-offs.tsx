@@ -4,7 +4,6 @@ import { Check } from "lucide-react";
 import { useState } from "react";
 
 import type { StockAdjustment } from "@/lib/counts";
-import type { WriteOffDraft } from "@/lib/write-offs";
 
 import { useWorking } from "@/components/facility-gate";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -12,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Part, Row } from "@/components/work-list";
 import { useBusinessDate } from "@/hooks/use-business-date";
+import { useKeptDraft } from "@/hooks/use-kept-draft";
 import { sentBody } from "@/hooks/use-repeat-safe";
 import { useCounts, usePharmacyStore, useStockAdjustments } from "@/hooks/use-stores";
 import { failureText } from "@/lib/api/refusal";
@@ -33,8 +33,8 @@ type Chosen = { kind: "new" } | { kind: "request"; request: StockAdjustment } | 
  * and on the right a new request, or one opened: to withdraw it while it
  * waits, or to print its disposal form once it is approved.
  *
- * The request being typed is kept here, so opening another and coming back
- * loses nothing.
+ * The request being typed is kept, so opening another, or another desk, and
+ * coming back loses nothing.
  */
 export function WriteOffsDesk() {
   const { facility } = useWorking();
@@ -46,7 +46,7 @@ export function WriteOffsDesk() {
   const counts = useCounts(storeId);
   const [chosen, setChosen] = useState<Chosen>(asks ? { kind: "new" } : null);
   // As sent, while it waits for its answer or after it was refused, for the form to show again.
-  const [draft, setDraft] = useState<WriteOffDraft>(() => sentBody<Asking>(ASK)?.draft ?? emptyWriteOff());
+  const { draft, change, clear } = useKeptDraft(ASK, () => sentBody<Asking>(ASK)?.draft ?? emptyWriteOff());
 
   if (store.data === null) {
     return (
@@ -62,7 +62,7 @@ export function WriteOffsDesk() {
   const open = (request: StockAdjustment) => setChosen({ kind: "request", request });
 
   function asked(made: StockAdjustment) {
-    setDraft(emptyWriteOff());
+    clear(emptyWriteOff());
     open(made);
   }
 
@@ -98,7 +98,7 @@ export function WriteOffsDesk() {
       {opened
         ? <WriteOffRequest key={opened.id} request={opened} />
         : chosen?.kind === "new" && store.data
-          ? <WriteOffForm store={store.data} draft={draft} setDraft={setDraft} onAsked={asked} />
+          ? <WriteOffForm store={store.data} draft={draft} setDraft={change} onAsked={asked} />
           : <Empty title={words.nothingChosen} help={words.nothingChosenHelp} />}
     </main>
   );

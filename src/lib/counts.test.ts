@@ -82,6 +82,17 @@ describe("what is typed on a sheet", () => {
     expect(changed).toHaveBeenCalledTimes(1);
   });
 
+  it("waits to finish, whichever showing of the sheet it was pressed on, until it is told otherwise", () => {
+    const typing = typingOn("t-5");
+    const changed = vi.fn();
+    typing.watch(changed);
+    typing.keepLast(true);
+    expect([typingOn("t-5").keepingLast(), typingOn("t-6").keepingLast()]).toEqual([true, false]);
+    typing.keepLast(false);
+    expect(typingOn("t-5").keepingLast()).toBe(false);
+    expect(changed).toHaveBeenCalledTimes(2);
+  });
+
   it("is saved by one run at a time, joined by a sheet shown again", async () => {
     let end: (kept: boolean) => void = () => {};
     const first = typingOn("t-4").save(() => new Promise((resolve) => {

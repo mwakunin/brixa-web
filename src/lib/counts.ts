@@ -83,6 +83,7 @@ export function draftsLeft(drafts: CountDrafts, lines: readonly Pick<TakeLine, "
 export class CountTyping {
   private typed: CountDrafts = {};
   private saving: Promise<boolean> | null = null;
+  private last = false;
   private readonly watchers = new Set<() => void>();
   /** The batches whose box was left: what is typed there is to be kept. */
   readonly left = new Set<string>();
@@ -94,8 +95,21 @@ export class CountTyping {
     return () => void this.watchers.delete(changed);
   };
 
+  /** Whether finishing the count waits for the last boxes to be kept, whichever showing of the sheet it was pressed on. */
+  readonly keepingLast = (): boolean => this.last;
+
   change(next: CountDrafts): void {
     this.typed = next;
+    this.tell();
+  }
+
+  /** Finish was pressed, and waits for the save; or it waits no longer. */
+  keepLast(waits: boolean): void {
+    this.last = waits;
+    this.tell();
+  }
+
+  private tell(): void {
     [...this.watchers].forEach(changed => changed());
   }
 

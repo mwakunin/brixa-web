@@ -6,6 +6,7 @@ import type { ItemsLoaded, OpeningLoaded, Sheet } from "@/lib/load-sheets";
 
 import { approvalsKey } from "@/hooks/use-approvals";
 import { controlledDrugsKey } from "@/hooks/use-controlled-drugs";
+import { priceListKey } from "@/hooks/use-desk";
 import { useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { alertsKey, deliveriesKey, stockItemsKey, stockKey } from "@/hooks/use-stores";
 import { api } from "@/lib/api/client";
@@ -57,7 +58,7 @@ export function useLoadItems() {
       }));
     }
     finally {
-      for (const queryKey of [checksKey, stockItemsKey, approvalsKey])
+      for (const queryKey of [checksKey, stockItemsKey, priceListKey, approvalsKey])
         void queryClient.invalidateQueries({ queryKey });
     }
   });

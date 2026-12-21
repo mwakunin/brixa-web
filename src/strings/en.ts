@@ -2599,6 +2599,7 @@ export const en = {
       find: "Which medicine?",
       findHint: "Type its name, and its strength to find it sooner.",
       found: "Medicines found",
+      searching: "Searching…",
       none: "No medicine by that name.",
       searchFailed: (why: string) => `The search did not work: ${why}`,
       already: "Controlled already",

@@ -2359,8 +2359,8 @@ const approvalsFlow: Flow = {
     let storeId = "";
     let batchId = "";
     let itemName = "";
-    /** What the flow took off the shelf and has not put back, for the end. */
-    let owed = 0;
+    /** What the shelf held of the batch before the flow, for the end to put back. */
+    let held = 0;
     let priced: { id: string; name: string; cashPriceCents: number }[] = [];
     const priceRequests: string[] = [];
     const NOTE = `Flows: approvals ${RUN}`;
@@ -2575,7 +2575,7 @@ const approvalsFlow: Flow = {
       const item = items.find(one => one.name.startsWith("Paracetamol 500"))!;
       itemName = item.name;
       batchId = item.batches[0].batchId;
-      const held = item.batches[0].onHand;
+      held = item.batches[0].onHand;
       const off = await askStock("damaged", -2);
       await page.reload();
       await page.getByRole("button", { name: /^Stock \d+$/ }).click();
@@ -2590,7 +2590,6 @@ const approvalsFlow: Flow = {
       expect("on the shelf while it waits", await onShelf(), held);
       await page.getByRole("button", { name: "Approve the stock change" }).click();
       await page.getByRole("status").filter({ hasText: "Stock written off: approved" }).waitFor();
-      owed = 2;
       expect("on the shelf once approved", await onShelf(), held - 2);
       await askStock("found", 2);
       await page.reload();
@@ -2598,7 +2597,6 @@ const approvalsFlow: Flow = {
       await page.getByRole("cell", { name: "2 tablets back on" }).waitFor();
       await page.getByRole("button", { name: "Approve the stock change" }).click();
       await page.getByRole("status").filter({ hasText: "Stock put back: approved" }).waitFor();
-      owed = 0;
       expect("on the shelf, as before", await onShelf(), held);
     });
 
@@ -2745,8 +2743,10 @@ const approvalsFlow: Flow = {
         const { adjustments } = await ok("reading the stock requests", keeper.get(`${API_URL}/stock-adjustments?status=pending`, { headers: as() })) as { adjustments: { id: string; reason: string | null }[] };
         for (const one of adjustments.filter(each => each.reason === NOTE))
           await ok("withdrawing a stock request still waiting", keeper.post(`${API_URL}/stock-adjustments/${one.id}/withdraw`, { headers: as() }));
-        if (owed > 0) {
-          const back = await askStock("found", owed);
+        // By the shelf itself: a step may have failed after its approval went through.
+        const short = held - await onShelf();
+        if (batchId !== "" && short > 0) {
+          const back = await askStock("found", short);
           await ok("putting back what was taken off", finance.post(`${API_URL}/stock-adjustments/${back.id}/approve`, { headers: as() }));
         }
       }
@@ -8065,6 +8065,15 @@ const storesFlow: Flow = {
       await fillLine(inDays(-1));
     });
 
+    await step("a delivery half typed is as it was left after another desk was opened", async () => {
+      const header = page.locator("header");
+      await header.getByRole("link", { name: "Stock" }).click();
+      await page.waitForURL("**/stock");
+      await header.getByRole("link", { name: "Deliveries" }).click();
+      await page.waitForURL("**/deliveries");
+      expect("the supplier, the batch and its cost", [await delivery().getByLabel("Supplier").inputValue(), await delivery().getByLabel("Batch", { exact: true }).inputValue(), await delivery().getByLabel("Cost of the line").inputValue()], [supplier, batch, "1,500.50"]);
+    });
+
     await step("a batch with 60 days left is told before it is received; a lost answer is tried again under one key, and it is received once", async () => {
       await delivery().getByLabel("Expires", { exact: true }).fill(inDays(60));
       await delivery().getByText("expires in 60 days.").waitFor();
@@ -8118,6 +8127,12 @@ const storesFlow: Flow = {
       await page.getByRole("button", { name: "New delivery" }).click();
       expect("the supplier", await delivery().getByLabel("Supplier").inputValue(), "");
       expect("the lines", await delivery().getByRole("group", { name: /^Line \d/ }).count(), 1);
+      // The one received is not kept: another desk opened, and back, it is still empty.
+      await page.locator("header").getByRole("link", { name: "Stock" }).click();
+      await page.waitForURL("**/stock");
+      await page.locator("header").getByRole("link", { name: "Deliveries" }).click();
+      await page.waitForURL("**/deliveries");
+      expect("the supplier, back from another desk", await delivery().getByLabel("Supplier").inputValue(), "");
     });
 
     await step("the pharmacy technician reads the level, and has no field to change it", async () => {
@@ -8376,9 +8391,18 @@ const countsFlow: Flow = {
       await finish().click();
       await page.waitForTimeout(300);
       const heldMeanwhile = !await boxOf(other.batches[0].batchNumber).isEditable();
+      // Left for another count and come back to, it waits still: a batch added meanwhile would be left out of it too.
+      const finishingOne = await count().getByRole("heading", { level: 1 }).innerText();
+      const opens = list().getByRole("button", { name: /^Open STK-/ });
+      await opens.nth(1).click();
+      await count().getByRole("heading", { level: 1, name: finishingOne }).waitFor({ state: "detached" });
+      await opens.first().click();
+      await count().getByRole("heading", { level: 1, name: finishingOne }).waitFor();
+      const heldShownAgain = [!await boxOf(other.batches[0].batchNumber).isEditable(), await count().getByRole("button", { name: "A batch on the shelf that is not here" }).isDisabled()];
       drop();
       await alert(page, "No answer: the connection dropped").waitFor();
       expect("another box, while finishing waits for a save", heldMeanwhile, true);
+      expect("the same box and adding a batch, left and come back to", heldShownAgain, [true, true]);
       expect("another box, once finishing stopped", await boxOf(other.batches[0].batchNumber).isEditable(), true);
       await page.unroute("**/stock-takes/*/counts");
       await count().getByRole("button", { name: "Try again" }).click();
@@ -8607,6 +8631,12 @@ const writeOffsFlow: Flow = {
     await step("a lost answer is tried again under one key, and it is asked for once; nothing on the shelf moves", async () => {
       await request().getByLabel(/^How many/).fill("2");
       await note().fill(`${NOTE} dropped`);
+      // Another desk opened, and back: it is as it was left.
+      await page.locator("header").getByRole("link", { name: "Stock" }).click();
+      await page.waitForURL("**/stock");
+      await page.locator("header").getByRole("link", { name: "Write-offs" }).click();
+      await page.waitForURL("**/write-offs");
+      expect("what was typed, back from another desk", [await request().getByLabel(/^How many/).inputValue(), await note().inputValue()], ["2", `${NOTE} dropped`]);
       const keys: (string | undefined)[] = [];
       await page.route("**/stock-adjustments", async (route) => {
         if (route.request().method() !== "POST") {
