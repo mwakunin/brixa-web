@@ -2329,7 +2329,7 @@ const cashierFlow: Flow = {
 
 const approvalsFlow: Flow = {
   name: "approvals",
-  about: "finance sees what waits, by type: approves a refund through a lost answer under one key, a payment's reversal, which reverses it, and a waiver, which comes off the bill, and rejects another with its reason kept while a third is looked at; looks back 31 days; the administrator looks first at a locked record opened and reviews it with a note",
+  about: "finance sees what waits, by type: approves a refund through a lost answer under one key, a payment's reversal, which reverses it, and a waiver, which comes off the bill, and rejects another with its reason kept while a third is looked at; approves stock written off and put back, which moves the shelf, and new prices, once what they change is read, and rejects others; looks back 31 days; the administrator looks first at a locked record opened and reviews it with a note",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -2354,6 +2354,16 @@ const approvalsFlow: Flow = {
     let lockedId = "";
     let lockedVisitId = "";
     const waivers: { id: string; amountCents: number; reason: string }[] = [];
+    let keeper: APIRequestContext | null = null;
+    let admin: APIRequestContext | null = null;
+    let storeId = "";
+    let batchId = "";
+    let itemName = "";
+    /** What the flow took off the shelf and has not put back, for the end. */
+    let owed = 0;
+    let priced: { id: string; name: string; cashPriceCents: number }[] = [];
+    const priceRequests: string[] = [];
+    const NOTE = `Flows: approvals ${RUN}`;
     const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
     const ok = async (what: string, sent: Promise<APIResponse>, status = 200) => {
       const answered = await sent;
@@ -2440,7 +2450,7 @@ const approvalsFlow: Flow = {
       const filters = await page.getByRole("group", { name: "Show" }).getByRole("button").allInnerTexts();
       // Only the types with something waiting are offered, of those finance decides: other runs may leave credit notes and the like.
       const offered = filters.map(text => text.replace(/\s*\d+$/, ""));
-      const financeDecides = ["All", "Waivers", "Credit notes", "Write-offs", "Undoing", "Refunds", "Reversals"];
+      const financeDecides = ["All", "Waivers", "Credit notes", "Write-offs", "Undoing", "Refunds", "Reversals", "Prices", "Stock"];
       expect("the filters, of the types waiting that finance decides", [offered.every(name => financeDecides.includes(name)), ["All", "Waivers", "Refunds", "Reversals"].every(name => offered.includes(name))], [true, true]);
       expect("no filter offered for a type with nothing waiting", filters.filter(text => /\s0$/.test(text.trim())), []);
     });
@@ -2539,8 +2549,109 @@ const approvalsFlow: Flow = {
       expect("why it was rejected", await fact("Rejected because"), "Talk to me first: Flows: come and see me");
     });
 
+    const onShelf = async () => ((await ok("reading the shelf", keeper!.get(`${API_URL}/stores/${storeId}/stock`, { headers: as() }))) as { items: { batches: { batchId: string; onHand: number }[] }[] }).items.flatMap(one => one.batches).find(one => one.batchId === batchId)?.onHand ?? 0;
+    const askStock = async (kind: "damaged" | "found", quantity: number) => (await ok("asking for a stock change", keeper!.post(`${API_URL}/stock-adjustments`, { headers: as(), data: { storeId, kind, reason: NOTE, lines: [{ batchId, quantity }] } }), 201)) as { id: string; valueCents: number; requestedByName: string };
+    const askPrices = async (reason: string, lines: { billableItemId: string; unitPriceCents: number }[]) => {
+      const effectiveFrom = await page.evaluate(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi" }).format(new Date(Date.now() + 86_400_000)));
+      const { id } = await ok("asking for new prices", admin!.post(`${API_URL}/price-changes`, { headers: as(), data: { effectiveFrom, reason, lines } }), 201) as { id: string };
+      priceRequests.push(id);
+      return id;
+    };
+    const kes = (cents: number) => `KES ${(cents / 100).toLocaleString("en-GB", { maximumFractionDigits: 2, minimumFractionDigits: cents % 100 === 0 ? 0 : 2 })}`;
+    const cells = async () => (await page.getByRole("region", { name: "The request" }).locator("tbody tr").all().then(rows => Promise.all(rows.map(async one => one.locator("td:visible").allInnerTexts())))).map(texts => texts.map(text => text.replace(/\s+/g, " ")));
+
+    await step("the administrator asks for new prices", async () => {
+      admin = await elsewhereAs("admin");
+      const { items } = await ok("reading the price list", admin.get(`${API_URL}/billable-items`, { headers: as() })) as { items: { id: string; name: string; isActive: boolean; cashPriceCents: number | null }[] };
+      priced = items.filter(one => one.isActive && one.cashPriceCents !== null).slice(0, 2) as typeof priced;
+      await askPrices(`${NOTE} dearer`, priced.map(one => ({ billableItemId: one.id, unitPriceCents: one.cashPriceCents + 10_000 })));
+    });
+
+    await step("stock written off, filtered to, is approved once its batch is shown, and the shelf changes; put back, it is as it was", async () => {
+      keeper = await elsewhereAs("stores");
+      const { stores } = await ok("reading the stores", keeper.get(`${API_URL}/stores`, { headers: as() })) as { stores: { id: string; kind: string; isActive: boolean }[] };
+      storeId = stores.find(one => one.kind === "pharmacy" && one.isActive)!.id;
+      const { items } = await ok("reading the shelf", keeper.get(`${API_URL}/stores/${storeId}/stock`, { headers: as() })) as { items: { name: string; batches: { batchId: string; onHand: number }[] }[] };
+      const item = items.find(one => one.name.startsWith("Paracetamol 500"))!;
+      itemName = item.name;
+      batchId = item.batches[0].batchId;
+      const held = item.batches[0].onHand;
+      const off = await askStock("damaged", -2);
+      await page.reload();
+      await page.getByRole("button", { name: /^Stock \d+$/ }).click();
+      expect("only stock listed", (await list().getByRole("list").first().getByRole("button").allInnerTexts()).every(text => text.startsWith("Stock")), true);
+      const asked = list().getByRole("list").first().getByRole("button").filter({ hasText: NOTE });
+      await asked.filter({ hasText: "Stock written off" }).click();
+      expect("the address", new URL(page.url()).search, `?request=${off.id}`);
+      await heading(page).filter({ hasText: `Stock written off: ${kes(Math.abs(off.valueCents))}` }).waitFor();
+      await page.getByRole("cell", { name: "2 tablets off" }).waitFor();
+      expect("the batch it moves", (await cells()).map(row => row[0].startsWith(itemName)), [true]);
+      expect("what it shows", [(await fact("Asked by")).replace(/\d\d:\d\d/, "HH:MM"), await fact("Why")], [`${off.requestedByName}, at HH:MM`, `Damaged: ${NOTE}`]);
+      expect("on the shelf while it waits", await onShelf(), held);
+      await page.getByRole("button", { name: "Approve the stock change" }).click();
+      await page.getByRole("status").filter({ hasText: "Stock written off: approved" }).waitFor();
+      owed = 2;
+      expect("on the shelf once approved", await onShelf(), held - 2);
+      await askStock("found", 2);
+      await page.reload();
+      await asked.filter({ hasText: "Stock put back" }).click();
+      await page.getByRole("cell", { name: "2 tablets back on" }).waitFor();
+      await page.getByRole("button", { name: "Approve the stock change" }).click();
+      await page.getByRole("status").filter({ hasText: "Stock put back: approved" }).waitFor();
+      owed = 0;
+      expect("on the shelf, as before", await onShelf(), held);
+    });
+
+    await step("new prices are not approved while what they change cannot be read, nor once their day has passed; each shows beside today's, and is rejected", async () => {
+      const id = priceRequests[0];
+      const call = (url: URL) => url.href.startsWith(`${API_URL}/price-changes`);
+      await page.route(call, route => route.abort("connectionreset"));
+      await page.evaluate(asked => window.history.replaceState(null, "", `?request=${asked}`), id);
+      await page.reload();
+      const failed = page.getByRole("alert").filter({ hasText: "What it changes could not be read" });
+      await failed.waitFor();
+      const approve = page.getByRole("button", { name: "Approve the new prices" });
+      expect("Approve held while they are not read", await approve.isDisabled(), true);
+      await page.unroute(call);
+      // Asked for a day which has passed since, as this browser is told: the API takes no such request.
+      await page.route(call, async (route) => {
+        const answered = await route.fetch();
+        const body = await answered.json() as { changes: { effectiveFrom: string }[] };
+        for (const change of body.changes)
+          change.effectiveFrom = "2026-11-30";
+        await route.fulfill({ response: answered, json: body });
+      });
+      await failed.getByRole("button", { name: "Try again" }).click();
+      await page.getByText("Its day has passed").waitFor();
+      expect("from when", await fact("Charged from"), "30 November");
+      await page.unroute(call);
+      await page.reload();
+      await page.getByRole("columnheader", { name: "Now" }).waitFor();
+      await page.getByRole("cell", { name: kes(priced[0].cashPriceCents), exact: true }).first().waitFor();
+      expect("a day still to come", await page.getByText("Its day has passed").count(), 0);
+      expect("each price, now and new", (await cells()).sort(), priced.map(one => [one.name, kes(one.cashPriceCents), kes(one.cashPriceCents + 10_000)]).sort());
+      await page.getByRole("button", { name: "Wrong amount or item" }).click();
+      await page.getByRole("button", { name: "Reject, with a reason" }).click();
+      await page.getByRole("status").filter({ hasText: "New prices: rejected" }).waitFor();
+      const { changes } = await ok("reading the price changes", admin!.get(`${API_URL}/price-changes`, { headers: as() })) as { changes: { id: string; status: string; rejectionReason: string | null }[] };
+      expect("rejected, with why", changes.filter(one => one.id === id).map(one => [one.status, one.rejectionReason]), [["rejected", "wrong_amount_or_item"]]);
+    });
+
+    await step("new prices approved are charged from their day", async () => {
+      // Asked for at today's price, so the price list stays as it was.
+      const id = await askPrices(`${NOTE} yearly review`, [{ billableItemId: priced[0].id, unitPriceCents: priced[0].cashPriceCents }]);
+      await page.reload();
+      await list().getByRole("list").first().getByRole("button").filter({ hasText: "Cash prices" }).filter({ hasText: `${NOTE} yearly review` }).click();
+      expect("the address", new URL(page.url()).search, `?request=${id}`);
+      await page.getByRole("button", { name: "Approve the new prices" }).click();
+      await page.getByRole("status").filter({ hasText: "New prices: approved" }).waitFor();
+      expect("today's price beside it, once decided", await page.getByRole("columnheader", { name: "Now" }).count(), 0);
+      const { changes } = await ok("reading the price changes", admin!.get(`${API_URL}/price-changes`, { headers: as() })) as { changes: { id: string; status: string }[] };
+      expect("approved", changes.find(one => one.id === id)?.status, "approved");
+    });
+
     await step("finance looks back 31 days", async () => {
-      await page.getByRole("button", { name: /^All \d+$/ }).click();
+      await row(name, "KES 50").click();
       await page.getByRole("button", { name: "Show the last 31 days" }).click();
       await list().getByRole("heading", { name: /^Decided, the last 31 days/ }).waitFor();
       expect("the way to look further back, gone", await page.getByRole("button", { name: "Show the last 31 days" }).count(), 0);
@@ -2620,6 +2731,19 @@ const approvalsFlow: Flow = {
         const withdrawn = await cashier.post(`${API_URL}/payment-reversals/${reversalId}/withdraw`, { headers: as() });
         expect("withdrawing a reversal still waiting", [200, 409].includes(withdrawn.status()), true);
       }
+      for (const id of priceRequests)
+        expect("withdrawing new prices still waiting", [200, 409].includes((await admin!.post(`${API_URL}/price-changes/${id}/withdraw`, { headers: as() })).status()), true);
+      if (keeper && storeId) {
+        const { adjustments } = await ok("reading the stock requests", keeper.get(`${API_URL}/stock-adjustments?status=pending`, { headers: as() })) as { adjustments: { id: string; reason: string | null }[] };
+        for (const one of adjustments.filter(each => each.reason === NOTE))
+          await ok("withdrawing a stock request still waiting", keeper.post(`${API_URL}/stock-adjustments/${one.id}/withdraw`, { headers: as() }));
+        if (owed > 0) {
+          const back = await askStock("found", owed);
+          await ok("putting back what was taken off", finance.post(`${API_URL}/stock-adjustments/${back.id}/approve`, { headers: as() }));
+        }
+      }
+      await admin?.dispose();
+      await keeper?.dispose();
       await finance.dispose();
       if (lockedId) {
         const admin = await elsewhereAs("admin");

@@ -15,12 +15,11 @@ import { useBusinessDate } from "@/hooks/use-business-date";
 import { failureText } from "@/lib/api/refusal";
 import { decidedList, isShown, offeredFilters, typeFilters, waitingQueue } from "@/lib/approvals";
 import { addDays, printedSince } from "@/lib/dates";
-import { formatKes } from "@/lib/money";
 import { idParam } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
-import { ApprovalPanel, requestFor } from "./approval-panel";
+import { ApprovalPanel, requestAmount, requestFor, requestName } from "./approval-panel";
 
 const words = en.approvals;
 
@@ -177,13 +176,13 @@ function Queue({ queue, chosenId, locked, onChoose }: {
                         approval={approval}
                         pressed={approval.id === chosenId}
                         onClick={() => onChoose(approval.id)}
-                        label={isLocked ? words.lockedOpened : words.types[approval.type as ShownType]}
+                        label={isLocked ? words.lockedOpened : requestName(approval)}
                         line={approval.type === "break_glass"
                           ? words.rowOpened(approval.requestedByName ?? "", printedSince(new Date(approval.requestedAt), today))
-                          : words.rowAsked(approval.reference ?? "", approval.requestedByName ?? "", printedSince(new Date(approval.requestedAt), today))}
+                          : words.rowAsked((approval.type === "price_change" || approval.type === "stock_adjustment" ? approval.reason : approval.reference) ?? "", approval.requestedByName ?? "", printedSince(new Date(approval.requestedAt), today))}
                         end={approval.type === "break_glass"
                           ? <Badge kind={isLocked ? "now" : "desk"}>{isLocked ? words.lookNow : words.toReview}</Badge>
-                          : approval.amountCents !== null && formatKes(approval.amountCents)}
+                          : requestAmount(approval)}
                         urgent={isLocked}
                       />
                     </li>
@@ -224,7 +223,7 @@ function Decided({ decided, month, chosenId, onChoose, onEarlier }: {
                       approval={approval}
                       pressed={approval.id === chosenId}
                       onClick={() => onChoose(approval.id)}
-                      label={words.types[approval.type as ShownType]}
+                      label={requestName(approval)}
                       line={(
                         <>
                           <Badge kind="desk">
@@ -234,7 +233,7 @@ function Decided({ decided, month, chosenId, onChoose, onEarlier }: {
                           {by}
                         </>
                       )}
-                      end={approval.amountCents !== null && formatKes(approval.amountCents)}
+                      end={requestAmount(approval)}
                     />
                   </li>
                 );

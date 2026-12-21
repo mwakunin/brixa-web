@@ -7,6 +7,7 @@ import type { StockAdjustment } from "@/lib/counts";
 
 import { Foot, Work } from "@/components/desk-panel";
 import { useWorking } from "@/components/facility-gate";
+import { StockLines } from "@/components/stock-lines";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { WriteProblem } from "@/components/write-problem";
@@ -16,10 +17,9 @@ import { stockAdjustmentsKey } from "@/hooks/use-stores";
 import { api } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, putAnswer } from "@/lib/api/repeat-safe";
-import { printedDate, printedSince } from "@/lib/dates";
+import { printedSince } from "@/lib/dates";
 import { documentFailureText, documentTab, openDocument } from "@/lib/documents";
 import { formatKes } from "@/lib/money";
-import { unitsCounted } from "@/lib/stores";
 import { mayPrintDisposal, mayWriteOff } from "@/lib/write-offs";
 import { en } from "@/strings/en";
 
@@ -63,32 +63,7 @@ export function WriteOffRequest({ request }: { request: StockAdjustment }) {
           <Fact label={request.valueCents > 0 ? words.valueOn : words.valueOff}>{formatKes(Math.abs(request.valueCents))}</Fact>
           {request.reason !== null && <Fact label={words.noteLabel}>{request.reason}</Fact>}
         </dl>
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse">
-            <caption className="sr-only">{words.batches(request.lines.length)}</caption>
-            <thead>
-              <tr className="border-b border-border text-sm text-muted-foreground">
-                <th scope="col" className="py-2 pr-3 text-left font-semibold">{words.itemAndBatch}</th>
-                <th scope="col" className="py-2 pr-3 text-left font-semibold">{words.expires}</th>
-                <th scope="col" className="py-2 pr-3 text-right font-semibold">{words.change}</th>
-                <th scope="col" className="py-2 text-right font-semibold">{words.value}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {request.lines.map(line => (
-                <tr key={line.batchId} className="border-b border-secondary align-middle">
-                  <td className="py-2.5 pr-3">
-                    <span className="font-semibold">{line.name}</span>
-                    <span className="block text-sm text-muted-foreground">{en.counts.batch(line.batchNumber)}</span>
-                  </td>
-                  <td className="py-2.5 pr-3">{line.expiresOn === null ? en.stock.noExpiry : printedDate(line.expiresOn)}</td>
-                  <td className="py-2.5 pr-3 text-right">{(line.quantity < 0 ? words.goesOff : words.goesOn)(unitsCounted(Math.abs(line.quantity), line.baseUnit))}</td>
-                  <td className="py-2.5 text-right">{formatKes(Math.abs(line.valueCents))}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <StockLines lines={request.lines} />
       </Work>
       {request.status === "pending" && mine && mayWriteOff(facility.roles) && <Withdraw request={request} onWithdrawn={() => head.current?.focus()} />}
       {prints && <PrintForm documentId={request.disposalFormId!} />}
