@@ -9,8 +9,8 @@ import { showFirstProblem } from "@/components/desk-panel";
 import { TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { WriteProblem } from "@/components/write-problem";
-import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
-import { countKey, useItemBatches, useStockItems } from "@/hooks/use-stores";
+import { sentBody, useOnceDone, useRepeatSafe } from "@/hooks/use-repeat-safe";
+import { countKey, useAllStockItems, useItemBatches } from "@/hooks/use-stores";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, putAnswer, waitingIn } from "@/lib/api/repeat-safe";
@@ -22,6 +22,9 @@ import { en } from "@/strings/en";
 
 const words = en.counts.add;
 
+/** What adding a batch to a count's sheet is sent under. */
+export const addBatchAction = (takeId: string) => `add-batch:${takeId}`;
+
 interface Adding { stockItemId: string; batchId: string; quantity: number }
 
 /**
@@ -32,7 +35,7 @@ interface Adding { stockItemId: string; batchId: string; quantity: number }
 export function AddBatch({ take, onClose }: { take: Take; onClose: () => void }) {
   const id = useId();
   const queryClient = useQueryClient();
-  const action = `add-batch:${take.id}`;
+  const action = addBatchAction(take.id);
   const box = useRef<HTMLFieldSetElement>(null);
   const first = useRef<HTMLSelectElement>(null);
   const [draft, setDraft] = useState(() => {
@@ -41,7 +44,9 @@ export function AddBatch({ take, onClose }: { take: Take; onClose: () => void })
   });
   const [problems, setProblems] = useState<{ item?: true; batch?: true; quantity?: true }>({});
   const [pointed, setPointed] = useState(0);
-  const items = useStockItems();
+  // Retired ones too: one may still be found on the shelf.
+  const items = useAllStockItems();
+  const byName = items.data && [...items.data].sort((a, b) => a.name.localeCompare(b.name));
   const batches = useItemBatches(draft.stockItemId);
   const item = items.data?.find(one => one.id === draft.stockItemId);
   const add = useRepeatSafe<Adding, Take>(action, async ({ key, body }, signal) => {
@@ -55,6 +60,7 @@ export function AddBatch({ take, onClose }: { take: Take; onClose: () => void })
     return kept;
   });
   const { state } = add;
+  useOnceDone(state, onClose);
   const waiting = waitingIn(state);
   const held = waiting !== null;
   const offered = batches.data?.filter(batch => batch.batchId === waiting?.body.batchId || !take.lines.some(line => line.batchId === batch.batchId)) ?? [];
@@ -65,7 +71,7 @@ export function AddBatch({ take, onClose }: { take: Take; onClose: () => void })
       showFirstProblem(box.current);
   }, [pointed]);
 
-  async function press() {
+  function press() {
     let body = waiting?.body;
     if (!body) {
       const quantity = countTyped(draft.quantity);
@@ -77,9 +83,7 @@ export function AddBatch({ take, onClose }: { take: Take; onClose: () => void })
       }
       body = { stockItemId: draft.stockItemId, batchId: draft.batchId, quantity };
     }
-    const answer = await add.press(body);
-    if (answer.kind === "done")
-      onClose();
+    void add.press(body);
   }
 
   const field = "h-12 min-w-0 rounded-lg border border-input bg-card px-3 text-base text-foreground disabled:bg-muted";
@@ -103,7 +107,7 @@ export function AddBatch({ take, onClose }: { take: Take; onClose: () => void })
           className={cn(field, problems.item && "border-2 border-problem-foreground")}
         >
           <option value="">{items.data ? words.chooseItem : words.itemsReading}</option>
-          {items.data?.map(one => <option key={one.id} value={one.id}>{`${one.name} (${one.code})`}</option>)}
+          {byName?.map(one => <option key={one.id} value={one.id}>{`${one.name} (${one.code})`}</option>)}
         </select>
         {problems.item && <p id={`${id}-item-problem`} data-problem className="text-sm font-semibold text-problem-foreground">{words.itemProblem}</p>}
       </div>
@@ -154,7 +158,7 @@ export function AddBatch({ take, onClose }: { take: Take; onClose: () => void })
       )}
       <WriteProblem state={state} />
       <div className="flex flex-wrap gap-3">
-        <Button variant="quiet" disabled={state.kind === "sending"} onClick={() => void press()}>
+        <Button variant="quiet" disabled={state.kind === "sending"} onClick={press}>
           {state.kind === "sending" ? words.adding : state.kind === "no_answer" ? en.counts.tryAgain : words.do}
         </Button>
         {!held && <Button variant="link" onClick={onClose}>{words.close}</Button>}

@@ -2335,6 +2335,7 @@ export const en = {
     finish: "Finish the count",
     finishing: "Finishing…",
     finishLeft: (lines: number) => (lines === 1 ? "1 line is not counted yet. Type 0 if there is none of it." : `${lines} lines are not counted yet. Type 0 where there is none.`),
+    addFirst: "The batch you are adding is not on the sheet yet. Add it or leave it first.",
     finishHelp: "The differences go to Approvals. Nothing on the shelf changes until they are approved.",
     pharmacistFinishes: "A controlled drug is on this sheet, so a pharmacist finishes the count, before a witness.",
     witness: "Witnessed by",

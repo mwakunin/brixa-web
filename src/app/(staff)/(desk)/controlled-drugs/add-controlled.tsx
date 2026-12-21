@@ -16,7 +16,7 @@ import { WriteProblem } from "@/components/write-problem";
 import { useDrugs } from "@/hooks/use-consultation";
 import { controlledDrugsKey } from "@/hooks/use-controlled-drugs";
 import { useDebounced } from "@/hooks/use-debounced";
-import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
+import { sentBody, useOnceDone, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { stockItemsKey } from "@/hooks/use-stores";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
@@ -56,20 +56,19 @@ export function AddControlled({ onAdded }: { onAdded: (drug: ControlledDrug) => 
     }
   });
   const { state } = add;
+  useOnceDone(state, onAdded);
   const waiting = waitingIn(state);
   const chosen = waiting?.body.drug ?? picked;
   const current = searchedNow(find, typed);
   const found = current ? drugs.data ?? [] : [];
 
-  async function press() {
+  function press() {
     if (!chosen) {
       flushSync(() => setProblem(true));
       showFirstProblem(work.current);
       return;
     }
-    const answer = await add.press({ drug: chosen });
-    if (answer.kind === "done")
-      onAdded(answer.result);
+    void add.press({ drug: chosen });
   }
 
   return (
@@ -138,7 +137,7 @@ export function AddControlled({ onAdded }: { onAdded: (drug: ControlledDrug) => 
       <Foot>
         <WriteProblem state={state} />
         <div className="flex flex-wrap gap-3">
-          <Button className="flex-[1_1_300px]" disabled={state.kind === "sending"} onClick={() => void press()}>
+          <Button className="flex-[1_1_300px]" disabled={state.kind === "sending"} onClick={press}>
             {state.kind === "sending" ? words.sending : state.kind === "no_answer" ? words.tryAgain : words.press}
           </Button>
         </div>

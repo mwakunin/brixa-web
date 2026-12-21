@@ -8345,6 +8345,15 @@ const countsFlow: Flow = {
       await count().getByText("Choose the batch.").waitFor();
       await choice.selectOption(other.batches[0].batchId);
       await count().getByLabel(/^How many/).fill("7");
+      // Every other line counted: finished now, the count would go without the batch still being added.
+      for (const [index, batch] of batches.entries()) {
+        await boxOf(batch.batchNumber).fill(String(batch.onHand));
+        await boxOf(batch.batchNumber).press("Enter");
+        await saved(index, batch.onHand);
+      }
+      await finish().click();
+      await count().getByRole("alert").filter({ hasText: "is not on the sheet yet" }).waitFor();
+      expect("the count, with a batch still being added", (await latest()).status, "counting");
       await count().getByRole("button", { name: "Add it to the sheet" }).click();
       await until("the batch on the sheet", async () => (await boxOf(other.batches[0].batchNumber).inputValue()) === "7");
       expect("kept", (await latest()).lines.find(line => line.batchId === other.batches[0].batchId)?.counted, 7);
@@ -8357,7 +8366,7 @@ const countsFlow: Flow = {
         await dropped;
         await route.abort("connectionreset");
       });
-      await boxOf(batches[0].batchNumber).fill(String(batches[0].onHand));
+      await boxOf(batches[0].batchNumber).fill(String(batches[0].onHand + 1));
       await finish().click();
       await page.waitForTimeout(300);
       const heldMeanwhile = !await boxOf(other.batches[0].batchNumber).isEditable();
@@ -8367,7 +8376,7 @@ const countsFlow: Flow = {
       expect("another box, once finishing stopped", await boxOf(other.batches[0].batchNumber).isEditable(), true);
       await page.unroute("**/stock-takes/*/counts");
       await count().getByRole("button", { name: "Try again" }).click();
-      await saved(0, batches[0].onHand);
+      await saved(0, batches[0].onHand + 1);
       await count().getByRole("button", { name: "Stop and cancel it" }).click();
       await count().getByRole("button", { name: "Cancel the count" }).click();
       await count().getByText("Say why, in a few words.").waitFor();
@@ -8876,6 +8885,32 @@ const controlledFlow: Flow = {
       await clear();
     });
 
+    await step("left for another desk while the count starts, that desk stays, and the count is started", async () => {
+      let answer = () => {};
+      const answered = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      const call = (url: URL) => url.pathname === "/stock-takes" && url.origin === API_URL;
+      await page.goto(`${APP_URL}/controlled-drugs`);
+      await list().getByRole("button", { name: `Open ${nameOf(morphine)}` }).click();
+      await page.route(call, async (route) => {
+        if (route.request().method() === "POST")
+          await answered;
+        await route.fallback();
+      });
+      const came = page.waitForResponse(one => call(new URL(one.url())) && one.request().method() === "POST");
+      await panel().getByRole("button", { name: "Count the morphine now, with a witness" }).click();
+      await page.getByRole("link", { name: "Stock", exact: true }).click();
+      await page.waitForURL("**/stock");
+      answer();
+      await (await came).finished();
+      await page.waitForTimeout(1_000);
+      expect("the desk shown", new URL(page.url()).pathname, "/stock");
+      expect("counts started", ((await read(`/stock-takes?storeId=${storeId}&status=counting`)).takes as unknown[]).length, 1);
+      await page.unroute(call);
+      await clear();
+    });
+
     await step("one controlled already is not offered; one that became so meanwhile is refused, and says so", async () => {
       await page.goto(`${APP_URL}/controlled-drugs`);
       await list().getByRole("button", { name: "Add a controlled item" }).click();
@@ -8945,6 +8980,36 @@ const controlledFlow: Flow = {
       await panel().getByText("Added here by Faith Atieno").waitFor();
       // Not stocked: there is nothing to count.
       expect("a count offered", await panel().getByRole("button", { name: /^Count the/ }).count(), 0);
+      await page.unrouteAll({ behavior: "wait" });
+
+      // Another medicine opened while one is being added: its register stays, and the other's is not read.
+      let answer = () => {};
+      const answered = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      await page.goto(`${APP_URL}/controlled-drugs`);
+      await list().getByRole("button", { name: "Add a controlled item" }).click();
+      await find.fill(`${adding.genericName} ${adding.strength}`);
+      await form.getByRole("button", { name, exact: true }).first().click();
+      const call = (url: URL) => url.pathname === "/controlled-drugs" && url.origin === API_URL;
+      await page.route(call, async (route) => {
+        if (route.request().method() !== "POST") {
+          await route.fallback();
+          return;
+        }
+        await answered;
+        await route.fulfill({ status: 201, json: added, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" } });
+      });
+      const came = page.waitForResponse(one => call(new URL(one.url())) && one.request().method() === "POST");
+      await press.click();
+      await list().getByRole("button", { name: `Open ${nameOf(morphine)}` }).click();
+      await panel().getByRole("heading", { level: 1, name: nameOf(morphine) }).waitFor();
+      const before = reads.length;
+      answer();
+      await (await came).finished();
+      await page.waitForTimeout(1_000);
+      expect("the register shown", await panel().getByRole("heading", { level: 1, name: nameOf(morphine) }).count(), 1);
+      expect("another register read", reads.slice(before).filter(one => one.includes(encodeURIComponent(adding.code))).length, 0);
       await page.unrouteAll({ behavior: "wait" });
     });
 

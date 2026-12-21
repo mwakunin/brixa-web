@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { WriteProblem } from "@/components/write-problem";
 import { useBusinessDate } from "@/hooks/use-business-date";
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
-import { countKey, countsKey, stockAdjustmentsKey, useStockItems } from "@/hooks/use-stores";
+import { countKey, countsKey, stockAdjustmentsKey, useAllStockItems } from "@/hooks/use-stores";
 import { api } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, putAnswer, waitingIn } from "@/lib/api/repeat-safe";
@@ -25,7 +25,7 @@ import { grouped, unitsCounted } from "@/lib/stores";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
-import { AddBatch } from "./add-batch";
+import { AddBatch, addBatchAction } from "./add-batch";
 
 const words = en.counts;
 
@@ -42,7 +42,7 @@ export function CountSheet({ take, counting }: { take: Take; counting: boolean }
   const queryClient = useQueryClient();
   const { facility } = useWorking();
   const today = useBusinessDate();
-  const items = useStockItems();
+  const items = useAllStockItems();
   const head = useRef<HTMLHeadingElement>(null);
   const work = useRef<HTMLDivElement>(null);
   const table = useRef<HTMLTableElement>(null);
@@ -85,7 +85,9 @@ export function CountSheet({ take, counting }: { take: Take; counting: boolean }
   const [asked, setAsked] = useState(false);
   // Counts the presses that found something to put right, to bring it into view each time.
   const [pointed, setPointed] = useState(0);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(() => sentBody(addBatchAction(take.id)) !== null);
+  // Finish was pressed with a batch still being added: the count would go without it.
+  const [addFirst, setAddFirst] = useState(false);
   // Finishing waits for the last boxes to be kept: nothing typed or chosen meanwhile would go with it.
   const [keepingLast, setKeepingLast] = useState(false);
   const [cancelling, setCancelling] = useState(() => sentBody(`cancel-count:${take.id}`) !== null);
@@ -160,12 +162,20 @@ export function CountSheet({ take, counting }: { take: Take; counting: boolean }
       input.blur();
   }
 
+  function openAdding() {
+    setAdding(true);
+    setAddFirst(false);
+  }
+
   async function pressFinish() {
     if (finishing) {
       void finish.press(finishing.body);
       return;
     }
     setAsked(false);
+    setAddFirst(adding);
+    if (adding)
+      return;
     if (Object.values(latest.current).some(one => countProblem(one))) {
       setTyped("");
       setOnly(null);
@@ -248,7 +258,7 @@ export function CountSheet({ take, counting }: { take: Take; counting: boolean }
               )}
         {counting && !finishing && (adding
           ? <AddBatch take={take} onClose={() => setAdding(false)} />
-          : <Button variant="quiet" className="self-start" onClick={() => setAdding(true)}>{words.addBatch}</Button>)}
+          : <Button variant="quiet" className="self-start" disabled={keepingLast} onClick={openAdding}>{words.addBatch}</Button>)}
         <p className="text-secondary-foreground">{[words.left(remaining.length), counting && words.savedAsYouGo].filter(Boolean).join(" ")}</p>
         <HowItWorks lines={words.how} />
       </Work>
@@ -263,6 +273,7 @@ export function CountSheet({ take, counting }: { take: Take; counting: boolean }
                 </>
               )}
               <WriteProblem state={finish.state} />
+              {addFirst && adding && <p role="alert" className="font-semibold text-problem-foreground">{words.addFirst}</p>}
               {asked && remaining.length > 0 && <p role="alert" className="font-semibold text-problem-foreground">{words.finishLeft(remaining.length)}</p>}
               {finishes && controlled && (
                 <StaffChoice

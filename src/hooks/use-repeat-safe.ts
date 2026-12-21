@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 
 import { type Action, ActionStore, ANSWER_WAIT_MS, READY, sentIn, settle, toSend, waitingIn, type WriteState } from "@/lib/api/repeat-safe";
 import { chosenFacilityId } from "@/lib/facility";
@@ -71,6 +71,26 @@ export function useRepeatSafe<Body, Result>(name: string, send: (action: Action<
   const said = useCallback(() => actions.said(scoped, state), [scoped, state]);
 
   return { state, press, unseen, said };
+}
+
+/**
+ * Acts on what an action came to when that takes the person elsewhere: only
+ * for the screen that saw it awaited, whichever showing of it sent it. Once
+ * the screen is left, a late answer moves nobody from where they went; and
+ * one that came before the screen was shown again is not acted on.
+ */
+export function useOnceDone<Body, Result>(state: WriteState<Body, Result>, act: (result: Result) => void): void {
+  const awaited = useRef(false);
+  const done = useEffectEvent(act);
+  useEffect(() => {
+    if (waitingIn(state) !== null) {
+      awaited.current = true;
+      return;
+    }
+    if (awaited.current && state.kind === "done")
+      done(state.result);
+    awaited.current = false;
+  }, [state]);
 }
 
 /**

@@ -15,7 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Part, Row } from "@/components/work-list";
 import { WriteProblem } from "@/components/write-problem";
-import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
+import { sentBody, useOnceDone, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { alertsKey, stockKey, usePharmacyStore, useStartCount, useStock, useStockAlerts } from "@/hooks/use-stores";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
@@ -306,18 +306,13 @@ function ItemFoot({ item, store }: { item: StockItem; store: Store }) {
   const { facility } = useWorking();
   const count = useStartCount(store.id, item.stockItemId);
   const { state } = count;
-
-  async function pressCount() {
-    const answer = await count.press({ stockItemIds: [item.stockItemId] });
-    if (answer.kind === "done")
-      router.push("/counts");
-  }
+  useOnceDone(state, () => router.push("/counts"));
 
   return (
     <Foot>
       <WriteProblem state={state} />
       <div className="flex flex-wrap gap-3">
-        <Button className="flex-[0_1_320px]" disabled={state.kind === "sending"} onClick={() => void pressCount()}>
+        <Button className="flex-[0_1_320px]" disabled={state.kind === "sending"} onClick={() => void count.press({ stockItemIds: [item.stockItemId] })}>
           {state.kind === "sending" ? words.counting : state.kind === "no_answer" ? words.tryAgain : words.count}
         </Button>
         {mayReceive(facility.roles) && (

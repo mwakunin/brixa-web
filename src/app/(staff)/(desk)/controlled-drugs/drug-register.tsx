@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { WriteProblem } from "@/components/write-problem";
 import { useBusinessDate } from "@/hooks/use-business-date";
 import { controlledDrugsKey, useRegister } from "@/hooks/use-controlled-drugs";
+import { useOnceDone } from "@/hooks/use-repeat-safe";
 import { useAllStockItems, useStartCount, useStock } from "@/hooks/use-stores";
 import { failureText } from "@/lib/api/refusal";
 import { drugName } from "@/lib/consultation";
@@ -166,15 +167,10 @@ function CountNow({ drug, store, counts, children }: { drug: ControlledDrug; sto
   const stock = useStock(counts ? store.id : undefined);
   const count = useStartCount(store.id, `drug:${drug.code}`);
   const { state } = count;
+  useOnceDone(state, () => router.push("/counts"));
   const stockItemIds = countable(items.data ?? [], stock.data ?? [], drug.code);
   const failed = counts ? (items.data ? null : items.error) ?? (stock.data ? null : stock.error) : null;
   const offered = counts && (stockItemIds.length > 0 || state.kind !== "ready");
-
-  async function press() {
-    const answer = await count.press({ stockItemIds });
-    if (answer.kind === "done")
-      router.push("/counts");
-  }
 
   return (
     <>
@@ -196,7 +192,7 @@ function CountNow({ drug, store, counts, children }: { drug: ControlledDrug; sto
       )}
       <div className="flex flex-wrap gap-3">
         {offered && (
-          <Button className="flex-[1_1_300px]" disabled={state.kind === "sending"} onClick={() => void press()}>
+          <Button className="flex-[1_1_300px]" disabled={state.kind === "sending"} onClick={() => void count.press({ stockItemIds })}>
             {state.kind === "sending" ? words.counting : state.kind === "no_answer" ? words.tryAgain : words.count(drug.genericName.toLowerCase())}
           </Button>
         )}
