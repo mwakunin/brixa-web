@@ -398,6 +398,20 @@ export function flagged(waiting: Pick<Waiting, "medicines">): { out: number; low
 // What the API refuses
 // ---------------------------------------------------------------------------
 
+/**
+ * Whether handing a dispense over needs a witness (gap 46, board 20): one of
+ * its medicines is a controlled drug, as the prescription read says. The API
+ * decides, and refuses one handed over without (`witness_needed`).
+ */
+export function needsWitness(dispense: Pick<Dispense, "lines">, prescription: Pick<Prescription, "medicines"> | undefined): boolean {
+  return dispense.lines.some(line => prescription?.medicines.some(medicine => medicine.orderItemId === line.orderItemId && medicine.controlled) ?? false);
+}
+
+/** Whether a hand-over was refused for want of a witness: a drug made controlled since the prescription was read, or a read that failed. */
+export function witnessRefused(error: unknown): boolean {
+  return error instanceof ApiError && error.refusal.kind === "refused" && error.refusal.code === "witness_needed";
+}
+
 /** The line a refusal begins with: a place in what was sent, which nobody at the desk sees. */
 const LINE = /^Line (\d+): /;
 

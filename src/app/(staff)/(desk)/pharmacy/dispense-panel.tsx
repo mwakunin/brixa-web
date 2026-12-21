@@ -6,18 +6,19 @@ import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import type { Dispense, Waiting } from "@/lib/pharmacy";
 
 import { Foot, HowItWorks, PatientHead, Shell, showFirstProblem, Work } from "@/components/desk-panel";
+import { StaffChoice } from "@/components/staff-choice";
 import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { forgetPrescription, usePrescription } from "@/hooks/use-pharmacy";
-import { useRepeatSafe } from "@/hooks/use-repeat-safe";
+import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { apiNow } from "@/lib/api/clock";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
 import { businessDate } from "@/lib/dates";
 import { formatKes } from "@/lib/money";
-import { batchLine, directions, pharmacyRefusal, reasonTyped, unitsOf, whenWords } from "@/lib/pharmacy";
+import { batchLine, directions, needsWitness, pharmacyRefusal, reasonTyped, unitsOf, whenWords, witnessRefused } from "@/lib/pharmacy";
 import { en } from "@/strings/en";
 
 import { Allergies, AsSent, NoAnswer, PaidBadge, Problem } from "./parts";
@@ -29,11 +30,18 @@ export const handOverAction = (dispenseId: string) => `hand-over:${dispenseId}`;
 /** The repeat-safe action of cancelling what was prepared. */
 export const cancelAction = (dispenseId: string) => `cancel-dispense:${dispenseId}`;
 
+/** What a hand-over sends: who witnessed it, when a controlled drug is handed over. */
+type HandingOver = { witnessId?: string };
+
 /**
  * Medicines prepared and not collected: what was set aside and from which
  * batches, whether it is paid for, and one dark button that hands it over
  * (`POST /dispenses/{id}/hand-over`). Not paid is said, and never stops it.
  * Cancelling (`POST /dispenses/{id}/cancel`) puts the stock back.
+ *
+ * A controlled drug is handed over before a witness, chosen from the staff
+ * (gap 46): asked for when the prescription says a medicine is one, or when
+ * the API refuses the hand-over for want of one.
  *
  * How each medicine is taken, to tell the patient, and their allergies come
  * with the prescription, read as the panel is opened.
@@ -74,15 +82,23 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
   const work = useRef<HTMLDivElement>(null);
   const [pointed, setPointed] = useState(0);
   const params = { path: { id: dispense.id } };
-  const handOver = useRepeatSafe<null, Dispense>(handOverAction(dispense.id), async ({ key }, signal) =>
-    unwrap(api.POST("/dispenses/{id}/hand-over", { params, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
+  const handOver = useRepeatSafe<HandingOver, Dispense>(handOverAction(dispense.id), async ({ key, body }, signal) =>
+    unwrap(api.POST("/dispenses/{id}/hand-over", { params, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
   const cancel = useRepeatSafe<{ reason: string }, Dispense>(cancelAction(dispense.id), async ({ key, body }, signal) =>
     unwrap(api.POST("/dispenses/{id}/cancel", { params, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
-  const handing = waitingIn(handOver.state) !== null;
+  const handingAction = waitingIn(handOver.state);
+  const handing = handingAction !== null;
   const cancelling = waitingIn(cancel.state);
   const sending = handOver.state.kind === "sending" || cancel.state.kind === "sending";
   const noAnswer = handOver.state.kind === "no_answer" || cancel.state.kind === "no_answer";
   const held = handing || cancelling !== null;
+  // Who witnessed it: as sent, while that waits for its answer, here or before the panel was opened again.
+  const [witness, setWitness] = useState(() => sentBody<HandingOver>(handOverAction(dispense.id))?.witnessId ?? "");
+  // Asked for by the API: a drug made controlled since the prescription was read, or a read that failed.
+  const [witnessAsked, setWitnessAsked] = useState(false);
+  const [witnessMissing, setWitnessMissing] = useState(false);
+  const witnessField = useRef<HTMLSelectElement>(null);
+  const witnessed = needsWitness(dispense, read.data) || witnessAsked || handingAction?.body.witnessId !== undefined;
   const noLonger = gone && !held;
   /** How a medicine is taken, as prescribed, once the prescription is read. */
   function taken(orderItemId: string): string | null {
@@ -117,8 +133,15 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
   }, [pointed]);
 
   async function pressHandOver() {
+    if (!handing && witnessed && witness === "") {
+      setWitnessMissing(true);
+      witnessField.current?.focus();
+      return;
+    }
     onPress();
-    const answer = await handOver.press(null);
+    const answer = await handOver.press(witnessed && witness !== "" ? { witnessId: witness } : {});
+    if (answer.kind === "refused" && witnessRefused(answer.error))
+      setWitnessAsked(true);
     if (answer.kind === "sending" || answer.kind === "ready")
       return;
     if (answer.kind === "done") {
@@ -149,6 +172,21 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
       setPointed(known => known + 1);
   }
 
+  const witnessChoice = witnessed && (
+    <StaffChoice
+      label={words.witness}
+      hint={words.witnessHint}
+      value={handingAction?.body.witnessId ?? witness}
+      onChange={(chosen) => {
+        setWitness(chosen);
+        setWitnessMissing(false);
+      }}
+      problem={witnessMissing ? words.witnessMissing : undefined}
+      disabled={held || sending}
+      selectRef={witnessField}
+    />
+  );
+
   const refused = handOver.state.kind === "refused" || cancel.state.kind === "refused";
   // Said also once it no longer waits here: why the press did nothing.
   const refusals = (
@@ -175,6 +213,7 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
               <AlertTitle>{words.preparedTitle}</AlertTitle>
               <AlertDescription>{dispense.unpaid ? words.preparedUnpaid(name) : words.preparedPaid}</AlertDescription>
             </Alert>
+            {apart && witnessChoice}
             {apart && (
               <div className="flex flex-wrap gap-3">
                 {next && <Button className="max-w-full shrink" onClick={() => onNext(next)}>{words.openNext(next.patient.name)}</Button>}
@@ -230,6 +269,7 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
         <Foot>
           {noAnswer && <NoAnswer />}
           {refusals}
+          {!cancelling && witnessChoice}
           <p className="flex flex-wrap items-center gap-2 text-secondary-foreground">
             <PaidBadge unpaid={dispense.unpaid} />
             {dispense.unpaid && words.unpaidHelp(name)}

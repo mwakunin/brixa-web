@@ -1582,6 +1582,9 @@ export const en = {
     handingOver: "Handing over…",
     tryAgainHandOver: "Try again: hand over",
     underHandOver: "Check the name, and say how each is taken.",
+    witness: "Witnessed by",
+    witnessHint: "A controlled drug is handed over before someone else on the staff, who sees it given.",
+    witnessMissing: "Choose who saw it handed over.",
     howTakenReading: "Reading how each is taken, and the allergies…",
     howTakenFailed: (why: string) => `How each is taken could not be read: ${why}`,
     notHandedOver: (name: string) => `Not handed over to ${name}`,
@@ -2100,6 +2103,11 @@ export const en = {
     digits: "That has too many digits. Check it, and type it again.",
   },
   /** What a write said, beside the button that sent it. */
+  staffChoice: {
+    choose: "Choose who",
+    reading: "Reading the staff's names…",
+    failed: (why: string) => `The staff's names could not be read: ${why}`,
+  },
   writes: {
     notDone: "Not done",
     noAnswerTitle: "No answer: the connection dropped",
