@@ -10,7 +10,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { WriteProblem } from "@/components/write-problem";
 import { useBusinessDate } from "@/hooks/use-business-date";
-import { useStartCount, useStockItems } from "@/hooks/use-stores";
+import { useAllStockItems, useStartCount } from "@/hooks/use-stores";
 import { waitingIn } from "@/lib/api/repeat-safe";
 import { countOutcome, differing, itemIdsOf } from "@/lib/counts";
 import { printedDate, printedSince } from "@/lib/dates";
@@ -23,7 +23,8 @@ const words = en.counts.done;
 export function CountDone({ take, store, counting, correction, onStarted }: { take: Take; store: Store; counting: boolean; correction: StockAdjustment | undefined; onStarted: (take: Take) => void }) {
   const today = useBusinessDate();
   const head = useRef<HTMLHeadingElement>(null);
-  const items = useStockItems();
+  // One retired since may be counted again too.
+  const items = useAllStockItems();
   const again = useStartCount(store.id, `again:${take.id}`);
   const outcome = countOutcome(take, correction);
   const different = differing(take.lines);

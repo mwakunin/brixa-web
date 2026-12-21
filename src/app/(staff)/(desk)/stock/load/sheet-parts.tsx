@@ -29,7 +29,7 @@ export function SheetPanel({ title, where, children }: { title: string; where: s
   );
 }
 
-/** The file field: the sheet chosen, read here, and the blank one to fill. Emptied as it is pressed, so the same file corrected is chosen again. */
+/** The file field: the sheet chosen, read here, and the blank one to fill. Emptied as it is pressed, so the same file corrected is chosen again. While one is read, none is chosen: the one before is not there to load. */
 export function SheetField({ kind, label, hint, sheet, problem, disabled, onSheet, onProblem }: {
   kind: SheetKind;
   label: string;
@@ -37,15 +37,21 @@ export function SheetField({ kind, label, hint, sheet, problem, disabled, onShee
   sheet: Sheet | null;
   problem: SheetProblem | null;
   disabled: boolean;
-  onSheet: (sheet: Sheet) => void;
+  onSheet: (sheet: Sheet | null) => void;
   onProblem: (problem: SheetProblem) => void;
 }) {
   const id = useId();
+  // The file chosen last: one before it, read more slowly, is not put in its place.
+  const last = useRef<File>(null);
 
   async function choose(file: File | undefined) {
     if (!file)
       return;
+    last.current = file;
+    onSheet(null);
     const read = await readSheet(kind, file);
+    if (last.current !== file)
+      return;
     if ("sheet" in read)
       onSheet(read.sheet);
     else

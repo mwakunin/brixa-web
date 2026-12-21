@@ -60,6 +60,8 @@ export function DeliveryForm({ store, draft, setDraft, onReceived }: {
   const held = waiting !== null;
   const shown = waiting?.body.draft ?? draft;
   const refused = state.kind === "refused" ? refusedLine(state.error, state.action.body.draft) : null;
+  // Taken off the delivery since, the refused line has nothing left to put right.
+  const refusedGone = refused !== null && !shown.lines.some(line => line.key === refused.key);
 
   // Received, here or while the desk showed something else: the desk shows it.
   useEffect(() => {
@@ -172,7 +174,7 @@ export function DeliveryForm({ store, draft, setDraft, onReceived }: {
             <AlertDescription>{en.writes.noAnswer}</AlertDescription>
           </Alert>
         )}
-        {state.kind === "refused" && (
+        {state.kind === "refused" && !refusedGone && (
           <Alert variant="problem">
             <AlertTitle>{en.writes.notDone}</AlertTitle>
             <AlertDescription>{refused ? words.lineRefused(shown.lines.findIndex(line => line.key === refused.key) + 1, refused.text) : storesRefusal(state.error)}</AlertDescription>

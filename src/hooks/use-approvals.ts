@@ -85,13 +85,17 @@ export function useStockRequest(id: string | null) {
   });
 }
 
-/** The new prices a request asks for, among the latest 100 (`GET /price-changes`): read once, as a stock request is. */
+/**
+ * The new prices a request asks for (`GET /price-changes`), read once, as a
+ * stock request is. The API gives the latest 100, so one still waiting behind
+ * 100 newer is looked for among those waiting.
+ */
 export function usePriceRequest(id: string | null) {
   return useQuery({
     queryKey: ["price-request", id],
     queryFn: async (): Promise<PriceChange> => {
-      const { changes } = await unwrap(api.GET("/price-changes"));
-      const found = changes.find(one => one.id === id);
+      const among = async (status?: "pending") => (await unwrap(api.GET("/price-changes", { params: { query: { status } } }))).changes.find(one => one.id === id);
+      const found = await among() ?? await among("pending");
       if (!found)
         throw new Error("The price change is not listed.");
       return found;

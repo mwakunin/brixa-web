@@ -84,7 +84,8 @@ export function WriteOffForm({ store, draft, setDraft, onAsked }: {
   const expired = read ? expiredLines(read.stock, askedOff(read.adjustments), shown.expired, asker) : [];
   const witnessed = waiting ? waiting.body.body.witnessId !== undefined : needsWitness(shown, expired, asker.controlled);
   const batches = shown.kind === "expired" ? expired.filter(line => !leftOut(line)).length : shown.lines.length;
-  const nothingToAsk = shown.kind === "expired" && expired.length === 0;
+  // While one waits for its answer, its Try again stays, whatever is on the shelf by now.
+  const nothingToAsk = !held && shown.kind === "expired" && expired.length === 0;
 
   // Asked for, here or while the desk showed something else: the desk shows it.
   useEffect(() => {

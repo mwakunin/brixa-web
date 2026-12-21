@@ -2,6 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import type { CountDrafts, Take, TakeLine } from "@/lib/counts";
 
@@ -85,6 +86,8 @@ export function CountSheet({ take, counting }: { take: Take; counting: boolean }
   // Counts the presses that found something to put right, to bring it into view each time.
   const [pointed, setPointed] = useState(0);
   const [adding, setAdding] = useState(false);
+  // Finishing waits for the last boxes to be kept: nothing typed or chosen meanwhile would go with it.
+  const [keepingLast, setKeepingLast] = useState(false);
   const [cancelling, setCancelling] = useState(() => sentBody(`cancel-count:${take.id}`) !== null);
   const [witness, setWitness] = useState(() => sentBody<Finishing>(`finish-count:${take.id}`)?.witnessId ?? "");
   const [witnessAsked, setWitnessAsked] = useState(false);
@@ -170,7 +173,10 @@ export function CountSheet({ take, counting }: { take: Take; counting: boolean }
       return;
     }
     Object.keys(latest.current).forEach(batchId => left.current.add(batchId));
-    if (!await save())
+    setKeepingLast(true);
+    const kept = await save();
+    flushSync(() => setKeepingLast(false));
+    if (!kept)
       return;
     const toCount = uncounted(linesNow());
     if (toCount.length > 0) {
@@ -228,7 +234,7 @@ export function CountSheet({ take, counting }: { take: Take; counting: boolean }
                           line={line}
                           counting={counting}
                           typed={drafts[line.batchId]}
-                          held={finishing !== null || (keeping?.body.counts.some(one => one.batchId === line.batchId) ?? false)}
+                          held={finishing !== null || keepingLast || (keeping?.body.counts.some(one => one.batchId === line.batchId) ?? false)}
                           missing={asked && line.counted === null}
                           onType={value => changeDrafts({ ...latest.current, [line.batchId]: value })}
                           onEnter={() => void left.current.delete(line.batchId)}
@@ -263,7 +269,7 @@ export function CountSheet({ take, counting }: { take: Take; counting: boolean }
                   label={words.witness}
                   hint={words.witnessHint}
                   value={finishing?.body.witnessId ?? witness}
-                  disabled={finishing !== null}
+                  disabled={finishing !== null || keepingLast}
                   problem={witnessMissing ? words.witnessMissing : undefined}
                   selectRef={witnessField}
                   onChange={(chosen) => {
@@ -275,11 +281,11 @@ export function CountSheet({ take, counting }: { take: Take; counting: boolean }
               {!finishes && <p className="font-semibold">{words.pharmacistFinishes}</p>}
               <div className="flex flex-wrap gap-3">
                 {finishes && (
-                  <Button className="flex-[1_1_300px]" disabled={finish.state.kind === "sending"} onClick={() => void pressFinish()}>
-                    {finish.state.kind === "sending" ? words.finishing : finish.state.kind === "no_answer" ? words.tryAgain : words.finish}
+                  <Button className="flex-[1_1_300px]" disabled={finish.state.kind === "sending" || keepingLast} onClick={() => void pressFinish()}>
+                    {finish.state.kind === "sending" || keepingLast ? words.finishing : finish.state.kind === "no_answer" ? words.tryAgain : words.finish}
                   </Button>
                 )}
-                {!finishing && <Button variant="second" className="flex-[0_1_260px]" onClick={() => setCancelling(true)}>{words.cancel}</Button>}
+                {!finishing && <Button variant="second" className="flex-[0_1_260px]" disabled={keepingLast} onClick={() => setCancelling(true)}>{words.cancel}</Button>}
               </div>
               <p className="flex flex-wrap gap-x-3 text-sm text-muted-foreground">
                 <span>{words.finishHelp}</span>

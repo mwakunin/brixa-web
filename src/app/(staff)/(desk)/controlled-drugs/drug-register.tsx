@@ -79,6 +79,9 @@ export function DrugRegister({ drug, store, unit, balancesReading }: { drug: Con
   async function print() {
     setPrinting("reading");
     const { data, error } = await readAgain();
+    // Closed meanwhile, for another medicine or desk: its sheet is not there to print.
+    if (!head.current)
+      return;
     if (error || !data) {
       setPrinting({ problem: failureText(error) });
       return;
@@ -164,6 +167,7 @@ function CountNow({ drug, store, counts, children }: { drug: ControlledDrug; sto
   const count = useStartCount(store.id, `drug:${drug.code}`);
   const { state } = count;
   const stockItemIds = countable(items.data ?? [], stock.data ?? [], drug.code);
+  const failed = counts ? (items.data ? null : items.error) ?? (stock.data ? null : stock.error) : null;
   const offered = counts && (stockItemIds.length > 0 || state.kind !== "ready");
 
   async function press() {
@@ -175,6 +179,21 @@ function CountNow({ drug, store, counts, children }: { drug: ControlledDrug; sto
   return (
     <>
       <WriteProblem state={state} />
+      {failed && (
+        <Alert variant="problem">
+          <AlertDescription>{en.stock.readFailed(failureText(failed))}</AlertDescription>
+          <Button
+            variant="link"
+            className="self-start"
+            onClick={() => {
+              void items.refetch();
+              void stock.refetch();
+            }}
+          >
+            {en.errors.tryAgain}
+          </Button>
+        </Alert>
+      )}
       <div className="flex flex-wrap gap-3">
         {offered && (
           <Button className="flex-[1_1_300px]" disabled={state.kind === "sending"} onClick={() => void press()}>

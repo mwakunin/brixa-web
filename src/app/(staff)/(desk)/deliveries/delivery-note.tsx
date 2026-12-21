@@ -10,7 +10,7 @@ import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
-import { alertsKey, deliveriesKey, deliveryKey, stockKey, useDelivery, useStockItems } from "@/hooks/use-stores";
+import { alertsKey, deliveriesKey, deliveryKey, stockKey, useAllStockItems, useDelivery } from "@/hooks/use-stores";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
@@ -26,8 +26,8 @@ type NoteLine = Note["items"][number];
 /** A delivery received: who brought and checked it, and each line, a line typed wrong reversed with why. */
 export function DeliveryNote({ id, receives }: { id: string; receives: boolean }) {
   const note = useDelivery(id);
-  // Each line's base unit, from the items: the note gives the pack size alone.
-  const items = useStockItems();
+  // Each line's base unit, from the items, retired ones too: the note gives the pack size alone.
+  const items = useAllStockItems();
   const [reversing, setReversing] = useState<NoteLine | null>(null);
 
   if (!note.data) {

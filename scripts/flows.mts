@@ -2618,18 +2618,26 @@ const approvalsFlow: Flow = {
         const answered = await route.fetch();
         const body = await answered.json() as { changes: { effectiveFrom: string }[] };
         for (const change of body.changes)
-          change.effectiveFrom = "2026-11-30";
+          change.effectiveFrom = "2025-11-30";
         await route.fulfill({ response: answered, json: body });
       });
       await failed.getByRole("button", { name: "Try again" }).click();
       await page.getByText("Its day has passed").waitFor();
-      expect("from when", await fact("Charged from"), "30 November");
+      expect("from when", await fact("Charged from"), "30 November 2025");
       await page.unroute(call);
+      // Among the latest it is not listed, as behind 100 newer: it is found among those waiting.
+      await page.route(call, async (route) => {
+        const asked = route.request();
+        if (asked.method() !== "GET" || new URL(asked.url()).searchParams.has("status"))
+          return route.fallback();
+        await route.fulfill({ response: await route.fetch(), json: { changes: [] } });
+      });
       await page.reload();
       await page.getByRole("columnheader", { name: "Now" }).waitFor();
       await page.getByRole("cell", { name: kes(priced[0].cashPriceCents), exact: true }).first().waitFor();
       expect("a day still to come", await page.getByText("Its day has passed").count(), 0);
       expect("each price, now and new", (await cells()).sort(), priced.map(one => [one.name, kes(one.cashPriceCents), kes(one.cashPriceCents + 10_000)]).sort());
+      await page.unroute(call);
       await page.getByRole("button", { name: "Wrong amount or item" }).click();
       await page.getByRole("button", { name: "Reject, with a reason" }).click();
       await page.getByRole("status").filter({ hasText: "New prices: rejected" }).waitFor();
@@ -8050,6 +8058,11 @@ const storesFlow: Flow = {
       await alert(page, "Line 1: This batch has expired").waitFor();
       expect("the supplier still typed", await delivery().getByLabel("Supplier").inputValue(), supplier);
       expect("on the shelf", (await heldNow()).onHand, onHand);
+      // Taken off the delivery, the line's refusal goes with it.
+      await delivery().getByRole("button", { name: "Add an item" }).click();
+      await delivery().getByRole("button", { name: "Take line 1 off" }).click();
+      expect("refusals of a line no longer there", await alert(page, "This batch has expired").count(), 0);
+      await fillLine(inDays(-1));
     });
 
     await step("a batch with 60 days left is told before it is received; a lost answer is tried again under one key, and it is received once", async () => {
@@ -8335,6 +8348,26 @@ const countsFlow: Flow = {
       await count().getByRole("button", { name: "Add it to the sheet" }).click();
       await until("the batch on the sheet", async () => (await boxOf(other.batches[0].batchNumber).inputValue()) === "7");
       expect("kept", (await latest()).lines.find(line => line.batchId === other.batches[0].batchId)?.counted, 7);
+      // Finishing waits for a save under way: what was typed in another box meanwhile would be left out of it.
+      let drop = () => {};
+      const dropped = new Promise<void>((resolve) => {
+        drop = resolve;
+      });
+      await page.route("**/stock-takes/*/counts", async (route) => {
+        await dropped;
+        await route.abort("connectionreset");
+      });
+      await boxOf(batches[0].batchNumber).fill(String(batches[0].onHand));
+      await finish().click();
+      await page.waitForTimeout(300);
+      const heldMeanwhile = !await boxOf(other.batches[0].batchNumber).isEditable();
+      drop();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("another box, while finishing waits for a save", heldMeanwhile, true);
+      expect("another box, once finishing stopped", await boxOf(other.batches[0].batchNumber).isEditable(), true);
+      await page.unroute("**/stock-takes/*/counts");
+      await count().getByRole("button", { name: "Try again" }).click();
+      await saved(0, batches[0].onHand);
       await count().getByRole("button", { name: "Stop and cancel it" }).click();
       await count().getByRole("button", { name: "Cancel the count" }).click();
       await count().getByText("Say why, in a few words.").waitFor();
@@ -8551,6 +8584,13 @@ const writeOffsFlow: Flow = {
       expect("still typed", await box.inputValue(), "3");
       expect("requests", (await ours()).length, 1);
       await page.unroute("**/stores/*/stock");
+      // Not answered, and nothing expired is left by the next read, as when finance approved it meanwhile: it is still tried again.
+      await page.route("**/stock-adjustments", route => (route.request().method() === "POST" ? route.abort("connectionreset") : route.fallback()));
+      await request().getByRole("button", { name: "Ask to write off this batch" }).click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      await request().getByText("No batch on the shelf is past its date.").waitFor();
+      expect("Try again, with nothing expired left", await request().getByRole("button", { name: "Try again" }).count(), 1);
+      await page.unroute("**/stock-adjustments");
     });
 
     await step("whoever asked withdraws it while it waits", async () => {
@@ -8792,6 +8832,40 @@ const controlledFlow: Flow = {
       }
     });
 
+    await step("left while the register is read to be printed, nothing is printed", async () => {
+      let answer = () => {};
+      const answered = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      const call = (url: URL) => url.pathname === "/controlled-register" && url.origin === API_URL;
+      await page.route(call, async (route) => {
+        await answered;
+        await route.continue();
+      });
+      const came = page.waitForResponse(one => call(new URL(one.url())));
+      await panel().getByRole("button", { name: "Print the register" }).click();
+      await list().getByRole("button", { name: "Add a controlled item" }).click();
+      await page.getByRole("region", { name: "Add a controlled item" }).waitFor();
+      answer();
+      await (await came).finished();
+      await page.waitForTimeout(500);
+      expect("times printed, with the one before", await page.evaluate(() => (globalThis as unknown as { printed: number }).printed), 1);
+      await page.unroute(call);
+    });
+
+    await step("stock that cannot be read says so where the count would start, and is read again", async () => {
+      const call = (url: URL) => url.href === `${API_URL}/stores/${storeId}/stock`;
+      await page.route(call, route => route.abort("connectionreset"));
+      await page.reload();
+      await list().getByRole("button", { name: `Open ${nameOf(morphine)}` }).click();
+      const failed = panel().getByRole("alert").filter({ hasText: "The stock could not be read" });
+      await failed.waitFor();
+      await page.unroute(call);
+      await failed.getByRole("button", { name: "Try again" }).click();
+      await panel().getByRole("button", { name: "Count the morphine now, with a witness" }).waitFor();
+      expect("the failure, once read", await failed.count(), 0);
+    });
+
     await step("a press starts the count of what is in the cupboard, and nothing else", async () => {
       await panel().getByRole("button", { name: "Count the morphine now, with a witness" }).click();
       await page.waitForURL("**/counts");
@@ -8994,6 +9068,26 @@ const loadSheetsFlow: Flow = {
       await page.waitForTimeout(300);
       expect("loads sent", loads.length, 0);
       page.off("request", noted);
+    });
+
+    await step("while another sheet is read, the one before is no longer there to load", async () => {
+      await page.evaluate(() => {
+        const seen = globalThis as unknown as { letRead: () => void };
+        const read = Blob.prototype.arrayBuffer;
+        const held = new Promise<void>((resolve) => {
+          seen.letRead = resolve;
+        });
+        Blob.prototype.arrayBuffer = async function () {
+          await held;
+          return read.call(this);
+        };
+      });
+      await choose(items, "another.csv", [ITEMS, `${CODE},Flows gauze,consumable,,roll,12,2.50`]);
+      await page.waitForTimeout(300);
+      const before = await items.getByRole("row").count();
+      await page.evaluate(() => (globalThis as unknown as { letRead: () => void }).letRead());
+      await items.getByText("another.csv").waitFor();
+      expect("rows of the sheet before", before, 0);
     });
 
     await step("the same file, corrected and chosen again, is ready; the day its prices start is asked for, and it loads once through a lost answer", async () => {

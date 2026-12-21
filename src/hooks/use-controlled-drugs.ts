@@ -12,11 +12,12 @@ export const controlledDrugsKey = ["controlled-drugs"] as const;
 /** The most entries the API gives in one read of the register (its `REGISTER_PAGE`). */
 const REGISTER_PAGE = 500;
 
-/** The drugs controlled here, by name, with each store's balance (`GET /controlled-drugs`): it names no patient, so it is not audited. */
+/** The drugs controlled here, by name, with each store's balance (`GET /controlled-drugs`): it names no patient, so it is not audited. Read each time the desk is opened: a delivery or a hand-over just made moved the balance. */
 export function useControlledDrugs() {
   return useQuery({
     queryKey: controlledDrugsKey,
     queryFn: async () => (await unwrap(api.GET("/controlled-drugs"))).drugs,
+    refetchOnMount: "always",
   });
 }
 
