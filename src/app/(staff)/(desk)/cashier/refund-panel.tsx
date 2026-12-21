@@ -3,9 +3,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState } from "react";
 
-import type { Refund, RefundMethod, RefundPayDraft } from "@/lib/payments";
+import type { PayoutSend, Refund, RefundPayDraft } from "@/lib/payments";
 
 import { Foot, HowItWorks, Pressed, showFirstProblem, Work } from "@/components/desk-panel";
+import { useWorking } from "@/components/facility-gate";
 import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -15,11 +16,11 @@ import { refundsKey, toPayKey } from "@/hooks/use-payments";
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
+import { IDEMPOTENCY_HEADER, unwrapReplayed, waitingIn } from "@/lib/api/repeat-safe";
 import { printedSince } from "@/lib/dates";
 import { documentFailureText, documentTab, openDocument } from "@/lib/documents";
 import { formatKes } from "@/lib/money";
-import { NO_REFUND_PAY, REFUND_METHODS, refundPayFor } from "@/lib/payments";
+import { NO_REFUND_PAY, payoutFor, payoutStage, REFUND_METHODS } from "@/lib/payments";
 import { en } from "@/strings/en";
 
 const words = en.cashier.refunds;
@@ -27,9 +28,9 @@ const words = en.cashier.refunds;
 /** As long a reference as the API takes. */
 const REFERENCE_MAX = 40;
 
-/** What is sent: the API's part, and the form as it was, to show again while it waits. */
+/** What is sent: the step, and the form as it was, to show again while it waits. */
 interface Paying {
-  pay: { method: RefundMethod; reference?: string };
+  send: PayoutSend;
   draft: RefundPayDraft;
 }
 
@@ -39,12 +40,18 @@ interface Paid {
   amountCents: number;
 }
 
+/** A payout started or released, with the refund as it now stands; or paid out. */
+type Done = { step: "start" | "release"; refund: Refund } | { step: "pay"; paid: Paid };
+
 /**
  * Paying out a refund approved (board 13b): how it is given back, and its
  * slip, printed at once for the patient to sign. Cash comes out of the
  * cashier's drawer and card needs the shift open; M-Pesa, card and bank are
- * paid outside the app, so their reference is typed. Repeat-safe: with no
- * answer, it is held as sent, and the only way on is Try again.
+ * paid outside the app, so their reference is typed. M-Pesa and bank are
+ * started first, before the money is sent: from then only this cashier
+ * records it, or releases it, and every other cashier sees who is paying
+ * it out (decided 2026-12-20). Each press is repeat-safe: with no answer,
+ * it is held as sent, and the only way on is Try again.
  */
 export function RefundPanel({ id, listed, listRead }: {
   id: string;
@@ -54,6 +61,7 @@ export function RefundPanel({ id, listed, listRead }: {
 }) {
   const queryClient = useQueryClient();
   const today = useBusinessDate();
+  const { facility } = useWorking();
   const howId = useId();
   // The refund last seen: it still shows once paid, as the list is read again.
   const [known, setKnown] = useState(listed);
@@ -70,10 +78,22 @@ export function RefundPanel({ id, listed, listRead }: {
   const tab = useRef<Window | null>(null);
   const slipWanted = useRef(false);
 
-  const pay = useRepeatSafe<Paying, Paid>(action, async ({ key, body }, signal) => {
+  const pay = useRepeatSafe<Paying, Done>(action, async ({ key, body }, signal): Promise<Done> => {
+    const sent = { params: { path: { id } }, headers: { [IDEMPOTENCY_HEADER]: key }, signal };
     try {
-      const paid = await unwrap(api.POST("/refunds/{id}/pay", { params: { path: { id } }, headers: { [IDEMPOTENCY_HEADER]: key }, body: body.pay, signal }));
-      return { documentId: paid.documentId, number: paid.number ?? "", amountCents: paid.amountCents };
+      if (body.send.step === "pay") {
+        const paid = await unwrap(api.POST("/refunds/{id}/pay", { ...sent, body: body.send.pay }));
+        return { step: "pay", paid: { documentId: paid.documentId, number: paid.number ?? "", amountCents: paid.amountCents } };
+      }
+      const { data: refund, replayed } = body.send.step === "start"
+        ? await unwrapReplayed(api.POST("/refunds/{id}/start-payout", sent))
+        : await unwrapReplayed(api.POST("/refunds/{id}/release-payout", { ...sent, body: {} }));
+      // Shown at once as it now stands, before the list is read again. An answer given again, from the first time the
+      // key was sent, may be older than a read made since (released meanwhile, and started by another cashier): it is
+      // not put in, so it never tells this cashier to send the money; the list is only read again.
+      if (!replayed)
+        queryClient.setQueryData<Refund[]>(toPayKey, list => list?.map(known => known.id === id ? refund : known));
+      return { step: body.send.step, refund };
     }
     finally {
       // Paid, or refused because it was paid or undone meanwhile: the lists say which once read again. Cash leaves the drawer.
@@ -87,7 +107,10 @@ export function RefundPanel({ id, listed, listRead }: {
   const waiting = waitingIn(state);
   const held = state.kind === "sending" || waiting !== null;
   const shown = waiting?.body.draft ?? draft;
-  const paid = state.kind === "done" ? state.result : null;
+  const done = state.kind === "done" ? state.result : null;
+  const paid = done?.step === "pay" ? done.paid : null;
+  // What is being sent, or waits for its answer: its Try again says which.
+  const step = waiting?.body.send.step ?? null;
 
   // The slip goes to the tab opened at the press; a press that ended any other way leaves the tab nothing to show.
   useEffect(() => {
@@ -96,8 +119,8 @@ export function RefundPanel({ id, listed, listRead }: {
     slipWanted.current = false;
     const opened = tab.current;
     tab.current = null;
-    if (state.kind === "done" && state.result.documentId)
-      openDocument(state.result.documentId, opened).catch(error => setPrintProblem(documentFailureText(error)));
+    if (state.kind === "done" && state.result.step === "pay" && state.result.paid.documentId)
+      openDocument(state.result.paid.documentId, opened).catch(error => setPrintProblem(documentFailureText(error)));
     else
       opened?.close();
   }, [state]);
@@ -136,14 +159,26 @@ export function RefundPanel({ id, listed, listRead }: {
     setProblems({});
   }
 
-  function press() {
-    if (waiting) {
+  const stage = payoutStage(refund, facility.membershipId);
+  const startedAt = refund.payoutStartedAt ? printedSince(new Date(refund.payoutStartedAt), today) : "";
+
+  function send(sending: Paying) {
+    // Only a payment prints: its slip's tab is opened at the press.
+    if (sending.send.step === "pay") {
       tab.current = documentTab();
       slipWanted.current = true;
-      void pay.press(waiting.body);
+    }
+    void pay.press(sending);
+  }
+
+  function press() {
+    if (waiting) {
+      send(waiting.body);
       return;
     }
-    const result = refundPayFor(draft);
+    if (stage === "theirs")
+      return;
+    const result = payoutFor(draft, stage);
     if (!result.ok) {
       setProblems(result.problems);
       setPointed(count => count + 1);
@@ -151,9 +186,13 @@ export function RefundPanel({ id, listed, listRead }: {
     }
     setProblems({});
     setPrintProblem(null);
-    tab.current = documentTab();
-    slipWanted.current = true;
-    void pay.press({ pay: result.pay, draft });
+    send({ send: result.send, draft });
+  }
+
+  function release() {
+    setProblems({});
+    setPrintProblem(null);
+    send({ send: { step: "release" }, draft });
   }
 
   function printAgain(documentId: string) {
@@ -175,6 +214,23 @@ export function RefundPanel({ id, listed, listRead }: {
             <AlertDescription>{words.paidHelp}</AlertDescription>
           </Alert>
         )}
+        {done?.step === "release" && stage === "open" && (
+          <Alert variant="done">
+            <AlertDescription>{words.released}</AlertDescription>
+          </Alert>
+        )}
+        {!paid && stage === "theirs" && (
+          <Alert variant="caution">
+            <AlertTitle>{words.theirs(refund.payoutStartedByName ?? "", startedAt)}</AlertTitle>
+            <AlertDescription>{words.theirsHelp}</AlertDescription>
+          </Alert>
+        )}
+        {!paid && stage === "mine" && (
+          <Alert variant="caution">
+            <AlertTitle>{words.mine(startedAt)}</AlertTitle>
+            <AlertDescription>{words.mineHelp}</AlertDescription>
+          </Alert>
+        )}
         {printProblem && (
           <Alert variant="problem">
             <AlertDescription>{printProblem}</AlertDescription>
@@ -186,7 +242,7 @@ export function RefundPanel({ id, listed, listRead }: {
           <Fact label={words.askedBy}>{words.at(refund.requestedByName ?? "", printedSince(new Date(refund.requestedAt), today))}</Fact>
           <Fact label={words.approvedByLabel}>{words.at(refund.decidedByName ?? "", printedSince(new Date(refund.decidedAt ?? refund.requestedAt), today))}</Fact>
         </dl>
-        {!paid && (
+        {!paid && stage !== "theirs" && (
           // Held as sent while its answer is awaited.
           <fieldset disabled={held} className="flex min-w-0 flex-col gap-4 border-t border-secondary pt-5">
             <div role="group" aria-labelledby={howId} className="flex flex-col gap-2">
@@ -200,7 +256,8 @@ export function RefundPanel({ id, listed, listRead }: {
               </div>
               {problems.method && <p id={`${howId}-problem`} data-problem className="text-sm font-semibold text-problem-foreground">{problems.method}</p>}
             </div>
-            {shown.method && shown.method !== "cash" && (
+            {/* M-Pesa and bank are typed once started: the money is sent after. */}
+            {shown.method && shown.method !== "cash" && (shown.method === "card" || stage === "mine") && (
               <TextField
                 className="w-[360px] max-w-full"
                 label={words.reference[shown.method]}
@@ -234,15 +291,27 @@ export function RefundPanel({ id, listed, listRead }: {
         )}
         {paid
           ? paid.documentId && <Button ref={main} variant="second" onClick={() => printAgain(paid.documentId!)}>{words.printAgain}</Button>
-          : (
-              <Button ref={main} disabled={state.kind === "sending"} onClick={press}>
-                {state.kind === "sending" ? words.paying : state.kind === "no_answer" ? words.tryAgain : words.pay(amount)}
-              </Button>
+          : (stage !== "theirs" || waiting) && (
+              <div className="flex flex-wrap gap-3">
+                <Button ref={main} className="flex-[1_1_300px]" disabled={state.kind === "sending"} onClick={press}>
+                  {mainLabel({ sending: state.kind === "sending", step, starts: stage === "open" && (shown.method === "mpesa" || shown.method === "bank"), amount })}
+                </Button>
+                {stage === "mine" && !held && <Button variant="second" onClick={release}>{words.release}</Button>}
+              </div>
             )}
-        <p className="text-sm text-muted-foreground">{words.foot}</p>
+        <p className="text-sm text-muted-foreground">{stage === "open" && (shown.method === "mpesa" || shown.method === "bank") ? words.startHint : words.foot}</p>
       </Foot>
     </section>
   );
+}
+
+/** The main button's words: what it sends, or what is being sent or awaits Try again. */
+function mainLabel({ sending, step, starts, amount }: { sending: boolean; step: PayoutSend["step"] | null; starts: boolean; amount: string }): string {
+  if (step === null)
+    return starts ? words.start(amount) : words.pay(amount);
+  if (sending)
+    return step === "start" ? words.starting : step === "release" ? words.releasing : words.paying;
+  return step === "start" ? words.tryAgainStart : step === "release" ? words.tryAgainRelease : words.tryAgain;
 }
 
 function Fact({ label, children }: { label: string; children: React.ReactNode }) {

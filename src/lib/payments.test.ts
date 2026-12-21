@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { creditLines, emptyPutRight, type Invoice, myRequests, NO_REFUND_PAY, paymentSearch, type PaymentReversal, putRightFor, type Refund, refundPayFor } from "./payments";
+import type { Charge } from "./cashier";
+
+import { creditLines, emptyPutRight, heldPayouts, type Invoice, myRequests, NO_REFUND_PAY, paymentSearch, type PaymentRecord, type PaymentReversal, payoutFor, payoutStage, putRightFor, type Refund, refundPayFor, unbilledCharges } from "./payments";
 
 const ME = "00000000-0000-4000-8000-00000000000a";
 const OTHER = "00000000-0000-4000-8000-00000000000b";
@@ -22,6 +24,9 @@ function refund(over: Partial<Refund>): Refund {
     decidedBy: null,
     decidedByName: null,
     decidedAt: null,
+    payoutStartedBy: null,
+    payoutStartedByName: null,
+    payoutStartedAt: null,
     rejectionReason: null,
     rejectionNote: null,
     paidBy: null,
@@ -163,6 +168,71 @@ describe("what putting a payment right sends", () => {
     const draft = { ...emptyPutRight, choice: "credit" as const, reason: "Not done" };
     expect(putRightFor(draft, at)).toEqual({ ok: false, problems: { line: "Choose the charge." } });
     expect(putRightFor({ ...draft, lineId: "i1:2" }, at)).toEqual({ ok: true, send: { kind: "credit", invoiceId: "i1", amountCents: 80_000, reason: "Full blood count: Not done" } });
+  });
+
+  it("cancels a charge not billed yet, with why", () => {
+    const unbilled = [{ id: "charge:c9", chargeId: "c9", description: "Urine test", amountCents: 30_000 }];
+    const draft = { ...emptyPutRight, choice: "credit" as const, lineId: "charge:c9", reason: " Not  done " };
+    expect(putRightFor(draft, { ...at, unbilled })).toEqual({ ok: true, send: { kind: "cancel_charge", chargeId: "c9", reason: "Not done" } });
+    expect(putRightFor({ ...draft, reason: "" }, { ...at, unbilled })).toEqual({ ok: false, problems: { reason: "Say why, in a few words." } });
+  });
+
+  it("releases the payout held, or the one chosen of several, with why", () => {
+    const refund = (id: string) => ({ id, amountCents: 60_000, status: "approved" as const, documentId: null, number: null, payoutStartedByName: "Akinyi Otieno", payoutStartedAt: "2026-12-20T08:00:00.000Z", paidAt: null, reversedAt: null });
+    const draft = { ...emptyPutRight, choice: "release" as const, reason: "Gone home" };
+    expect(putRightFor(draft, { ...at, held: [refund("r1")] })).toEqual({ ok: true, send: { kind: "release", refundId: "r1", reason: "Gone home" } });
+    expect(putRightFor(draft, { ...at, held: [refund("r1"), refund("r2")] })).toEqual({ ok: false, problems: { payout: "Choose the payout." } });
+    expect(putRightFor({ ...draft, refundId: "r2" }, { ...at, held: [refund("r1"), refund("r2")] })).toEqual({ ok: true, send: { kind: "release", refundId: "r2", reason: "Gone home" } });
+  });
+});
+
+describe("the charges of a payment's visit not billed yet", () => {
+  function charge(over: Partial<Charge>): Charge {
+    return { id: "c1", code: "URINE", name: "Urine test", category: "lab", quantity: "1.000", unitPriceCents: 30_000, amountCents: 30_000, serviceDate: "2026-12-20", bedDay: false, manualReason: null, capturedAt: "2026-12-20T08:00:00.000Z", cancelledAt: null, cancellationReason: null, invoiceId: null, invoiceNumber: null, ...over };
+  }
+
+  it("are those standing, charged, and on no live bill", () => {
+    expect(unbilledCharges([
+      charge({}),
+      charge({ id: "billed", invoiceId: "i1", invoiceNumber: "INV-2026-000518" }),
+      charge({ id: "draft", invoiceId: "i2" }),
+      charge({ id: "cancelled", cancelledAt: "2026-12-20T09:00:00.000Z" }),
+      charge({ id: "free", amountCents: 0 }),
+    ])).toEqual([{ id: "charge:c1", chargeId: "c1", description: "Urine test", amountCents: 30_000 }]);
+  });
+});
+
+describe("a payment's payouts held", () => {
+  it("are its refunds started and neither paid out nor undone", () => {
+    const base = { amountCents: 60_000, status: "approved" as const, documentId: null, number: null, payoutStartedByName: null, payoutStartedAt: null, paidAt: null, reversedAt: null };
+    const started = { payoutStartedByName: "Akinyi Otieno", payoutStartedAt: "2026-12-20T08:00:00.000Z" };
+    const payment = { refunds: [
+      { ...base, id: "open" },
+      { ...base, ...started, id: "held" },
+      { ...base, ...started, id: "paid", paidAt: "2026-12-20T09:00:00.000Z" },
+    ] } as PaymentRecord;
+    expect(heldPayouts(payment).map(refund => refund.id)).toEqual(["held"]);
+  });
+});
+
+describe("a refund's payout", () => {
+  it("is open, the cashier's own, or another cashier's", () => {
+    expect(payoutStage({ payoutStartedBy: null }, "m1")).toBe("open");
+    expect(payoutStage({ payoutStartedBy: "m1" }, "m1")).toBe("mine");
+    expect(payoutStage({ payoutStartedBy: "m2" }, "m1")).toBe("theirs");
+  });
+
+  it("is started first by M-Pesa or bank, with nothing typed, then paid with its reference", () => {
+    expect(payoutFor({ method: "mpesa", reference: "" }, "open")).toEqual({ ok: true, send: { step: "start" } });
+    expect(payoutFor({ method: "bank", reference: "FT1" }, "open")).toEqual({ ok: true, send: { step: "start" } });
+    expect(payoutFor({ method: "mpesa", reference: "" }, "mine")).toEqual({ ok: false, problems: { reference: "Type the reference." } });
+    expect(payoutFor({ method: "mpesa", reference: "SKL4H7XQ2P" }, "mine")).toEqual({ ok: true, send: { step: "pay", pay: { method: "mpesa", reference: "SKL4H7XQ2P" } } });
+  });
+
+  it("is paid at once in cash or card, started or not", () => {
+    expect(payoutFor({ method: "cash", reference: "" }, "open")).toEqual({ ok: true, send: { step: "pay", pay: { method: "cash" } } });
+    expect(payoutFor({ method: "card", reference: "AUTH 4455" }, "mine")).toEqual({ ok: true, send: { step: "pay", pay: { method: "card", reference: "AUTH 4455" } } });
+    expect(payoutFor({ method: null, reference: "" }, "open")).toEqual({ ok: false, problems: { method: "Choose how it is given back." } });
   });
 });
 

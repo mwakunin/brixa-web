@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 
 import type { DueVisit, MpesaPayment } from "@/lib/cashier";
 
@@ -63,6 +63,21 @@ export function useBill(encounterId: string, enabled: boolean) {
     enabled,
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
+  });
+}
+
+/**
+ * The charges of the visits a payment touches, to put a wrong one right on
+ * the Money desk: read, and audited, once a charge is asked about.
+ */
+export function useBills(encounterIds: readonly string[], enabled: boolean) {
+  return useQueries({
+    queries: encounterIds.map(encounterId => ({
+      queryKey: billKey(encounterId),
+      queryFn: async () => unwrap(api.GET("/encounters/{id}/charges", { params: { path: { id: encounterId } } })),
+      enabled,
+      refetchOnWindowFocus: false,
+    })),
   });
 }
 

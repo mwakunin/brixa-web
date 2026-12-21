@@ -15,16 +15,17 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { approvalsKey } from "@/hooks/use-approvals";
 import { useBusinessDate } from "@/hooks/use-business-date";
-import { accountKey, dueKey } from "@/hooks/use-cashier";
-import { paymentKey, paymentSearchKey, refundsKey, reversalsKey, useInvoices, usePaymentRecord } from "@/hooks/use-payments";
+import { accountKey, dueKey, useBills } from "@/hooks/use-cashier";
+import { paymentKey, paymentSearchKey, refundsKey, reversalsKey, toPayKey, useInvoices, usePaymentRecord } from "@/hooks/use-payments";
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { adjustmentsKey } from "@/hooks/use-waivers";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
 import { printedSince } from "@/lib/dates";
+import { documentFailureText, documentTab, openDocument } from "@/lib/documents";
 import { centsFromShillings, formatKes } from "@/lib/money";
-import { creditLines, emptyPutRight, liveAllocations, putRightFor, refundAmount, REVERSAL_REASONS } from "@/lib/payments";
+import { creditLines, emptyPutRight, heldPayouts, liveAllocations, putRightFor, refundAmount, REVERSAL_REASONS, unbilledCharges } from "@/lib/payments";
 import { en } from "@/strings/en";
 
 const words = en.money;
@@ -61,6 +62,12 @@ async function sendPutRight(paymentId: string, send: PutRightSend, key: string, 
     case "credit":
       await unwrap(api.POST("/invoices/{id}/adjustments", { params: { path: { id: send.invoiceId } }, headers, signal, body: { kind: "credit_note", amountCents: send.amountCents, reason: send.reason } }));
       break;
+    case "cancel_charge":
+      await unwrap(api.POST("/charges/{id}/cancel", { params: { path: { id: send.chargeId } }, headers, signal, body: { reason: send.reason } }));
+      break;
+    case "release":
+      await unwrap(api.POST("/refunds/{id}/release-payout", { params: { path: { id: send.refundId } }, headers, signal, body: { reason: send.reason } }));
+      break;
   }
   return send.kind;
 }
@@ -68,7 +75,9 @@ async function sendPutRight(paymentId: string, send: PutRightSend, key: string, 
 /**
  * A payment found, and putting it right (board 13). On the Money desk,
  * finance or the administrator reverses it, takes it off the wrong bill,
- * asks to give money back, or asks for a credit note on a wrong charge. At
+ * asks to give money back, asks for a credit note on a wrong charge or
+ * cancels one not billed yet, or releases a payout a cashier started and
+ * cannot finish. A refund paid out prints its slip again here. At
  * the cashier (`asks`), the cashier asks to reverse it or to give money
  * back, and finance or the in-charge decides under Approvals.
  *
@@ -95,13 +104,21 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
   const main = useRef<HTMLButtonElement>(null);
   const work = useRef<HTMLDivElement>(null);
   const choiceId = useId();
+  const [printProblem, setPrintProblem] = useState<string | null>(null);
 
   const payment = record.data;
   const allocations = payment ? liveAllocations(payment) : [];
-  const invoices = useInvoices([...new Set(allocations.map(allocation => allocation.invoiceId))], !asks && draft.choice === "credit");
+  const asked = !asks && draft.choice === "credit";
+  const invoices = useInvoices([...new Set(allocations.map(allocation => allocation.invoiceId))], asked);
   const invoicesRead = invoices.every(invoice => invoice.isSuccess);
   const lines = invoicesRead ? creditLines(invoices.map(invoice => invoice.data!)) : [];
-  const invoiceFailed = invoices.find(invoice => invoice.isError)?.error;
+  // The visits the payment touches: its own, and its bills'. Their charges no bill asks for yet are cancelled, not credited.
+  const visits = invoicesRead ? [...new Set([payment?.encounterId, ...invoices.map(invoice => invoice.data!.encounterId)].filter((visit): visit is string => !!visit))] : [];
+  const bills = useBills(visits, asked && invoicesRead);
+  const chargesRead = invoicesRead && bills.every(bill => bill.isSuccess);
+  const unbilled = chargesRead ? unbilledCharges(bills.flatMap(bill => bill.data!.charges)) : [];
+  const chargesFailed = [...invoices, ...bills].find(read => read.isError)?.error;
+  const held = payment ? heldPayouts(payment) : [];
 
   const putRight = useRepeatSafe<Sending, Sent>(action, async ({ key, body }, signal) => {
     try {
@@ -117,6 +134,8 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
       void queryClient.invalidateQueries({ queryKey: adjustmentsKey });
       void queryClient.invalidateQueries({ queryKey: dueKey });
       void queryClient.invalidateQueries({ queryKey: ["invoices"] });
+      void queryClient.invalidateQueries({ queryKey: ["encounters"] });
+      void queryClient.invalidateQueries({ queryKey: toPayKey });
       // What the patient owes, and the credit they hold, at the cashier.
       const patientId = queryClient.getQueryData<PaymentRecord>(paymentKey(id))?.patient?.id;
       if (patientId)
@@ -133,7 +152,7 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
       setDraft(emptyPutRight);
   }
   const waiting = waitingIn(state);
-  const held = state.kind === "sending" || waiting !== null;
+  const sendingHeld = state.kind === "sending" || waiting !== null;
   // While what was sent waits for its answer, it shows as it was sent.
   const shown = waiting?.body.draft ?? draft;
 
@@ -182,7 +201,7 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
       await putRight.press(waiting.body);
     }
     else {
-      const result = putRightFor(draft, { asks, unallocatedCents: payment!.unallocatedCents, lines });
+      const result = putRightFor(draft, { asks, unallocatedCents: payment!.unallocatedCents, lines, unbilled, held });
       if (!result.ok) {
         setProblems(result.problems);
         setPointed(count => count + 1);
@@ -195,7 +214,17 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
     }
   }
 
-  const offered: PutRight[] = asks ? ["reverse", "refund"] : allocations.length > 0 ? ["reverse", "move", "refund", "credit"] : ["reverse", "refund"];
+  const offered: PutRight[] = asks
+    ? ["reverse", "refund"]
+    : [
+        "reverse",
+        ...(allocations.length > 0 ? ["move" as const] : []),
+        "refund",
+        // A charge is wrong on a bill the payment is on, or on its visit, billed or not.
+        ...(allocations.length > 0 || payment.encounterId ? ["credit" as const] : []),
+        // A payout a cashier started and cannot finish.
+        ...(held.length > 0 ? ["release" as const] : []),
+      ];
   // A reversal already asked for is decided in Approvals, not asked for again.
   const choices = payment.reversalRequestId ? offered.filter(choice => choice !== "reverse") : offered;
   const amount = formatKes(payment.amountCents);
@@ -204,6 +233,8 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
   const nothingLeft = shown.choice === "refund" && payment.unallocatedCents === 0 && !waiting;
   const chosenBill = allocations.find(allocation => allocation.id === shown.allocationId);
   const chosenLine = lines.find(line => line.id === shown.lineId);
+  const chosenCharge = unbilled.find(charge => charge.id === shown.lineId);
+  const chosenPayout = held.length === 1 ? held[0] : held.find(refund => refund.id === shown.refundId);
   const label = state.kind === "sending"
     ? words.sending
     : state.kind === "no_answer"
@@ -215,8 +246,15 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
           : shown.choice === "refund"
             ? (refundCents ? words.refund(formatKes(refundCents)) : words.refundBare)
             : shown.choice === "credit"
-              ? (chosenLine ? words.credit(formatKes(chosenLine.amountCents)) : words.creditBare)
-              : words.choose;
+              ? (chosenLine ? words.credit(formatKes(chosenLine.amountCents)) : chosenCharge ? words.cancelCharge(formatKes(chosenCharge.amountCents)) : words.creditBare)
+              : shown.choice === "release"
+                ? (chosenPayout ? words.release(formatKes(chosenPayout.amountCents)) : words.releaseBare)
+                : words.choose;
+
+  function print(documentId: string) {
+    setPrintProblem(null);
+    openDocument(documentId, documentTab()).catch(error => setPrintProblem(documentFailureText(error)));
+  }
 
   return (
     <section aria-label={words.thePayment} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
@@ -238,6 +276,11 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
           <Alert variant="done">
             <AlertTitle>{words.done[state.result]}</AlertTitle>
             <AlertDescription>{words.doneHelp[state.result]}</AlertDescription>
+          </Alert>
+        )}
+        {printProblem && (
+          <Alert variant="problem">
+            <AlertDescription>{printProblem}</AlertDescription>
           </Alert>
         )}
         {payment.reversedAt && (
@@ -265,12 +308,24 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
           </Fact>
           {payment.unallocatedCents > 0 && <Fact label={words.leftOver}>{formatKes(payment.unallocatedCents)}</Fact>}
           <Fact label={words.givenBack}>
-            {payment.refunds.length === 0 ? words.nothingBack : payment.refunds.map(refund => <span key={refund.id} className="block">{words.refundLine(formatKes(refund.amountCents), words.refundStates[refundState(refund)])}</span>)}
+            {payment.refunds.length === 0
+              ? words.nothingBack
+              : payment.refunds.map(refund => (
+                  <span key={refund.id} className="flex flex-wrap items-center gap-x-3">
+                    {refund.payoutStartedAt && !refund.paidAt
+                      ? words.refundLine(formatKes(refund.amountCents), words.beingPaidOut(refund.payoutStartedByName ?? "", printedSince(new Date(refund.payoutStartedAt), today)))
+                      : words.refundLine(formatKes(refund.amountCents), words.refundStates[refundState(refund)])}
+                    {/* Its slip, for the patient to sign, printed again. */}
+                    {refund.paidAt && !refund.reversedAt && refund.documentId && refund.number && (
+                      <Button variant="link" onClick={() => print(refund.documentId!)}>{words.printSlip(refund.number)}</Button>
+                    )}
+                  </span>
+                ))}
           </Fact>
         </dl>
         {!payment.reversedAt && (
           // Held as sent while its answer is awaited.
-          <fieldset disabled={held} className="flex min-w-0 flex-col gap-4 border-t border-secondary pt-5">
+          <fieldset disabled={sendingHeld} className="flex min-w-0 flex-col gap-4 border-t border-secondary pt-5">
             <div role="group" aria-labelledby={choiceId} className="flex flex-col gap-2">
               <p id={choiceId} className="text-lg font-semibold">{words.whatWrong}</p>
               <div className="flex flex-wrap gap-2">
@@ -291,7 +346,7 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
                 noteHint={asks ? words.noteSeen : words.noteKept}
                 noteMax={REASON_MAX - 20}
                 problem={problems.why ? { kind: shown.why.code === null ? "choose" : "say", text: problems.why } : null}
-                held={held}
+                held={sendingHeld}
                 onChange={why => change({ why })}
               />
             )}
@@ -331,35 +386,52 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
                 ))}
             {shown.choice === "credit" && (
               <>
-                {invoiceFailed
+                {chargesFailed
                   ? (
                       <Alert variant="problem">
-                        <AlertDescription>{words.chargesFailed(failureText(invoiceFailed))}</AlertDescription>
-                        <Button variant="link" className="self-start" onClick={() => invoices.forEach(invoice => void invoice.refetch())}>{en.errors.tryAgain}</Button>
+                        <AlertDescription>{words.chargesFailed(failureText(chargesFailed))}</AlertDescription>
+                        <Button variant="link" className="self-start" onClick={() => [...invoices, ...bills].forEach(read => read.isError && void read.refetch())}>{en.errors.tryAgain}</Button>
                       </Alert>
                     )
-                  : !invoicesRead
+                  : !chargesRead
                       ? <p role="status" className="text-muted-foreground">{words.chargesChecking}</p>
-                      : lines.length === 0
+                      : lines.length === 0 && unbilled.length === 0
                         ? <p className="text-secondary-foreground">{words.noCharges}</p>
                         : (
                             <Choose
                               label={words.whichCharge}
                               problem={problems.line}
-                              options={lines.map(line => ({ id: line.id, label: words.chargeLine(line.description, formatKes(line.amountCents)) }))}
+                              options={[
+                                ...lines.map(line => ({ id: line.id, label: words.chargeLine(line.description, formatKes(line.amountCents)) })),
+                                ...unbilled.map(charge => ({ id: charge.id, label: words.unbilledLine(charge.description, formatKes(charge.amountCents)) })),
+                              ]}
                               chosen={shown.lineId}
                               onChoose={lineId => change({ lineId })}
                             />
                           )}
                 <TextField
                   label={words.why}
-                  hint={words.creditHint}
+                  hint={chosenCharge ? words.cancelHint : words.creditHint}
                   autoComplete="off"
-                  maxLength={REASON_MAX - (chosenLine?.description.length ?? 0) - 2}
+                  maxLength={REASON_MAX - (chosenLine ? chosenLine.description.length + 2 : 0)}
                   value={shown.reason}
                   problem={problems.reason}
                   onChange={event => change({ reason: event.target.value })}
                 />
+              </>
+            )}
+            {shown.choice === "release" && (
+              <>
+                {held.length > 1 && (
+                  <Choose
+                    label={words.whichPayout}
+                    problem={problems.payout}
+                    options={held.map(refund => ({ id: refund.id, label: words.payoutLine(formatKes(refund.amountCents), refund.payoutStartedByName ?? "", printedSince(new Date(refund.payoutStartedAt!), today)) }))}
+                    chosen={shown.refundId}
+                    onChoose={refundId => change({ refundId })}
+                  />
+                )}
+                <TextField label={words.why} hint={words.releaseHint} autoComplete="off" maxLength={REASON_MAX} value={shown.reason} problem={problems.reason} onChange={event => change({ reason: event.target.value })} />
               </>
             )}
           </fieldset>

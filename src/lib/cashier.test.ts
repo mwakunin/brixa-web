@@ -16,6 +16,8 @@ const charge: Charge = {
   capturedAt: "2026-11-23T06:10:00.000Z",
   cancelledAt: null,
   cancellationReason: null,
+  invoiceId: null,
+  invoiceNumber: null,
 };
 
 describe("a quantity on the bill", () => {
