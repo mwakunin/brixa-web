@@ -6977,17 +6977,22 @@ const pharmacyFlow: Flow = {
       }
     });
 
-    await step("a controlled drug is not handed over until its witness is chosen, and the register names them", async () => {
+    await step("a controlled drug's witness is asked for once handing over is pressed, not before; it is not handed over until they are chosen, and the register names them", async () => {
       await panel.getByRole("button", { name: /^Prepare/ }).click();
       await done("Prepared").waitFor();
       const [prepared] = await preparedNow(3);
       expect("prepared", prepared!.lines.map(line => [line.name, line.quantity]), [["Morphine 10 mg/mL injection", 2]]);
       const before = handOverKeys.length;
-      const press = panel.getByRole("button", { name: `Hand over to ${fourth}` });
+      const witness = panel.getByLabel("Witnessed by");
+      expect("a witness asked for before handing over is pressed", await witness.count(), 0);
+      await panel.getByRole("button", { name: `Hand over to ${fourth} now` }).click();
+      await witness.locator("option", { hasText: "Dennis Mutiso" }).waitFor({ state: "attached" });
+      expect("the keyboard, at the witness", await focused(witness), true);
+      expect("a problem said before anything was missed", await panel.getByText("Choose who saw it handed over.").count(), 0);
+      const press = panel.getByRole("button", { name: `Hand over to ${fourth}`, exact: true });
       await press.click();
       await panel.getByText("Choose who saw it handed over.").waitFor();
-      const witness = panel.getByLabel("Witnessed by");
-      expect("the keyboard, at the witness", await focused(witness), true);
+      expect("the keyboard, back at the witness", await focused(witness), true);
       expect("hand-overs sent", handOverKeys.length - before, 0);
       expect("the pharmacist, among the witnesses", await witness.locator("option", { hasText: "Faith Atieno" }).count(), 0);
       await witness.selectOption({ label: "Dennis Mutiso" });

@@ -17,7 +17,7 @@ const words = en.staffChoice;
  * or who checked a delivery. Never the person choosing, whom the API refuses.
  * The names are read when it is first shown.
  */
-export function StaffChoice({ label, hint, value, onChange, problem, disabled = false, selectRef }: {
+export function StaffChoice({ label, hint, value, onChange, problem, disabled = false, selectRef, autoFocus = false }: {
   label: string;
   hint?: string;
   /** The membership chosen, or "" for none. */
@@ -27,6 +27,8 @@ export function StaffChoice({ label, hint, value, onChange, problem, disabled = 
   problem?: string;
   disabled?: boolean;
   selectRef?: React.Ref<HTMLSelectElement>;
+  /** Whether it takes the keyboard as it is shown. */
+  autoFocus?: boolean;
 }) {
   const id = useId();
   const hintId = `${id}-hint`;
@@ -39,7 +41,10 @@ export function StaffChoice({ label, hint, value, onChange, problem, disabled = 
     <div className="flex min-w-0 flex-col gap-1.5">
       <label htmlFor={id} className="font-semibold">{label}</label>
       <select
+        // It cannot take the keyboard until the names are read: it is made again then.
+        key={staff.data ? "read" : "reading"}
         id={id}
+        autoFocus={autoFocus}
         ref={selectRef}
         value={value}
         disabled={disabled || !staff.data}

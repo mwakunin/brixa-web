@@ -41,7 +41,8 @@ type HandingOver = { witnessId?: string };
  *
  * A controlled drug is handed over before a witness, chosen from the staff
  * (gap 46): asked for when the prescription says a medicine is one, or when
- * the API refuses the hand-over for want of one.
+ * the API refuses the hand-over for want of one. Just prepared, it is asked
+ * for only once handing over is pressed.
  *
  * How each medicine is taken, to tell the patient, and their allergies come
  * with the prescription, read as the panel is opened.
@@ -107,7 +108,9 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
   }
   // Just prepared: the patient goes to pay, and the pharmacy goes on. Nothing is where Prepare was pressed, as handing
   // over cannot be undone: Prepare pressed twice would hand it over as well.
-  const apart = justPrepared && !held && handOver.state.kind === "ready" && cancel.state.kind === "ready";
+  // Pressed for a controlled drug, handing over asks for its witness first, as when it is opened from the list.
+  const [handingNow, setHandingNow] = useState(false);
+  const apart = justPrepared && !handingNow && !held && handOver.state.kind === "ready" && cancel.state.kind === "ready";
 
   const shown = useEffectEvent(onShown);
   useEffect(() => {
@@ -133,6 +136,10 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
   }, [pointed]);
 
   async function pressHandOver() {
+    if (apart && witnessed) {
+      setHandingNow(true);
+      return;
+    }
     if (!handing && witnessed && witness === "") {
       setWitnessMissing(true);
       witnessField.current?.focus();
@@ -184,6 +191,7 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
       problem={witnessMissing ? words.witnessMissing : undefined}
       disabled={held || sending}
       selectRef={witnessField}
+      autoFocus={handingNow}
     />
   );
 
@@ -213,7 +221,6 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
               <AlertTitle>{words.preparedTitle}</AlertTitle>
               <AlertDescription>{dispense.unpaid ? words.preparedUnpaid(name) : words.preparedPaid}</AlertDescription>
             </Alert>
-            {apart && witnessChoice}
             {apart && (
               <div className="flex flex-wrap gap-3">
                 {next && <Button className="max-w-full shrink" onClick={() => onNext(next)}>{words.openNext(next.patient.name)}</Button>}
