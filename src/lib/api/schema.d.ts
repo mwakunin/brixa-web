@@ -34846,7 +34846,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel a charge
-         * @description One not on a live bill, with why; one on a bill is taken off by a credit note (`on_invoice`).
+         * @description One not on a live bill, with why; one on a finalised bill is taken off by a credit note, and one on a draft once the draft is discarded (`on_invoice`).
          */
         post: {
             parameters: {

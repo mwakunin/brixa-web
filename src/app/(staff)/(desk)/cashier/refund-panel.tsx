@@ -16,7 +16,7 @@ import { refundsKey, toPayKey } from "@/hooks/use-payments";
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
+import { IDEMPOTENCY_HEADER, unwrapReplayed, waitingIn } from "@/lib/api/repeat-safe";
 import { printedSince } from "@/lib/dates";
 import { documentFailureText, documentTab, openDocument } from "@/lib/documents";
 import { formatKes } from "@/lib/money";
@@ -85,11 +85,14 @@ export function RefundPanel({ id, listed, listRead }: {
         const paid = await unwrap(api.POST("/refunds/{id}/pay", { ...sent, body: body.send.pay }));
         return { step: "pay", paid: { documentId: paid.documentId, number: paid.number ?? "", amountCents: paid.amountCents } };
       }
-      const refund = body.send.step === "start"
-        ? await unwrap(api.POST("/refunds/{id}/start-payout", sent))
-        : await unwrap(api.POST("/refunds/{id}/release-payout", { ...sent, body: {} }));
-      // Shown at once as it now stands, before the list is read again.
-      queryClient.setQueryData<Refund[]>(toPayKey, list => list?.map(known => known.id === id ? refund : known));
+      const { data: refund, replayed } = body.send.step === "start"
+        ? await unwrapReplayed(api.POST("/refunds/{id}/start-payout", sent))
+        : await unwrapReplayed(api.POST("/refunds/{id}/release-payout", { ...sent, body: {} }));
+      // Shown at once as it now stands, before the list is read again. An answer given again, from the first time the
+      // key was sent, may be older than a read made since (released meanwhile, and started by another cashier): it is
+      // not put in, so it never tells this cashier to send the money; the list is only read again.
+      if (!replayed)
+        queryClient.setQueryData<Refund[]>(toPayKey, list => list?.map(known => known.id === id ? refund : known));
       return { step: body.send.step, refund };
     }
     finally {

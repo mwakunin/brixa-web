@@ -2914,10 +2914,11 @@ const moneyFlow: Flow = {
       await financeContext?.close();
       if (!cashier || !facilityId)
         return;
-      if (unbilledId)
-        await ok("cancelling the charge not billed", cashier.post(`${API_URL}/charges/${unbilledId}/cancel`, { headers: as(), data: { reason: "Flows: cleaning up" } }));
-      if (creditId || refundApproved) {
+      if (unbilledId || creditId || refundApproved) {
         const finance = await elsewhereAs("finance");
+        // A cashier does not cancel a charge: finance does.
+        if (unbilledId)
+          await ok("cancelling the charge not billed", finance.post(`${API_URL}/charges/${unbilledId}/cancel`, { headers: as(), data: { reason: "Flows: cleaning up" } }));
         // Only whoever asked withdraws it: finance.
         if (creditId)
           await ok("withdrawing the credit note", finance.post(`${API_URL}/adjustments/${creditId}/withdraw`, { headers: as() }));
