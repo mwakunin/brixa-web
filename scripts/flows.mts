@@ -6253,7 +6253,7 @@ const glassFlow: Flow = {
 
 const pharmacyFlow: Flow = {
   name: "pharmacy",
-  about: "the pharmacist opens a made-up patient's prescription, chooses what to give it from, hears the price, prepares part of it through a lost answer and hands it over not paid, marks the rest not supplied, cancels another's preparation, is refused what the shelf or another desk does not allow, and a technician is told what a pharmacist prepares",
+  about: "the pharmacist opens a made-up patient's prescription, chooses what to give it from, hears the price, prepares part of it through a lost answer and hands it over not paid, marks the rest not supplied, hands a controlled drug over before a witness, cancels another's preparation, is refused what the shelf or another desk does not allow, and a technician is told what a pharmacist prepares",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -6436,7 +6436,7 @@ const pharmacyFlow: Flow = {
       await heading(page).filter({ hasText: "Nobody chosen" }).waitFor();
       const row = work.getByRole("listitem").filter({ hasText: first });
       await row.filter({ hasText: /RX-\S+ · 2 medicines · waiting/ }).waitFor();
-      await work.getByRole("listitem").filter({ hasText: fourth }).getByText("2 out of stock", { exact: true }).waitFor();
+      await work.getByRole("listitem").filter({ hasText: fourth }).getByText("1 out of stock", { exact: true }).waitFor();
       await row.getByRole("button").hover();
       expect("prescriptions read", opened, []);
     });
@@ -6909,6 +6909,8 @@ const pharmacyFlow: Flow = {
         await route.fulfill({ response: await route.fetch(), status: 200, json: { lines: lines.map(line => ({ ...line, quantity: 1, baseUnit: "bottle", amountCents: 15_000, unitPriceCents: 15_000, completes: false, code: "BOTTLE", name: "Bottle" })), totalCents: 15_000 } });
       });
       await open(fourth);
+      // Only the suspension is worked on here.
+      await section(/^Morphine/).getByRole("button", { name: "Not now", exact: true }).click();
       const bottle = section(/^Paracetamol 120 mg/);
       expect("the products, scrolling on their own", await bottle.getByRole("button", { name: /^Paracetamol suspension 0/ }).evaluate(button => button.parentElement!.scrollHeight > button.parentElement!.clientHeight), true);
       await bottle.getByRole("button", { name: /^Paracetamol suspension 8/ }).click();
@@ -6957,8 +6959,7 @@ const pharmacyFlow: Flow = {
       await page.reload();
       await open(fourth);
       await section(/^Paracetamol 120 mg/).getByText("We do not stock this.", { exact: true }).waitFor();
-      await section(/^Morphine/).getByText("We do not stock this.", { exact: true }).waitFor();
-      expect("a button to prepare", await panel.getByRole("button", { name: /^Prepare/ }).count(), 0);
+      expect("the only product, chosen", await section(/^Morphine/).getByRole("button", { name: /^Morphine 10 mg\/mL injection/ }).getAttribute("aria-pressed"), "true");
       const { context: techContext } = await freshContext(browser);
       try {
         const tech = await techContext.newPage();
@@ -6974,6 +6975,30 @@ const pharmacyFlow: Flow = {
       finally {
         await techContext.close();
       }
+    });
+
+    await step("a controlled drug is not handed over until its witness is chosen, and the register names them", async () => {
+      await panel.getByRole("button", { name: /^Prepare/ }).click();
+      await done("Prepared").waitFor();
+      const [prepared] = await preparedNow(3);
+      expect("prepared", prepared!.lines.map(line => [line.name, line.quantity]), [["Morphine 10 mg/mL injection", 2]]);
+      const before = handOverKeys.length;
+      const press = panel.getByRole("button", { name: `Hand over to ${fourth}` });
+      await press.click();
+      await panel.getByText("Choose who saw it handed over.").waitFor();
+      const witness = panel.getByLabel("Witnessed by");
+      expect("the keyboard, at the witness", await focused(witness), true);
+      expect("hand-overs sent", handOverKeys.length - before, 0);
+      expect("the pharmacist, among the witnesses", await witness.locator("option", { hasText: "Faith Atieno" }).count(), 0);
+      await witness.selectOption({ label: "Dennis Mutiso" });
+      handedOver.push(...prepared!.lines);
+      await press.click();
+      await done(`Handed over to ${fourth}`).waitFor();
+      const drugs = (await (await ok("reading the controlled drugs", context.request.get(`${API_URL}/controlled-drugs`, { headers: as() }))).json() as { drugs: { code: string; genericName: string; stores: { storeId: string }[] }[] }).drugs;
+      const morphine = drugs.find(one => one.genericName === "Morphine")!;
+      const { lines } = await (await ok("reading the register", context.request.get(`${API_URL}/controlled-register?drugCode=${encodeURIComponent(morphine.code)}&storeId=${morphine.stores[0]!.storeId}`, { headers: as() }))).json() as { lines: { quantityOut: number; patient: { name: string } | null; witness: string | null }[] };
+      const line = lines.filter(one => one.patient?.name.includes(familyName)).at(-1);
+      expect("the register's line", [line?.quantityOut, line?.witness], [2, "Dennis Mutiso"]);
     });
 
     /** Does each, whatever another met, and then fails with all that went wrong. */
@@ -7977,7 +8002,7 @@ const storesFlow: Flow = {
 
 const countsFlow: Flow = {
   name: "counts",
-  about: "the storekeeper counts one item blind, each box kept as it is left, once through a lost answer; the difference waits for approval, is rejected, and the item is counted again as expected; a batch not on the sheet is added, a count is cancelled with why, and a controlled drug waits for a pharmacist",
+  about: "the storekeeper counts one item blind, each box kept as it is left, once through a lost answer; the difference waits for approval, is rejected, and the item is counted again as expected; a batch not on the sheet is added, a count is cancelled with why, and a controlled drug is counted by a pharmacist, before a witness",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -8190,13 +8215,6 @@ const countsFlow: Flow = {
     });
 
     await step("the whole pharmacy is one press, and a sheet with a controlled drug is not a storekeeper's to finish", async () => {
-      // The seed has no controlled drug in stock yet: the item is told as one.
-      await page.route("**/stock-items", async (route) => {
-        const answered = await route.fetch();
-        const body = await answered.json() as { items: { id: string; drug: { controlled: boolean } | null }[] };
-        await route.fulfill({ response: answered, json: { items: body.items.map(one => (one.id === item.stockItemId ? { ...one, drug: { ...one.drug, controlled: true } } : one)) } });
-      });
-      await page.reload();
       await list().getByRole("button", { name: "The whole pharmacy" }).click();
       await count().getByText("so a pharmacist finishes the count, before a witness").waitFor();
       expect("buttons to finish it", await finish().count(), 0);
@@ -8205,7 +8223,37 @@ const countsFlow: Flow = {
       await count().getByLabel("Find an item or batch").fill("paracetamol 500");
       expect("lines found", await count().getByRole("textbox").count(), batches.length);
       await cancelIt("Flows: opened by mistake");
-      await page.unroute("**/stock-items");
+    });
+
+    await step("a pharmacist finishes a count of a controlled drug, once its witness is chosen", async () => {
+      const morphine = ((await read(`/stores/${storeId}/stock`)).items as Held[]).find(one => one.name.startsWith("Morphine"))!;
+      const { context: desk } = await freshContext(browser);
+      try {
+        const theirs = await desk.newPage();
+        await authRoom(1);
+        await signInAs(theirs, seeded("pharmacy"), SEED_PASSWORD);
+        await theirs.waitForURL("**/pharmacy");
+        await theirs.goto(`${APP_URL}/counts`);
+        const sheet = theirs.getByRole("region", { name: "The count" });
+        await theirs.getByRole("button", { name: "A shelf or some items" }).click();
+        await sheet.getByRole("checkbox", { name: /^Morphine/ }).check();
+        await sheet.getByRole("button", { name: /^Start the count of/ }).click();
+        for (const batch of morphine.batches)
+          await sheet.getByRole("textbox", { name: new RegExp(`batch ${batch.batchNumber}, counted$`) }).fill(String(batch.onHand));
+        await sheet.getByRole("button", { name: "Finish the count" }).click();
+        await sheet.getByText("Choose who saw it counted.").waitFor();
+        const witness = sheet.getByLabel("Witnessed by");
+        expect("the keyboard, at the witness", await focused(witness), true);
+        expect("still counting", (await latest()).status, "counting");
+        await witness.selectOption({ label: "Dennis Mutiso" });
+        const sent = theirs.waitForRequest(made => made.method() === "POST" && made.url().endsWith("/submit"));
+        await sheet.getByRole("button", { name: "Finish the count" }).click();
+        expect("the witness sent", typeof ((await sent).postDataJSON() as { witnessId?: string }).witnessId, "string");
+        await sheet.getByText("Finished: all as expected").waitFor();
+      }
+      finally {
+        await desk.close();
+      }
     });
 
     await step("no count is left open, and no correction waiting", async () => {
