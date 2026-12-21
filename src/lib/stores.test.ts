@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { DeliveryDraft, ItemListed, Received, Store } from "./stores";
 
 import { ApiError } from "./api/refusal";
-import { daysLeftIfSoon, deliveryChecked, emptyDelivery, emptyLine, itemsFound, levelTyped, mayReceive, maySetLevels, pharmacyStore, receivedWarnings, refusedLine, storesRefusal, unitsCounted } from "./stores";
+import { daysLeftIfSoon, deliveryChecked, emptyDelivery, emptyLine, itemsFound, levelTyped, mayReceive, maySetLevels, pharmacyStore, receivedWarnings, refusedLine, storeSaid, storesRefusal, unitsCounted } from "./stores";
 
 const store = (over: Partial<Store>): Store => ({ id: "st-1", name: "Pharmacy", kind: "pharmacy", isActive: true, ...over });
 
@@ -17,6 +17,13 @@ describe("the store the pharmacy's stock is in", () => {
     expect(pharmacyStore([store({ id: "a", kind: "other" }), store({ id: "b", kind: "main" })])).toBeNull();
     expect(pharmacyStore([store({ isActive: false })])).toBeNull();
     expect(pharmacyStore([])).toBeNull();
+  });
+});
+
+describe("a store in a sentence", () => {
+  it("is the pharmacy, whatever it is called here, and any other by its name", () => {
+    expect(storeSaid(store({ name: "OPD chemist" }))).toBe("the pharmacy");
+    expect(storeSaid(store({ kind: "main", name: "Main store" }))).toBe("Main store");
   });
 });
 

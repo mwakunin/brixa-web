@@ -17,7 +17,7 @@ import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
 import { unitName } from "@/lib/pharmacy";
-import { daysLeftIfSoon, deliveryChecked, emptyLine, grouped, refusedLine, storesRefusal } from "@/lib/stores";
+import { daysLeftIfSoon, deliveryChecked, emptyLine, grouped, refusedLine, storeSaid, storesRefusal } from "@/lib/stores";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
@@ -102,7 +102,7 @@ export function DeliveryForm({ store, draft, setDraft, onReceived }: {
     <section aria-label={words.theDelivery} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
       <div className="flex flex-none flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-secondary px-6 py-3.5">
         <h1 className="text-name font-bold">{words.newDelivery}</h1>
-        <span className="text-lg text-secondary-foreground">{words.into(store.name)}</span>
+        <span className="text-lg text-secondary-foreground">{words.into(storeSaid(store))}</span>
       </div>
       <Work workRef={work}>
         <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 2xl:grid-cols-4">
@@ -145,6 +145,7 @@ export function DeliveryForm({ store, draft, setDraft, onReceived }: {
             <Button variant="link" className="self-start" onClick={() => void items.refetch()}>{en.errors.tryAgain}</Button>
           </Alert>
         )}
+        <p className="text-secondary-foreground">{words.costHint}</p>
         {shown.lines.map((line, index) => (
           <LineFields
             key={line.key}
@@ -179,7 +180,7 @@ export function DeliveryForm({ store, draft, setDraft, onReceived }: {
         )}
         <div className="flex flex-wrap gap-3">
           <Button className="flex-[1_1_300px]" disabled={state.kind === "sending"} onClick={press}>
-            {state.kind === "sending" ? words.receiving : state.kind === "no_answer" ? words.tryAgain : words.receive(shown.lines.length, store.name)}
+            {state.kind === "sending" ? words.receiving : state.kind === "no_answer" ? words.tryAgain : words.receive(shown.lines.length, storeSaid(store))}
           </Button>
         </div>
         <p className="text-sm text-muted-foreground">{words.onShelfAtOnce}</p>
@@ -211,7 +212,7 @@ function LineFields({ n, line, items, today, held, problems, refusal, onChange, 
     <fieldset className={cn("flex min-w-0 flex-col gap-3 rounded-lg border px-4 pt-1 pb-4", refusal ? "border-2 border-problem-foreground" : "border-border")}>
       <legend className="px-1 font-semibold">{words.line(n)}</legend>
       <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
-        <div className="flex min-w-[260px] flex-[2_1_300px] flex-col gap-1.5">
+        <div className="flex min-w-0 basis-full flex-col gap-1.5">
           <label htmlFor={`${id}-item`} className="font-semibold">{words.item}</label>
           <select
             id={`${id}-item`}
@@ -229,7 +230,7 @@ function LineFields({ n, line, items, today, held, problems, refusal, onChange, 
           {problems.item && <p id={`${id}-item-problem`} data-problem className="text-sm font-semibold text-problem-foreground">{words.itemProblem}</p>}
         </div>
         <TextField
-          className="w-[150px]"
+          className="w-[140px]"
           label={words.batch}
           value={line.batchNumber}
           maxLength={60}
@@ -238,7 +239,7 @@ function LineFields({ n, line, items, today, held, problems, refusal, onChange, 
           onChange={event => onChange({ batchNumber: event.target.value }, "batch")}
         />
         <TextField
-          className="w-[190px]"
+          className="w-[170px]"
           label={words.expires}
           type="date"
           value={line.expiresOn}
@@ -255,7 +256,7 @@ function LineFields({ n, line, items, today, held, problems, refusal, onChange, 
           problem={problems.quantity && words.quantityProblem}
           onChange={event => onChange({ quantity: event.target.value }, "quantity")}
         />
-        <div className="flex w-[190px] flex-col gap-1.5">
+        <div className="flex w-[170px] flex-col gap-1.5">
           <label htmlFor={`${id}-in`} className="font-semibold">{words.countedIn}</label>
           <select
             id={`${id}-in`}
@@ -269,9 +270,8 @@ function LineFields({ n, line, items, today, held, problems, refusal, onChange, 
           </select>
         </div>
         <TextField
-          className="w-[180px]"
+          className="w-[150px]"
           label={words.cost}
-          hint={words.costHint}
           inputMode="decimal"
           value={line.cost}
           disabled={held}

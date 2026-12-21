@@ -7794,7 +7794,188 @@ const appointmentsFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, leftFlow];
+const storesFlow: Flow = {
+  name: "stores",
+  about: "the storekeeper finds an item, sets the level it is reordered at, receives a delivery someone else checked, once through a lost answer, is refused an expired batch, and reverses a line typed wrong; the technician reads the level, and does not set it",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    const supplier = `Flows Supplies ${RUN}`;
+    const batch = `FL-${RUN}`;
+    let keeper: APIRequestContext | null = null;
+    let facilityId = "";
+    let storeId = "";
+    let onHand = 0;
+    let level = 0;
+    let itemId = "";
+    interface Held { stockItemId: string; code: string; name: string; onHand: number; reorderLevel: number | null }
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    const read = async (path: string) => {
+      const answered = await keeper!.get(`${API_URL}${path}`, { headers: as() });
+      expect(`reading ${path.split("?")[0]}`, answered.status(), 200);
+      return answered.json();
+    };
+    const heldNow = async () => ((await read(`/stores/${storeId}/stock`)).items as Held[]).find(item => item.stockItemId === itemId)!;
+    const item = () => page.getByRole("region", { name: "The item" });
+    const delivery = () => page.getByRole("region", { name: "The delivery" });
+    const receive = () => delivery().getByRole("button", { name: /^Receive 1 line into/ });
+    const openItem = async () => {
+      await page.getByLabel("Find an item").fill("paracetamol 500");
+      await page.getByRole("region", { name: "Needs attention" }).getByRole("button", { name: /^Open Paracetamol 500/ }).click();
+      await item().getByRole("heading", { level: 1 }).filter({ hasText: "Paracetamol 500" }).waitFor();
+    };
+    const fillLine = async (expires: string) => {
+      const choice = delivery().getByLabel("Item", { exact: true });
+      await choice.selectOption(itemId);
+      await delivery().getByLabel("Batch", { exact: true }).fill(batch);
+      await delivery().getByLabel("Expires", { exact: true }).fill(expires);
+      await delivery().getByLabel("How many").fill("30");
+      await delivery().getByLabel("Counted in").selectOption("loose");
+      await delivery().getByLabel("Cost of the line").fill("1,500.50");
+    };
+    const inDays = (days: number) => new Date(Date.now() + 3 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
+
+    await step("the storekeeper lands on the stock, and finds an item by its name, with what is on the shelf", async () => {
+      await authRoom(1);
+      await signInAs(page, seeded("stores"), SEED_PASSWORD);
+      await page.waitForURL("**/stock");
+      sessions.set(seeded("stores"), await context.storageState());
+      keeper = await elsewhereAs("stores");
+      facilityId = ((await (await keeper.get(`${API_URL}/me/facilities`)).json()).facilities as { id: string; name: string }[]).find(one => one.name === "Sample Hospital")!.id;
+      storeId = ((await read("/stores")).stores as { id: string; kind: string; isActive: boolean }[]).find(one => one.kind === "pharmacy" && one.isActive)!.id;
+      const found = ((await read(`/stores/${storeId}/stock`)).items as Held[]).find(one => one.name.startsWith("Paracetamol 500"))!;
+      itemId = found.stockItemId;
+      onHand = found.onHand;
+      level = found.reorderLevel ?? 0;
+      await openItem();
+      await item().getByText(`${onHand.toLocaleString("en-US")} tablets on the shelf`).waitFor();
+    });
+
+    await step("a reorder level that is not a whole number is asked again, and one above the shelf puts the item in Running low", async () => {
+      const field = item().getByLabel("Reorder when fewer than");
+      await field.fill("2.5");
+      await item().getByRole("button", { name: "Save the level" }).click();
+      expect("what the field says", (await readOut(field)).includes("Type a whole number: 0 for never."), true);
+      await field.fill(String(onHand + 1));
+      await item().getByRole("button", { name: "Save the level" }).click();
+      await item().getByText("Saved.").waitFor();
+      expect("the level kept", (await heldNow()).reorderLevel, onHand + 1);
+      await page.getByLabel("Find an item").fill("");
+      await page.getByRole("list", { name: /^Running low/ }).getByText("Paracetamol 500").waitFor();
+    });
+
+    await step("set back, it leaves Running low by itself", async () => {
+      await item().getByLabel("Reorder when fewer than").fill(String(level));
+      await item().getByRole("button", { name: "Save the level" }).click();
+      await item().getByText("Saved.").waitFor();
+      await page.getByRole("region", { name: "Needs attention" }).getByText(`reorder at ${(onHand + 1).toLocaleString("en-US")}`).waitFor({ state: "detached" });
+    });
+
+    await step("a delivery with nothing typed is not sent, and the keyboard goes to the first field to fill", async () => {
+      await item().getByRole("link", { name: "Receive a delivery" }).click();
+      await page.waitForURL("**/deliveries");
+      let sent = 0;
+      const count = (made: PageRequest) => {
+        if (made.method() === "POST" && made.url().endsWith("/goods-received"))
+          sent += 1;
+      };
+      page.on("request", count);
+      await receive().click();
+      await delivery().getByText("Say who it came from.").waitFor();
+      expect("the keyboard at the supplier", await focused(delivery().getByLabel("Supplier")), true);
+      page.off("request", count);
+      expect("deliveries sent", sent, 0);
+    });
+
+    await step("an expired batch is refused on its line, in words, and what was typed stays", async () => {
+      await delivery().getByLabel("Supplier").fill(supplier);
+      await delivery().getByLabel("Checked by").selectOption({ label: "Faith Atieno" });
+      expect("the storekeeper among who may check", await delivery().getByLabel("Checked by").getByRole("option", { name: "Moses Kiprotich" }).count(), 0);
+      await fillLine(inDays(-1));
+      await receive().click();
+      await alert(page, "Line 1: This batch has expired").waitFor();
+      expect("the supplier still typed", await delivery().getByLabel("Supplier").inputValue(), supplier);
+      expect("on the shelf", (await heldNow()).onHand, onHand);
+    });
+
+    await step("a batch with 60 days left is told before it is received; a lost answer is tried again under one key, and it is received once", async () => {
+      await delivery().getByLabel("Expires", { exact: true }).fill(inDays(60));
+      await delivery().getByText("expires in 60 days.").waitFor();
+      const keys: (string | undefined)[] = [];
+      await page.route("**/goods-received", async (route) => {
+        if (route.request().method() !== "POST") {
+          await route.fallback();
+          return;
+        }
+        keys.push(route.request().headers()["idempotency-key"]);
+        const answered = await route.fetch();
+        if (keys.length === 1)
+          await route.abort("connectionreset");
+        else
+          await route.fulfill({ response: answered });
+      });
+      await receive().click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("the supplier held", await delivery().getByLabel("Supplier").isDisabled(), true);
+      await delivery().getByRole("button", { name: "Try again" }).click();
+      await delivery().getByText(/^Received: GRN-/).waitFor();
+      await page.unroute("**/goods-received");
+      expect("sent twice under one key", [keys.length, new Set(keys).size, keys[0] !== undefined], [2, 1, true]);
+      await delivery().getByText(new RegExp(`${batch} expires on `)).waitFor();
+      expect("on the shelf, once", (await heldNow()).onHand, onHand + 30);
+    });
+
+    await step("the note names who received and who checked it, and a line typed wrong is reversed with why", async () => {
+      await delivery().getByRole("button", { name: "Open the note" }).click();
+      await delivery().getByText(supplier).waitFor();
+      await delivery().getByText("Moses Kiprotich").waitFor();
+      await delivery().getByText("Faith Atieno").waitFor();
+      await delivery().getByRole("cell", { name: "KES 1,500.50" }).waitFor();
+      await delivery().getByRole("button", { name: /^Reverse line 1, Paracetamol/ }).click();
+      await delivery().getByRole("button", { name: "Reverse the line" }).click();
+      await delivery().getByText("Say what was typed wrong, in a few words.").waitFor();
+      await delivery().getByLabel("Why").fill("Flows: the quantity was typed wrong");
+      await delivery().getByRole("button", { name: "Reverse the line" }).click();
+      await delivery().getByText("Line 1 reversed").waitFor();
+      await delivery().getByText("Reversed: Flows: the quantity was typed wrong").waitFor();
+      expect("on the shelf, as before", (await heldNow()).onHand, onHand);
+    });
+
+    await step("another delivery starts empty", async () => {
+      await page.getByRole("button", { name: "New delivery" }).click();
+      expect("the supplier", await delivery().getByLabel("Supplier").inputValue(), "");
+      expect("the lines", await delivery().getByRole("group", { name: /^Line \d/ }).count(), 1);
+    });
+
+    await step("the pharmacy technician reads the level, and has no field to change it", async () => {
+      const { context: other } = await freshContext(browser);
+      try {
+        const tech = await other.newPage();
+        await authRoom(1);
+        await signInAs(tech, seeded("pharmtech"), SEED_PASSWORD);
+        await tech.waitForURL("**/pharmacy");
+        await tech.locator("header").getByRole("link", { name: "Stock" }).click();
+        await tech.getByLabel("Find an item").fill("paracetamol 500");
+        await tech.getByRole("button", { name: /^Open Paracetamol 500/ }).click();
+        await tech.getByRole("region", { name: "The item" }).getByText("Reorder when fewer than").waitFor();
+        expect("buttons to save the level", await tech.getByRole("button", { name: "Save the level" }).count(), 0);
+        await tech.getByRole("link", { name: "Receive a delivery" }).waitFor();
+      }
+      finally {
+        await other.close();
+      }
+    });
+
+    await step("what the flow set is put back", async () => {
+      if (keeper && itemId !== "")
+        expect("the level put back", (await keeper.put(`${API_URL}/stores/${storeId}/reorder-levels`, { headers: as(), data: { levels: [{ stockItemId: itemId, level }] } })).status(), 200);
+      await keeper?.dispose();
+      await context.close();
+    }, { always: true });
+  },
+};
+
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, leftFlow];
 
 // ---------------------------------------------------------------------------
 // The run

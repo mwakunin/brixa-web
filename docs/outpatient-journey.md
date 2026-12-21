@@ -203,6 +203,8 @@ Paths are `brixa-api`'s. Each read that names a patient is audited by the API, s
 | 12b | Appointments | Records clerk; the doctor's Review in is on board 5 | `GET /patients/{id}/appointments`, when the list is opened (each row names who booked it, and the visit it was booked during, brixa-api #61); `GET /service-points` (the clinics) | `PUT /patients/{id}/sms-reminders` (the answer about texts, on its own press), `POST /appointments` (a clinic and a day), `POST /appointments/{id}/move`, `POST /appointments/{id}/cancel` with why |
 | 12c | Left, or here by mistake | Records clerk | The patient's visits, as board 3 reads them | `POST /encounters/{id}/left-unseen` (gap 43), `POST /queue-entries/{id}/remove` (queued by mistake), or `POST /encounters/{id}/cancel` with why (a visit opened by mistake) |
 | 12d | Visits open at closing | Records clerk | `GET /encounters/open` (every page; each visit's turn, unfinished work, money owed and when it closes by itself, gap 44) | `POST /encounters/{id}/left-unseen` for each visit ticked, each under its own key |
+| 15 | Stock | Storekeeper, pharmacist, pharmacy technician, facility admin | `GET /stores` (the active pharmacy), `GET /stores/{id}/stock`, `GET /stock-alerts?storeId=` | `PUT /stores/{id}/reorder-levels`, one item a press (not the technician, who reads it) |
+| 16 | Deliveries | The same; receiving and reversing are not the admin's | `GET /goods-received?storeId=` (the latest 50), `GET /goods-received/{id}`, `GET /stock-items`, `GET /staff/names` | `POST /goods-received` with `checkedBy`, each line in packs or loose units, never both; `POST /stock-batches/{id}/reverse` with why |
 
 ## What the sketch asks of the API
 

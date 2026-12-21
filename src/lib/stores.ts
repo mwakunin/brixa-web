@@ -11,6 +11,7 @@ import { ApiError, failureText } from "@/lib/api/refusal";
 import { daysFrom } from "@/lib/dates";
 import { centsFromAmount } from "@/lib/money";
 import { unitName } from "@/lib/pharmacy";
+import { en } from "@/strings/en";
 
 type Ok<Path extends keyof paths, Method extends "get" | "post"> = paths[Path][Method] extends { responses: { 200: { content: { "application/json": infer Body } } } } ? Body : never;
 type Made<Path extends keyof paths> = paths[Path]["post"] extends { responses: { 201: { content: { "application/json": infer Body } } } } ? Body : never;
@@ -33,6 +34,11 @@ export type ReceiveBody = NonNullable<paths["/goods-received"]["post"]["requestB
 export function pharmacyStore(stores: readonly Store[]): Store | null {
   const active = stores.filter(store => store.isActive);
   return active.find(store => store.kind === "pharmacy") ?? (active.length === 1 ? active[0] : null);
+}
+
+/** A store in the middle of a sentence: "the pharmacy", else its name. */
+export function storeSaid(store: Pick<Store, "kind" | "name">): string {
+  return store.kind === "pharmacy" ? en.deliveries.thePharmacy : store.name;
 }
 
 /** The items whose name or code holds every word typed, in the store's order. Nothing typed finds nothing. */

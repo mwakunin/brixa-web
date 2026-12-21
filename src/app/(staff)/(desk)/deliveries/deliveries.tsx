@@ -15,7 +15,7 @@ import { useDeliveries, usePharmacyStore } from "@/hooks/use-stores";
 import { failureText } from "@/lib/api/refusal";
 import { printedDate, printedDay } from "@/lib/dates";
 import { formatKes } from "@/lib/money";
-import { emptyDelivery, mayReceive, receivedWarnings } from "@/lib/stores";
+import { emptyDelivery, mayReceive, receivedWarnings, storeSaid } from "@/lib/stores";
 import { en } from "@/strings/en";
 
 import { DeliveryForm, RECEIVE, type Receiving } from "./delivery-form";
@@ -136,7 +136,7 @@ function ReceivedPanel({ received, store, receives, onAnother, onOpen }: { recei
     <section aria-label={words.theDelivery} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
       <div className="flex flex-none flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-secondary px-6 py-3.5">
         <h1 ref={head} tabIndex={-1} className="text-name font-bold">{received.number}</h1>
-        <span className="text-lg text-secondary-foreground">{words.into(store.name)}</span>
+        <span className="text-lg text-secondary-foreground">{words.into(storeSaid(store))}</span>
       </div>
       <Work>
         <Alert variant="done">
