@@ -22,6 +22,7 @@ import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
 import { mayCount } from "@/lib/counts";
 import { printedDate } from "@/lib/dates";
+import { mayLoadSheets } from "@/lib/load-sheets";
 import { formatKes } from "@/lib/money";
 import { unitName } from "@/lib/pharmacy";
 import { grouped, itemsFound, levelTyped, mayReceive, maySetLevels, unitsCounted } from "@/lib/stores";
@@ -35,6 +36,7 @@ const words = en.stock;
  * batches and its reorder level. Nothing here names a patient.
  */
 export function StockDesk() {
+  const { facility } = useWorking();
   const store = usePharmacyStore();
   const storeId = store.data?.id;
   const stock = useStock(storeId);
@@ -89,6 +91,11 @@ export function StockDesk() {
             </Button>
           </Alert>
         ))}
+        {mayLoadSheets(facility.roles) && (
+          <Button asChild variant="quiet" className="self-start">
+            <Link href="/stock/load">{en.loadSheets.open}</Link>
+          </Button>
+        )}
       </section>
       {chosen && store.data
         ? <ItemPanel key={chosen.stockItemId} item={chosen} store={store.data} />

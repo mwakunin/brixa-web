@@ -8902,7 +8902,213 @@ const controlledFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, leftFlow];
+const loadSheetsFlow: Flow = {
+  name: "load-sheets",
+  about: "the administrator loads an item list: told what to put right in it, then, the same file corrected and chosen again, asked for the day its prices start, and loaded through a lost answer under one key; then a store's opening stock, checked, loaded once through a lost answer, what has expired said, and never offered again; nobody else is given the sheets",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    let admin: APIRequestContext | null = null;
+    let finance: APIRequestContext | null = null;
+    let keeper: APIRequestContext | null = null;
+    let facilityId = "";
+    let storeId = "";
+    let priceChangeId = "";
+    interface Item { id: string; code: string; name: string; baseUnit: string; packSize: number; isActive: boolean; drug: { code: string; controlled: boolean } | null }
+    interface Held { batches: { batchId: string; batchNumber: string | null; onHand: number }[] }
+    let paracetamol: Item;
+    let morphine: Item;
+    const CODE = `FLOWS-${RUN.toUpperCase()}`;
+    const STORE = `Flows store ${RUN}`;
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    const read = async (path: string) => {
+      const answered = await admin!.get(`${API_URL}${path}`, { headers: as() });
+      expect(`reading ${path.split("?")[0]}`, answered.status(), 200);
+      return answered.json();
+    };
+    const itemsNow = async () => (await read("/stock-items")).items as Item[];
+    const ourItem = async () => (await itemsNow()).find(one => one.code === CODE);
+    const dayIn = (days: number) => new Date(Date.now() + 3 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
+    const panel = (name: string) => page.getByRole("region", { name, exact: true });
+    const items = panel("Load the item list");
+    const opening = panel("Load the opening stock");
+    const steps = panel("Setting up the pharmacy");
+    const choose = (on: Locator, name: string, rows: string[]) => on.locator("input[type=file]").setInputFiles({ name, mimeType: "text/csv", buffer: Buffer.from(`${rows.join("\r\n")}\r\n`) });
+    /** The next load is done by the API and its answer lost; the keys sent, for one to be sent twice. */
+    const loseAnswer = async (path: string): Promise<{ keys: (string | undefined)[]; stop: () => Promise<void> }> => {
+      const keys: (string | undefined)[] = [];
+      const call = (url: URL) => url.href === `${API_URL}${path}`;
+      await page.route(call, async (route) => {
+        if (route.request().method() !== "POST")
+          return route.fallback();
+        keys.push(route.request().headers()["idempotency-key"]);
+        if (keys.length > 1)
+          return route.continue();
+        await route.fetch();
+        await route.abort("connectionreset");
+      });
+      return { keys, stop: () => page.unroute(call) };
+    };
+    const ITEMS = "code,name,category,drug_code,base_unit,pack_size,unit_price";
+    const OPENING = "code,batch_number,expires_on,quantity,unit_cost";
+
+    await step("the administrator opens the sheets from Stock, where deliveries have come in already: the opening stock is not offered", async () => {
+      await authRoom(1);
+      await signInAs(page, seeded("admin"), SEED_PASSWORD);
+      await page.waitForURL("**/approvals");
+      sessions.set(seeded("admin"), await context.storageState());
+      admin = await elsewhereAs("admin");
+      facilityId = ((await (await admin.get(`${API_URL}/me/facilities`)).json()).facilities as { id: string; name: string }[]).find(one => one.name === "Sample Hospital")!.id;
+      const all = await itemsNow();
+      paracetamol = all.find(one => one.name.startsWith("Paracetamol 500"))!;
+      morphine = all.find(one => one.drug?.controlled && one.isActive)!;
+      await page.getByRole("link", { name: "Stock", exact: true }).click();
+      await page.getByRole("link", { name: "Load the sheets" }).click();
+      await page.waitForURL("**/stock/load");
+      await steps.getByText("Stock has already come in here").waitFor();
+      expect("the opening stock offered", await steps.getByRole("button", { name: "Load the opening stock" }).count(), 0);
+      await items.waitFor();
+    });
+
+    await step("pressed with no sheet, or with a workbook, it says so at the file", async () => {
+      await items.getByRole("button", { name: "Load the sheet", exact: true }).click();
+      await items.getByText("Choose the sheet first.").waitFor();
+      expect("the keyboard, at the file", await focused(items.locator("input[type=file]")), true);
+      await items.locator("input[type=file]").setInputFiles({ name: "items.xlsx", mimeType: "application/vnd.ms-excel", buffer: Buffer.from("PK") });
+      await items.getByText("This is not a CSV file.").waitFor();
+    });
+
+    await step("a sheet with rows to put right shows them first, with the drug list's codes, and is not loaded", async () => {
+      const loads: string[] = [];
+      const noted = (made: PageRequest) => {
+        if (made.method() === "POST" && made.url() === `${API_URL}/stock-items/import`)
+          loads.push(made.url());
+      };
+      page.on("request", noted);
+      await choose(items, "items.csv", [ITEMS, `${CODE},Flows gauze,consumable,,roll,12,2.50`, `${CODE}-B,Amoxicillin 250 mg,drug,,capsule,100,5`]);
+      await alert(page, "1 row to put right").waitFor();
+      const first = items.getByRole("row").nth(1);
+      await first.getByText("drug_code: needed for a drug").waitFor();
+      await first.getByText(/ is Amoxicillin/i).first().waitFor();
+      await items.getByRole("button", { name: "Load 2 rows into the item list" }).click();
+      await page.waitForTimeout(300);
+      expect("loads sent", loads.length, 0);
+      page.off("request", noted);
+    });
+
+    await step("the same file, corrected and chosen again, is ready; the day its prices start is asked for, and it loads once through a lost answer", async () => {
+      await choose(items, "items.csv", [ITEMS, `${CODE},Flows gauze,consumable,,roll,12,2.50`, `${paracetamol.code},${paracetamol.name},drug,${paracetamol.drug!.code},${paracetamol.baseUnit},${paracetamol.packSize},`]);
+      await items.getByText("All 2 rows are ready to load").waitFor();
+      await items.getByRole("row").nth(1).getByText("KES 2.50").waitFor();
+      await items.getByRole("row").nth(2).getByText("On the list already").waitFor();
+      const press = items.getByRole("button", { name: "Load 2 rows into the item list" });
+      await press.click();
+      await items.getByText("Choose today, or a day after it.").waitFor();
+      const day = items.getByLabel("The day its prices start");
+      expect("the keyboard, at the day", await focused(day), true);
+      await day.fill(dayIn(7));
+      await items.getByText("All 2 rows are ready to load").waitFor();
+      const { keys, stop } = await loseAnswer("/stock-items/import");
+      await press.click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("the file and the day, held", [await items.locator("input[type=file]").isEnabled(), await day.isEnabled()], [false, false]);
+      await items.getByRole("button", { name: "Try again" }).click();
+      await items.getByText("The item list is loaded").waitFor();
+      await stop();
+      expect("sent twice under one key", [keys.length, new Set(keys).size, keys[0] !== undefined], [2, 1, true]);
+      await items.getByText("Its prices wait in Approvals").waitFor();
+      expect("the item, as loaded", [(await ourItem())?.name, (await ourItem())?.packSize], ["Flows gauze", 12]);
+      const changes = ((await read("/price-changes?status=pending")).changes as { id: string; effectiveFrom: string; lines: { code: string; unitPriceCents: number }[] }[]).filter(one => one.lines.some(line => line.code === CODE));
+      priceChangeId = changes[0]?.id ?? "";
+      expect("one price asked for, from that day", changes.map(one => [one.effectiveFrom, one.lines.map(line => [line.code, line.unitPriceCents])]), [[dayIn(7), [[CODE, 250]]]]);
+    });
+
+    await step("a store with nothing in it is offered its opening stock first, checked row by row", async () => {
+      const made = await admin!.post(`${API_URL}/stores`, { headers: as(), data: { name: STORE, kind: "other" } });
+      expect("the store made", made.status(), 201);
+      const store = await made.json() as { id: string };
+      storeId = store.id;
+      // This browser is told that the made-up store is the only one here, as the pharmacy's has stock.
+      await page.route(url => url.href === `${API_URL}/stores`, async route => route.request().method() === "GET" ? route.fulfill({ response: await route.fetch(), json: { stores: [store] } }) : route.fallback());
+      await page.reload();
+      await opening.getByText(`Into ${STORE}`).waitFor();
+      await choose(opening, "opening.csv", [OPENING, `${paracetamol.code},FLOWS-1,${dayIn(400)},1000,0.45`, `${morphine.code},FLOWS-2,${dayIn(400)},20,150`, `${CODE}-NO,FLOWS-3,${dayIn(400)},5,1`]);
+      await alert(page, "1 row to put right").waitFor();
+      await opening.getByRole("row").nth(1).getByText("import the item list first").waitFor();
+      await opening.getByRole("row").filter({ hasText: morphine.code }).getByText("Controlled: opens its register").waitFor();
+      await opening.getByRole("row").filter({ hasText: "FLOWS-1" }).getByText("KES 450").waitFor();
+    });
+
+    await step("put right, it loads once through a lost answer, says what has expired, and is not offered again", async () => {
+      await choose(opening, "opening.csv", [OPENING, `${paracetamol.code},FLOWS-1,${dayIn(400)},1000,0.45`, `${paracetamol.code},FLOWS-2,${dayIn(30)},10,0.45`, `${paracetamol.code},FLOWS-3,${dayIn(-1)},4,0.50`]);
+      await opening.getByText("All 3 rows are ready to load").waitFor();
+      await opening.getByRole("row").filter({ hasText: "FLOWS-2" }).getByText("Expires in 30 days").waitFor();
+      await opening.getByRole("row").filter({ hasText: "FLOWS-3" }).getByText(/^Expired on .*: to write off$/).waitFor();
+      const { keys, stop } = await loseAnswer(`/stores/${storeId}/opening-stock`);
+      await opening.getByRole("button", { name: `Load 3 rows into ${STORE}` }).click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      await opening.getByRole("button", { name: "Try again" }).click();
+      await opening.getByText("The opening stock is loaded").waitFor();
+      await stop();
+      expect("sent twice under one key", [keys.length, new Set(keys).size, keys[0] !== undefined], [2, 1, true]);
+      await opening.getByText("1 batch has expired").waitFor();
+      const held = ((await read(`/stores/${storeId}/stock`)).items as Held[]).flatMap(one => one.batches).map(batch => [batch.batchNumber, batch.onHand]).sort();
+      expect("the shelf, loaded once", held, [["FLOWS-1", 1000], ["FLOWS-2", 10], ["FLOWS-3", 4]]);
+      await steps.getByText(/^3 batches, /).waitFor();
+      await page.reload();
+      await steps.getByText("Loaded", { exact: true }).waitFor();
+      expect("the opening stock offered", await steps.getByRole("button", { name: "Load the opening stock" }).count(), 0);
+      await items.waitFor();
+    });
+
+    await step("the storekeeper is not offered the sheets, nor given them at their address", async () => {
+      const { context: desk } = await freshContext(browser);
+      try {
+        const theirs = await desk.newPage();
+        await authRoom(1);
+        await signInAs(theirs, seeded("stores"), SEED_PASSWORD);
+        await theirs.waitForURL("**/stock");
+        sessions.set(seeded("stores"), await desk.storageState());
+        await theirs.getByLabel("Find an item").waitFor();
+        expect("the sheets offered", await theirs.getByRole("link", { name: "Load the sheets" }).count(), 0);
+        await theirs.goto(`${APP_URL}/stock/load`);
+        await theirs.getByRole("heading", { name: "The administrator loads the sheets" }).waitFor();
+        expect("a file asked for", await theirs.locator("input[type=file]").count(), 0);
+      }
+      finally {
+        await desk.close();
+      }
+    });
+
+    await step("the price asked for is withdrawn, the made-up store emptied and retired, and the made-up item retired", async () => {
+      if (admin && facilityId !== "") {
+        if (priceChangeId !== "")
+          expect("withdrawing the price", (await admin.post(`${API_URL}/price-changes/${priceChangeId}/withdraw`, { headers: as() })).status(), 200);
+        // One stopped part way left its own too.
+        const stores = ((await read("/stores")).stores as { id: string; name: string; isActive: boolean }[]).filter(one => one.isActive && one.name.startsWith("Flows store "));
+        for (const { id } of stores) {
+          const lines = ((await read(`/stores/${id}/stock`)).items as Held[]).flatMap(one => one.batches).filter(batch => batch.onHand > 0).map(batch => ({ batchId: batch.batchId, quantity: -batch.onHand }));
+          if (lines.length > 0) {
+            keeper ??= await elsewhereAs("stores");
+            const asked = await keeper.post(`${API_URL}/stock-adjustments`, { headers: as(), data: { storeId: id, kind: "other", reason: `Flows: ${RUN} emptied`, lines } });
+            expect("emptying the store", asked.status(), 201);
+            finance ??= await elsewhereAs("finance");
+            expect("finance: approve", (await finance.post(`${API_URL}/stock-adjustments/${((await asked.json()) as { id: string }).id}/approve`, { headers: as() })).status(), 200);
+          }
+          expect("retiring the store", (await admin.patch(`${API_URL}/stores/${id}`, { headers: as(), data: { isActive: false } })).status(), 200);
+        }
+        for (const made of (await itemsNow()).filter(one => one.isActive && one.code.startsWith("FLOWS-")))
+          expect("retiring the item", (await admin.patch(`${API_URL}/stock-items/${made.id}`, { headers: as(), data: { isActive: false } })).status(), 200);
+      }
+      await finance?.dispose();
+      await keeper?.dispose();
+      await admin?.dispose();
+      await context.close();
+    }, { always: true });
+  },
+};
+
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, leftFlow];
 
 // ---------------------------------------------------------------------------
 // The run
