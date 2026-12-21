@@ -318,6 +318,11 @@ function ItemFoot({ item, store }: { item: StockItem; store: Store }) {
             <Link href="/deliveries">{words.receive}</Link>
           </Button>
         )}
+        {item.batches.some(batch => batch.expired) && (
+          <Button asChild variant="second" className="flex-[0_1_300px]">
+            <Link href="/write-offs">{words.writeOff}</Link>
+          </Button>
+        )}
       </div>
       <p className="text-sm text-muted-foreground">{words.pricesLine}</p>
     </Foot>

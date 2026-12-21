@@ -8271,7 +8271,272 @@ const countsFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, leftFlow];
+const writeOffsFlow: Flow = {
+  name: "write-offs",
+  about: "the storekeeper asks to write off damaged stock, once through a lost answer, and withdraws it; asked for again and approved, the shelf changes and the disposal form prints; what is found is put back; one rejected says why; an expired batch is offered whole but for what is asked for; and a controlled drug is a pharmacist's to ask for, before a witness",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    let keeper: APIRequestContext | null = null;
+    let finance: APIRequestContext | null = null;
+    let pharmacist: APIRequestContext | null = null;
+    let facilityId = "";
+    let storeId = "";
+    interface Held { stockItemId: string; name: string; onHand: number; batches: { batchId: string; batchNumber: string | null; expiresOn: string | null; expired: boolean; onHand: number }[] }
+    interface Asked { id: string; kind: string; status: string; reason: string | null; requestedBy: string; decidedByName: string | null; disposalFormId: string | null; witnessName: string | null; lines: { batchId: string; quantity: number }[] }
+    let item: Held;
+    let morphine: Held;
+    /** What the flow took off the shelf and has not put back, for the end. */
+    let owed = 0;
+    const NOTE = `Flows: ${RUN}`;
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    const read = async (path: string) => {
+      const answered = await keeper!.get(`${API_URL}${path}`, { headers: as() });
+      expect(`reading ${path.split("?")[0]}`, answered.status(), 200);
+      return answered.json();
+    };
+    const stockNow = async (): Promise<Held[]> => (await read(`/stores/${storeId}/stock`)).items;
+    const heldNow = async () => (await stockNow()).find(one => one.stockItemId === item.stockItemId)!.batches.find(one => one.batchId === item.batches[0].batchId)?.onHand ?? 0;
+    /** This run's requests, the newest first. */
+    const ours = async (): Promise<Asked[]> => ((await read(`/stock-adjustments?storeId=${storeId}`)).adjustments as Asked[]).filter(one => one.reason?.startsWith(NOTE));
+    const decide = async (id: string, how: "approve" | "reject") => {
+      finance ??= await elsewhereAs("finance");
+      expect(`finance: ${how}`, (await finance.post(`${API_URL}/stock-adjustments/${id}/${how}`, { headers: as(), ...(how === "reject" && { data: { reason: "talk_first" } }) })).status(), 200);
+    };
+    const request = (on = page) => on.getByRole("region", { name: "The request" });
+    const list = (on = page) => on.getByRole("region", { name: "Write-offs" });
+    const kind = (name: string, on = page) => request(on).getByRole("button", { name, exact: true });
+    const note = (on = page) => request(on).getByLabel("Anything to add (needed for Other)");
+    const fill = async (stockItemId: string, batchId: string, quantity: string, on = page) => {
+      await request(on).getByLabel("Item", { exact: true }).selectOption(stockItemId);
+      const batch = request(on).getByLabel("Batch", { exact: true });
+      await batch.locator(`option[value="${batchId}"]`).waitFor({ state: "attached" });
+      await batch.selectOption(batchId);
+      await request(on).getByLabel(/^How many/).fill(quantity);
+    };
+    const askFor = async (what: string, button: RegExp, why: string) => {
+      await list().getByRole("button", { name: "New write-off" }).click();
+      await kind(what).click();
+      await fill(item.stockItemId, item.batches[0].batchId, "2");
+      await note().fill(`${NOTE} ${why}`);
+      await request().getByRole("button", { name: button }).click();
+      await request().getByText("Asked: waiting for approval").waitFor();
+      return (await ours())[0];
+    };
+    const reopen = async (what: string) => {
+      await page.reload();
+      await list().getByRole("list", { name: /^Decided/ }).getByRole("button", { name: new RegExp(`^Open ${what}`) }).first().click();
+    };
+
+    await step("the storekeeper opens Write-offs, which lists by itself what has expired on the shelf", async () => {
+      await authRoom(1);
+      await signInAs(page, seeded("stores"), SEED_PASSWORD);
+      await page.waitForURL("**/stock");
+      sessions.set(seeded("stores"), await context.storageState());
+      keeper = await elsewhereAs("stores");
+      facilityId = ((await (await keeper.get(`${API_URL}/me/facilities`)).json()).facilities as { id: string; name: string }[]).find(one => one.name === "Sample Hospital")!.id;
+      storeId = ((await read("/stores")).stores as { id: string; kind: string; isActive: boolean }[]).find(one => one.kind === "pharmacy" && one.isActive)!.id;
+      const stock = await stockNow();
+      item = stock.find(one => one.name.startsWith("Paracetamol 500"))!;
+      morphine = stock.find(one => one.name.startsWith("Morphine"))!;
+      await page.locator("header").getByRole("link", { name: "Write-offs" }).click();
+      await page.waitForURL("**/write-offs");
+      expect("Expired, chosen first", await kind("Expired").getAttribute("aria-pressed"), "true");
+      const expired = stock.flatMap(one => one.batches).filter(batch => batch.expired && batch.onHand > 0).length;
+      if (expired === 0)
+        await request().getByText("No batch on the shelf is past its date.").waitFor();
+      expect("boxes to type in", await request().getByRole("textbox", { name: /, take off$/ }).count(), expired);
+    });
+
+    await step("a request with nothing chosen is not sent, and a controlled drug is not the storekeeper's to ask for", async () => {
+      let sent = 0;
+      const watch = (made: PageRequest) => {
+        if (made.method() === "POST" && made.url().endsWith("/stock-adjustments"))
+          sent += 1;
+      };
+      page.on("request", watch);
+      await kind("Damaged").click();
+      const ask = request().getByRole("button", { name: "Ask to write off this batch" });
+      await ask.click();
+      const choice = request().getByLabel("Item", { exact: true });
+      expect("what the item says", (await readOut(choice)).includes("Choose the item."), true);
+      expect("the keyboard at the item", await focused(choice), true);
+      await fill(morphine.stockItemId, morphine.batches[0].batchId, "1");
+      await ask.click();
+      expect("what the item says of morphine", (await readOut(choice)).includes("a pharmacist asks for it"), true);
+      await fill(item.stockItemId, item.batches[0].batchId, "2.5");
+      await ask.click();
+      expect("what the quantity says", (await readOut(request().getByLabel(/^How many/))).includes("Type a whole number, above 0."), true);
+      page.off("request", watch);
+      expect("requests sent", sent, 0);
+    });
+
+    await step("a lost answer is tried again under one key, and it is asked for once; nothing on the shelf moves", async () => {
+      await request().getByLabel(/^How many/).fill("2");
+      await note().fill(`${NOTE} dropped`);
+      const keys: (string | undefined)[] = [];
+      await page.route("**/stock-adjustments", async (route) => {
+        if (route.request().method() !== "POST") {
+          await route.fallback();
+          return;
+        }
+        keys.push(route.request().headers()["idempotency-key"]);
+        const answered = await route.fetch();
+        if (keys.length === 1)
+          await route.abort("connectionreset");
+        else
+          await route.fulfill({ response: answered });
+      });
+      await request().getByRole("button", { name: "Ask to write off this batch" }).click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("the quantity held", await request().getByLabel(/^How many/).isDisabled(), true);
+      await request().getByRole("button", { name: "Try again" }).click();
+      await request().getByText("Asked: waiting for approval").waitFor();
+      await page.unroute("**/stock-adjustments");
+      expect("sent twice under one key", [keys.length, new Set(keys).size, keys[0] !== undefined], [2, 1, true]);
+      expect("asked for, once", (await ours()).map(one => [one.kind, one.status, one.lines[0].quantity]), [["damaged", "pending", -2]]);
+      expect("on the shelf", await heldNow(), item.batches[0].onHand);
+      await list().getByRole("list", { name: /^Waiting for approval/ }).getByText("asked by you").first().waitFor();
+    });
+
+    await step("an expired batch is offered whole but for what is asked for already; one left out is not sent, and the API's refusal is said on its row", async () => {
+      // The seed has no expired batch, and none can be received: this browser is told two are. The API knows they are not.
+      await page.route("**/stores/*/stock", async (route) => {
+        const answered = await route.fetch();
+        const body = await answered.json() as { items: Held[] };
+        for (const one of body.items.filter(each => [item.stockItemId, morphine.stockItemId].includes(each.stockItemId)))
+          Object.assign(one.batches[0], { expired: true, expiresOn: "2026-11-30" });
+        await route.fulfill({ response: answered, json: body });
+      });
+      await page.reload();
+      const batch = item.batches[0];
+      const box = request().getByRole("textbox", { name: new RegExp(`batch ${batch.batchNumber}, take off$`) });
+      await box.waitFor();
+      expect("offered", await box.inputValue(), String(batch.onHand - 2));
+      await request().getByText("2 tablets asked for already").waitFor();
+      await request().getByText("A controlled drug: a pharmacist asks for it.").waitFor();
+      expect("boxes to type in", await request().getByRole("textbox", { name: /, take off$/ }).count(), 1);
+      await box.fill("");
+      await request().getByRole("button", { name: "Ask to write off", exact: true }).click();
+      expect("what the box says", (await readOut(box)).includes("Type how many to take off, of at least one batch."), true);
+      expect("the keyboard at the box", await focused(box), true);
+      await box.fill("3");
+      await request().getByRole("button", { name: "Ask to write off this batch" }).click();
+      await alert(page, "That batch has not expired").waitFor();
+      expect("what the box says once refused", (await readOut(box)).includes("That batch has not expired"), true);
+      expect("still typed", await box.inputValue(), "3");
+      expect("requests", (await ours()).length, 1);
+      await page.unroute("**/stores/*/stock");
+    });
+
+    await step("whoever asked withdraws it while it waits", async () => {
+      await page.reload();
+      await list().getByRole("list", { name: /^Waiting for approval/ }).getByRole("button", { name: /^Open Damaged, asked by you/ }).first().click();
+      await request().getByText(`${NOTE} dropped`).waitFor();
+      await request().getByRole("button", { name: "Withdraw it" }).click();
+      await request().getByText("Nothing on the shelf changed.").waitFor();
+      expect("the keyboard at the heading", await focused(request().getByRole("heading", { level: 1 })), true);
+      expect("withdrawn", (await ours())[0].status, "withdrawn");
+      expect("buttons to withdraw it", await request().getByRole("button", { name: "Withdraw it" }).count(), 0);
+    });
+
+    await step("approved by finance, the shelf holds 2 fewer, and its disposal form prints", async () => {
+      const made = await askFor("Damaged", /^Ask to write off this batch$/, "broken");
+      expect("a form before it is approved", await request().getByRole("button", { name: "Print the disposal form" }).count(), 0);
+      await decide(made.id, "approve");
+      owed = 2;
+      await reopen("Damaged");
+      const approved = (await ours()).find(one => one.id === made.id)!;
+      await request().getByText(approved.decidedByName!).waitFor();
+      await request().getByRole("cell", { name: "2 tablets off" }).waitFor();
+      const pdf = context.waitForEvent("response", answered => new URL(answered.url()).pathname === `/documents/${approved.disposalFormId}/pdf`);
+      await request().getByRole("button", { name: "Print the disposal form" }).click();
+      expect("the form", (await within("the form's PDF", pdf)).status(), 200);
+      expect("on the shelf", await heldNow(), item.batches[0].onHand - 2);
+    });
+
+    await step("what is found goes back onto its batch, with no form to print", async () => {
+      const made = await askFor("Found", /^Ask to put this batch back$/, "behind the shelf");
+      expect("put back", made.lines[0].quantity, 2);
+      await decide(made.id, "approve");
+      owed = 0;
+      await reopen("Found");
+      await request().getByRole("cell", { name: "2 tablets back on" }).waitFor();
+      expect("forms to print", await request().getByRole("button", { name: "Print the disposal form" }).count(), 0);
+      expect("on the shelf, as before", await heldNow(), item.batches[0].onHand);
+    });
+
+    await step("Other needs its words, and goes the way its line says; rejected, it says who and why", async () => {
+      await list().getByRole("button", { name: "New write-off" }).click();
+      await kind("Other").click();
+      await fill(item.stockItemId, item.batches[0].batchId, "1");
+      await request().getByLabel("Which way").selectOption({ label: "Put back on the shelf" });
+      const ask = request().getByRole("button", { name: "Ask to correct this batch" });
+      await ask.click();
+      expect("what the note says", (await readOut(note())).includes("Say what happened, in a few words."), true);
+      await note().fill(`${NOTE} returned by a ward`);
+      await ask.click();
+      await request().getByText("Asked: waiting for approval").waitFor();
+      const made = (await ours())[0];
+      expect("what is asked", [made.kind, made.lines[0].quantity], ["other", 1]);
+      await decide(made.id, "reject");
+      await reopen("Other");
+      await request().getByText("Talk to me first.").waitFor();
+      expect("on the shelf", await heldNow(), item.batches[0].onHand);
+    });
+
+    await step("a pharmacist asks for a controlled drug, once its witness is chosen", async () => {
+      const { context: desk } = await freshContext(browser);
+      try {
+        const theirs = await desk.newPage();
+        await authRoom(1);
+        await signInAs(theirs, seeded("pharmacy"), SEED_PASSWORD);
+        await theirs.waitForURL("**/pharmacy");
+        sessions.set(seeded("pharmacy"), await desk.storageState());
+        pharmacist = await elsewhereAs("pharmacy");
+        await theirs.locator("header").getByRole("link", { name: "Write-offs" }).click();
+        await kind("Lost", theirs).click();
+        await fill(morphine.stockItemId, morphine.batches[0].batchId, "1", theirs);
+        await note(theirs).fill(`${NOTE} not in the cupboard`);
+        const ask = request(theirs).getByRole("button", { name: "Ask to write off this batch" });
+        await ask.click();
+        const witness = request(theirs).getByLabel("Witnessed by");
+        expect("what the witness says", (await readOut(witness)).includes("Choose who saw it."), true);
+        expect("the keyboard at the witness", await focused(witness), true);
+        await witness.selectOption({ label: "Dennis Mutiso" });
+        await ask.click();
+        await request(theirs).getByText("Asked: waiting for approval").waitFor();
+        await request(theirs).getByText("Dennis Mutiso").waitFor();
+        expect("the witness kept", (await ours())[0].witnessName, "Dennis Mutiso");
+        await request(theirs).getByRole("button", { name: "Withdraw it" }).click();
+        await request(theirs).getByText("Nothing on the shelf changed.").waitFor();
+      }
+      finally {
+        await desk.close();
+      }
+    });
+
+    await step("no request of this run is left waiting, and the shelf is as it was", async () => {
+      if (keeper && storeId !== "") {
+        for (const one of (await ours()).filter(each => each.status === "pending")) {
+          await keeper.post(`${API_URL}/stock-adjustments/${one.id}/withdraw`, { headers: as() });
+          await pharmacist?.post(`${API_URL}/stock-adjustments/${one.id}/withdraw`, { headers: as() });
+        }
+        if (owed > 0) {
+          const back = await keeper.post(`${API_URL}/stock-adjustments`, { headers: as(), data: { storeId, kind: "found", reason: `${NOTE} put back`, lines: [{ batchId: item.batches[0].batchId, quantity: owed }] } });
+          await decide(((await back.json()) as { id: string }).id, "approve");
+        }
+        expect("left waiting", (await ours()).filter(one => one.status === "pending").length, 0);
+      }
+      await finance?.dispose();
+      await pharmacist?.dispose();
+      await keeper?.dispose();
+      await context.close();
+    }, { always: true });
+  },
+};
+
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, leftFlow];
 
 // ---------------------------------------------------------------------------
 // The run

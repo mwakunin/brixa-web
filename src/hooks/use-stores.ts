@@ -3,6 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { Take } from "@/lib/counts";
+import type { ItemListed } from "@/lib/stores";
 
 import { useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
@@ -65,6 +66,17 @@ export function useStockItems() {
   });
 }
 
+/** The stock items that are controlled drugs here, retired ones too (`GET /stock-items`): asked for by a pharmacist, before a witness. */
+export function useControlledItems() {
+  return useQuery({
+    queryKey: stockItemsKey,
+    queryFn: async () => (await unwrap(api.GET("/stock-items"))).items,
+    select: controlledIds,
+  });
+}
+
+const controlledIds = (items: readonly ItemListed[]) => new Set(items.filter(item => item.drug?.controlled).map(item => item.id));
+
 /** A store's deliveries, newest first (`GET /goods-received`): the latest 50. */
 export function useDeliveries(storeId: string | undefined) {
   return useQuery({
@@ -102,7 +114,7 @@ export function useCount(id: string | null) {
   });
 }
 
-/** What was asked to be put right in a store's stock, newest first (`GET /stock-adjustments`): the latest 50, for where a count's correction stands. */
+/** What was asked to be put right in a store's stock, newest first (`GET /stock-adjustments`): the latest 50, for the Write-offs desk and for where a count's correction stands. */
 export function useStockAdjustments(storeId: string | undefined) {
   return useQuery({
     queryKey: stockAdjustmentsKey(storeId ?? ""),

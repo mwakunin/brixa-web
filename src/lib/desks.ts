@@ -20,10 +20,11 @@ export const DESKS = [
   { id: "approvals", path: "/approvals", roles: ["finance_manager", "facility_admin"], standIn: true },
   // Putting a payment right: finance and the administrator, never a stand-in, who decides requests only.
   { id: "money", path: "/money", roles: ["finance_manager", "facility_admin"] },
-  // The pharmacy's stock: its shelves, what comes in, and counting it. The pharmacist and the technician land on the pharmacy first.
+  // The pharmacy's stock: its shelves, what comes in, counting it and writing it off. The pharmacist and the technician land on the pharmacy first.
   { id: "stock", path: "/stock", roles: ["storekeeper", "pharmacist", "pharm_tech", "facility_admin"] },
   { id: "deliveries", path: "/deliveries", roles: ["storekeeper", "pharmacist", "pharm_tech", "facility_admin"] },
   { id: "counts", path: "/counts", roles: ["storekeeper", "pharmacist", "pharm_tech", "facility_admin"] },
+  { id: "write-offs", path: "/write-offs", roles: ["storekeeper", "pharmacist", "pharm_tech", "facility_admin"] },
 ] as const satisfies readonly { id: string; path: `/${string}`; roles: readonly MembershipRole[]; standIn?: true }[];
 
 export type Desk = (typeof DESKS)[number];
