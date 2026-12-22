@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Approval, Deciding, Rejection, ShownType } from "@/lib/approvals";
 
 import { Foot, HowItWorks, showFirstProblem, Work } from "@/components/desk-panel";
+import { PriceLines } from "@/components/price-lines";
 import { ReasonChoice } from "@/components/reason-choice";
 import { StockLines } from "@/components/stock-lines";
 import { TextField } from "@/components/text-field";
@@ -17,6 +18,7 @@ import { useBusinessDate } from "@/hooks/use-business-date";
 import { dueKey } from "@/hooks/use-cashier";
 import { priceListKey } from "@/hooks/use-desk";
 import { toPayKey } from "@/hooks/use-payments";
+import { priceChangesKey } from "@/hooks/use-prices";
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { storesKey } from "@/hooks/use-stores";
 import { adjustmentsKey } from "@/hooks/use-waivers";
@@ -28,8 +30,6 @@ import { printedDateThisYear, printedSince } from "@/lib/dates";
 import { formatKes } from "@/lib/money";
 import { codedReason, type ReasonPick, reasonProblem } from "@/lib/reasons";
 import { en } from "@/strings/en";
-
-import { PriceLines } from "./price-lines";
 
 const words = en.approvals;
 
@@ -171,8 +171,10 @@ export function ApprovalPanel({ id, approval, listsRead, readProblem, locked, pe
       // Approved stock changes the shelf, and approved prices the price list.
       if (shownType === "stock_adjustment")
         void queryClient.invalidateQueries({ queryKey: storesKey });
-      if (shownType === "price_change")
+      if (shownType === "price_change") {
         void queryClient.invalidateQueries({ queryKey: priceListKey });
+        void queryClient.invalidateQueries({ queryKey: priceChangesKey });
+      }
     }
   });
   const { state } = decide;

@@ -9713,7 +9713,267 @@ const staffFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, staffFlow, leftFlow];
+const pricesFlow: Flow = {
+  name: "prices",
+  about: "finance opens Prices, chooses an item from the list beside today's price and is told what is missing; asks for its new price through a lost answer under one key; sees it waiting and said beside the item, withdraws it and asks again with it; the administrator rejects it, and finance reads why and puts its price back in New prices; adds a new item, told what is missing first, with what bills print, then has it print its own name; the item stays, and every request left waiting is withdrawn",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    let finance: APIRequestContext | null = null;
+    let admin: APIRequestContext | null = null;
+    let facilityId = "";
+    let item = { id: "", name: "", code: "", cashPriceCents: 0 };
+    let asked = 0;
+    interface Change { id: string; status: string; reason: string; effectiveFrom: string; rejectionReason: string | null; lines: { billableItemId: string; unitPriceCents: number }[] }
+    interface Item { id: string; name: string; code: string; category: string; isActive: boolean; cashPriceCents: number | null; printedName: string | null }
+    const NOTE = `Flows ${RUN}`;
+    const CODE = `FLOWS-P-${RUN.toUpperCase()}`;
+    const ITEM = `Flows dressing ${RUN}`;
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    const read = async (path: string) => {
+      const answered = await finance!.get(`${API_URL}${path}`, { headers: as() });
+      expect(`reading ${path}`, answered.status(), 200);
+      return answered.json();
+    };
+    const ours = async () => ((await read("/price-changes")).changes as Change[]).filter(one => one.reason.includes(NOTE));
+    const itemsNow = async () => (await read("/billable-items")).items as Item[];
+    const kes = (cents: number) => `KES ${Math.trunc(cents / 100).toLocaleString("en-GB")}${cents % 100 === 0 ? "" : `.${String(cents % 100).padStart(2, "0")}`}`;
+    const tomorrow = new Date(Date.now() + 3 * 3_600_000 + 86_400_000).toISOString().slice(0, 10);
+    const region = (name: string) => page.getByRole("region", { name, exact: true });
+    const list = (title: string) => page.getByRole("list", { name: new RegExp(`^${title} \\d+$`) });
+    const form = region("New prices");
+    const opened = region("The request");
+    const priceOf = () => form.getByLabel(`${item.name}, new price in shillings`);
+    const askOne = form.getByRole("button", { name: "Ask for approval of 1 price" });
+    /** The next write to an address `call` matches is done by the API and its answer lost; the keys of every such write. */
+    const loseAnswer = async (call: (url: URL) => boolean, method: string): Promise<{ keys: (string | undefined)[]; stop: () => Promise<void> }> => {
+      const keys: (string | undefined)[] = [];
+      let lost = false;
+      await page.route(call, async (route) => {
+        if (route.request().method() !== method)
+          return route.fallback();
+        keys.push(route.request().headers()["idempotency-key"]);
+        if (lost)
+          return route.continue();
+        lost = true;
+        await route.fetch();
+        await route.abort("connectionreset");
+      });
+      return { keys, stop: () => page.unroute(call) };
+    };
+
+    await step("finance opens Prices from Approvals, finds an item by its code, and chooses it: today's price beside the new one to type", async () => {
+      await authRoom(1);
+      await signInAs(page, seeded("finance"), SEED_PASSWORD);
+      await page.waitForURL("**/approvals");
+      sessions.set(seeded("finance"), await context.storageState());
+      finance = await elsewhereAs("finance");
+      facilityId = ((await (await finance.get(`${API_URL}/me/facilities`)).json()).facilities as { id: string; name: string }[]).find(one => one.name === "Sample Hospital")!.id;
+      const found = (await itemsNow()).find(one => one.isActive && (one.cashPriceCents ?? 0) > 0 && !one.code.startsWith("FLOWS-"));
+      item = { id: found!.id, name: found!.name, code: found!.code, cashPriceCents: found!.cashPriceCents! };
+      await page.locator("header").getByRole("link", { name: "Prices", exact: true }).click();
+      await page.waitForURL("**/prices");
+      await page.getByLabel("Find an item").fill(item.code.toLowerCase());
+      const row = page.getByRole("list", { name: "The price list" }).getByRole("button").filter({ hasText: item.name }).first();
+      await row.click();
+      expect("the item, chosen", await row.getAttribute("aria-pressed"), "true");
+      const line = form.getByRole("row").filter({ hasText: item.name });
+      expect("today's price, beside it", (await line.getByRole("cell").nth(1).textContent())?.trim(), kes(item.cashPriceCents));
+      expect("the day, tomorrow", await form.getByLabel("From", { exact: true }).inputValue(), tomorrow);
+    });
+
+    await step("asked for with nothing typed, it says what is missing; Other asks for words; asked for through a lost answer, it is asked once, under one key", async () => {
+      await askOne.click();
+      await form.getByText("Type the price in shillings, such as 900 or 2.50.").waitFor();
+      await form.getByText("Choose why the prices change.").waitFor();
+      asked = item.cashPriceCents + 10_000;
+      await priceOf().fill(String(asked / 100));
+      await form.getByRole("button", { name: "Other", exact: true }).click();
+      await askOne.click();
+      await form.getByText("Say why, in a few words.").waitFor();
+      await form.getByLabel("Anything to add (needed for Other)").fill(NOTE);
+      const { keys, stop } = await loseAnswer(url => url.href === `${API_URL}/price-changes`, "POST");
+      await askOne.click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("the price, held", await priceOf().isEnabled(), false);
+      await form.getByRole("button", { name: "Try again" }).click();
+      await opened.getByText("Asked: waiting for approval").waitFor();
+      await stop();
+      expect("sent twice under one key", [keys.length, new Set(keys).size, keys[0] !== undefined], [2, 1, true]);
+      expect("asked once, from tomorrow, at the price typed", (await ours()).map(one => [one.status, one.effectiveFrom, one.reason, one.lines.map(line => [line.billableItemId, line.unitPriceCents])]), [["pending", tomorrow, NOTE, [[item.id, asked]]]]);
+    });
+
+    await step("it waits under Waiting for approval, and the item chosen again says so; withdrawn, it says Withdrawn, and is asked again with its price", async () => {
+      const waiting = list("Waiting for approval").getByRole("listitem").filter({ hasText: "Asked by you" });
+      expect("waiting, the one open", await waiting.getAttribute("aria-current"), "true");
+      await page.getByRole("list", { name: "The price list" }).getByRole("button").filter({ hasText: item.name }).first().click();
+      await form.getByText(`Asked for already: ${kes(asked)} from tomorrow, waiting for approval`).waitFor().catch(() => {
+        throw new Error("the price asked for already: not said beside the item");
+      });
+      await form.getByRole("button", { name: `Take ${item.name} off the new prices` }).click();
+      await form.getByText("Choose items from the price list on the left").waitFor();
+      await waiting.getByRole("button", { name: "Open 1 item, from tomorrow" }).click();
+      await opened.getByRole("button", { name: "Withdraw it" }).click();
+      await opened.getByText("No price changed.").waitFor();
+      await list("Decided lately").getByRole("listitem").filter({ hasText: "Withdrawn" }).first().waitFor();
+      expect("withdrawn", (await ours()).map(one => one.status), ["withdrawn"]);
+      await opened.getByRole("button", { name: "Ask again with these prices" }).click();
+      expect("its price, back", await priceOf().inputValue(), String(asked / 100));
+      await form.getByRole("button", { name: "Supplier's price" }).click();
+      await form.getByLabel("Anything to add (needed for Other)").fill(NOTE);
+      await askOne.click();
+      await opened.getByText("Asked: waiting for approval").waitFor();
+      expect("asked again, for the supplier", (await ours()).filter(one => one.status === "pending").map(one => one.reason), [`Supplier's price: ${NOTE}`]);
+    });
+
+    await step("the administrator rejects it with why; finance reads it under Decided lately, and puts its price back in New prices", async () => {
+      admin = await elsewhereAs("admin");
+      const { id } = (await ours()).find(one => one.status === "pending")!;
+      expect("rejecting it", (await admin.post(`${API_URL}/price-changes/${id}/reject`, { headers: as(), data: { reason: "wrong_amount_or_item", note: "Flows: too dear" } })).status(), 200);
+      await page.reload();
+      const rejected = list("Decided lately").getByRole("listitem").filter({ hasText: "Not approved" }).first();
+      await rejected.getByRole("button", { name: "Open 1 item, from tomorrow" }).click();
+      await opened.getByText("Wrong amount or item: Flows: too dear. No price changed.").waitFor();
+      expect("today's price, beside it once decided", await opened.getByRole("columnheader", { name: "Now" }).count(), 0);
+      await opened.getByRole("button", { name: "Ask again with these prices" }).click();
+      expect("its price, back", await priceOf().inputValue(), String(asked / 100));
+      await form.getByRole("button", { name: "Start again" }).click();
+      await form.getByText("Choose items from the price list on the left").waitFor();
+    });
+
+    await step("a new item added empty says what is missing; added with what bills print, it goes into New prices with no price, and then prints its own name", async () => {
+      await form.getByRole("button", { name: "A new item, not on the list" }).click();
+      const adding = form.locator("fieldset", { hasText: "A new item" });
+      await adding.getByRole("button", { name: "Add the item" }).click();
+      await adding.getByText("Type its name, in 2 to 120 characters.").waitFor();
+      await adding.getByText("Choose what it is.").waitFor();
+      await adding.getByLabel("Name", { exact: true }).fill(ITEM);
+      await adding.getByLabel("Code", { exact: true }).fill(CODE.toLowerCase());
+      await adding.getByRole("group", { name: "What it is" }).getByRole("button", { name: "Procedure" }).click();
+      await adding.getByLabel("What bills print (if not its name)").fill("Flows dressing");
+      await adding.getByRole("button", { name: "Add the item" }).click();
+      const line = form.getByRole("row").filter({ hasText: ITEM });
+      await line.getByText("Bills print “Flows dressing”").waitFor();
+      expect("today's price, none", (await line.getByRole("cell").nth(1).textContent())?.trim(), "No price");
+      const made = (await itemsNow()).filter(one => one.code === CODE);
+      expect("added once, as typed, with no price", made.map(one => [one.name, one.category, one.printedName, one.cashPriceCents]), [[ITEM, "procedure", "Flows dressing", null]]);
+      await line.getByRole("button", { name: `What bills print for ${ITEM}` }).click();
+      await line.getByRole("button", { name: "Print its own name" }).click();
+      await line.getByText("Saved: bills from now on print it.").waitFor();
+      expect("what bills print, said", await line.getByText(/^Bills print “/).count(), 0);
+      expect("its own name, printed", (await itemsNow()).filter(one => one.code === CODE).map(one => one.printedName), [null]);
+      await form.getByRole("button", { name: "Start again" }).click();
+    });
+
+    await step("what the flow asked for and left waiting is withdrawn; the item added stays", async () => {
+      if (finance && facilityId !== "") {
+        for (const { id } of (await ours()).filter(one => one.status === "pending"))
+          expect("withdrawing the request", (await finance.post(`${API_URL}/price-changes/${id}/withdraw`, { headers: as() })).status(), 200);
+      }
+      await admin?.dispose();
+      await finance?.dispose();
+      await context.close();
+    }, { always: true });
+  },
+};
+
+const samePersonFlow: Flow = {
+  name: "same-person",
+  about: "the administrator opens the records registered twice from Staff, finds a made-up mark, showing the more if asked, and opens it without opening either record; is told why is missing, then undoes it with why, and the list no longer has it",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    let admin: APIRequestContext | null = null;
+    let facilityId = "";
+    let markedId = "";
+    const familyName = `FlowsS${RUN}`;
+    const name = `Pendo Neema ${familyName}`;
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    /** Whether the made-up record is listed as marked, by the API, every page. */
+    const stillMarked = async () => {
+      for (let offset = 0; ; offset += 50) {
+        const answered = await admin!.get(`${API_URL}/patients/same-person?offset=${offset}`, { headers: as() });
+        expect("reading the marks", answered.status(), 200);
+        const { marks } = await answered.json() as { marks: { patient: { id: string } }[] };
+        if (marks.some(one => one.patient.id === markedId))
+          return true;
+        if (marks.length < 50)
+          return false;
+      }
+    };
+    const opensRecord = (url: URL) => url.href.startsWith(API_URL) && /^\/patients\/[0-9a-f-]{36}$/.test(url.pathname);
+    const recordsOpened: string[] = [];
+    page.on("request", (sent) => {
+      if (sent.method() === "GET" && opensRecord(new URL(sent.url())))
+        recordsOpened.push(sent.url());
+    });
+
+    await step("a made-up patient is registered twice, and the later record marked as the same person, at another computer", async () => {
+      admin = await elsewhereAs("admin");
+      facilityId = ((await (await admin.get(`${API_URL}/me/facilities`)).json()).facilities as { id: string; name: string }[]).find(one => one.name === "Sample Hospital")!.id;
+      // The second time with a middle name, and past the warning that the patient looks registered already.
+      const register = async (middleNames?: string) => {
+        const registered = await admin!.post(`${API_URL}/patients`, { headers: as(), data: { givenName: "Pendo", middleNames, familyName, sex: "female", dateOfBirth: "1984-07-12", noPhoneReason: "no_phone", noIdReason: "not_carried", confirmNotDuplicate: middleNames !== undefined } });
+        expect("registering the patient", registered.status(), 201);
+        return (await registered.json() as { id: string }).id;
+      };
+      const keptId = await register();
+      markedId = await register("Neema");
+      expect("marking the later record", (await admin.post(`${API_URL}/patients/${markedId}/same-person`, { headers: as(), data: { otherPatientId: keptId } })).status(), 200);
+    });
+
+    await step("the administrator opens the list from Staff, finds the mark, showing the next 50 while it is not there, and opens it beside the record kept, opening neither", async () => {
+      await authRoom(1);
+      await signInAs(page, seeded("admin"), SEED_PASSWORD);
+      await page.waitForURL("**/approvals");
+      sessions.set(seeded("admin"), await context.storageState());
+      await page.locator("header").getByRole("link", { name: "Staff", exact: true }).click();
+      await page.waitForURL("**/staff");
+      await page.getByRole("link", { name: "Records registered twice" }).click();
+      await page.waitForURL("**/same-person");
+      await page.getByRole("region", { name: "No record chosen" }).waitFor();
+      const row = page.getByRole("listitem").filter({ hasText: name });
+      const more = page.getByRole("button", { name: "Show the next 50" });
+      await Promise.race([row.waitFor(), page.getByText("No record is marked as registered twice.").waitFor(), more.waitFor()]);
+      while (await row.count() === 0) {
+        expect("the next 50, offered", await more.count(), 1);
+        await more.click();
+        await Promise.race([row.waitFor(), more.waitFor()]);
+      }
+      await row.getByRole("button", { name: `Open ${name}` }).click();
+      const panel = page.getByRole("region", { name, exact: true });
+      await panel.getByText("Marked as the same person", { exact: true }).waitFor();
+      await panel.getByText("Kept", { exact: true }).waitFor();
+      expect("records opened", recordsOpened, []);
+    });
+
+    await step("undone with no reason it says why is needed; with one, it is a record of its own again, and the list no longer has it", async () => {
+      const panel = page.getByRole("region", { name, exact: true });
+      await panel.getByRole("button", { name: "Not the same person: undo" }).click();
+      await panel.getByRole("button", { name: "Undo the mark" }).click();
+      await panel.getByText("Say why, in 3 to 500 characters.").waitFor();
+      expect("still marked", await stillMarked(), true);
+      await panel.getByLabel("Why they are not the same person").fill("Flows: two people, one name");
+      await panel.getByRole("button", { name: "Undo the mark" }).click();
+      await panel.getByRole("status").filter({ hasText: "is a record of its own again" }).waitFor();
+      await panel.getByText("A record of its own again", { exact: true }).waitFor();
+      expect("marked, by the API", await stillMarked(), false);
+      await page.getByRole("listitem").filter({ hasText: name }).waitFor({ state: "detached" }).catch(() => {
+        throw new Error("the mark undone: still listed");
+      });
+      expect("records opened", recordsOpened, []);
+    });
+
+    await step("a mark the flow left is undone", async () => {
+      if (admin && markedId !== "" && await stillMarked())
+        expect("undoing the mark", (await admin.post(`${API_URL}/patients/${markedId}/same-person/undo`, { headers: as(), data: { reason: "Flows: put back as it was" } })).status(), 200);
+      await admin?.dispose();
+      await context.close();
+    }, { always: true });
+  },
+};
+
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, staffFlow, pricesFlow, samePersonFlow, leftFlow];
 
 // ---------------------------------------------------------------------------
 // The run
