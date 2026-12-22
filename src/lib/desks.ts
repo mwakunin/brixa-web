@@ -22,6 +22,8 @@ export const DESKS = [
   { id: "staff", path: "/staff", roles: ["facility_admin"] },
   // Putting a payment right: finance and the administrator, never a stand-in, who decides requests only.
   { id: "money", path: "/money", roles: ["finance_manager", "facility_admin"] },
+  // New prices, asked for by finance or the administrator and approved by the other (rule 24): never a stand-in, who decides requests only.
+  { id: "prices", path: "/prices", roles: ["finance_manager", "facility_admin"] },
   // The pharmacy's stock: its shelves, what comes in, counting it and writing it off. The pharmacist and the technician land on the pharmacy first.
   { id: "stock", path: "/stock", roles: ["storekeeper", "pharmacist", "pharm_tech", "facility_admin"] },
   { id: "deliveries", path: "/deliveries", roles: ["storekeeper", "pharmacist", "pharm_tech", "facility_admin"] },

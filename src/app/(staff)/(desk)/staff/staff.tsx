@@ -149,9 +149,14 @@ export function StaffDesk() {
         )}
         {reading && <p role="status" className="text-muted-foreground">{words.checking}</p>}
         {members.data && (
-          <Button asChild variant="quiet" className="self-start">
-            <Link href="/load">{en.loadSheets.open}</Link>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="quiet">
+              <Link href="/load">{en.loadSheets.open}</Link>
+            </Button>
+            <Button asChild variant="quiet">
+              <Link href="/same-person">{en.marks.open}</Link>
+            </Button>
+          </div>
         )}
         {failed !== null && (
           <Alert variant="problem">
