@@ -10,7 +10,7 @@ import { useWorking } from "@/components/facility-gate";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { LOAD_ITEMS, LOAD_OPENING } from "@/hooks/use-load-sheets";
+import { LOAD_ITEMS, LOAD_OPENING, LOAD_PATIENTS } from "@/hooks/use-load-sheets";
 import { hasAction } from "@/hooks/use-repeat-safe";
 import { useDeliveries, usePharmacyStore, useStockItems } from "@/hooks/use-stores";
 import { failureText } from "@/lib/api/refusal";
@@ -22,13 +22,14 @@ import { en } from "@/strings/en";
 
 import { ItemList } from "./item-list";
 import { OpeningStock } from "./opening-stock";
+import { PatientList } from "./patient-list";
 
 const words = en.loadSheets;
 
 /**
- * Loading the sheets the pharmacy is set up from, by the administrator: once
+ * Loading the sheets the hospital is set up from, by the administrator: once
  * what is set up already is known, so the sheet opened first is the one that
- * comes next.
+ * comes next. Reached from Stock and from Staff.
  */
 export function LoadSheets() {
   const { facility } = useWorking();
@@ -40,8 +41,9 @@ export function LoadSheets() {
 
   if (!loads)
     return <Whole><Empty title={words.adminOnly} help={words.adminOnlyHelp} /></Whole>;
-  if (store.data === null)
-    return <Whole><Empty title={en.stock.noStore} help={en.stock.noStoreHelp} /></Whole>;
+  // With no pharmacy store yet, only the opening stock waits for one: the item and patient lists need none.
+  if (store.data === null && items.data)
+    return <Steps store={null} items={items.data} notes={[]} />;
   if (store.data && items.data && notes.data)
     return <Steps store={store.data} items={items.data} notes={notes.data} />;
   if (failed === null)
@@ -84,19 +86,23 @@ function BackToStock() {
   return <Link href="/stock" className="flex min-h-11 items-center self-start text-link underline underline-offset-2">{words.back}</Link>;
 }
 
-type Step = "items" | "opening";
+type Step = "items" | "opening" | "patients";
 
-/** The two sheets on the left, and the one being loaded on the right. */
-function Steps({ store, items, notes }: { store: Store; items: ItemListed[]; notes: NoteListed[] }) {
-  const stands = openingStands(notes);
+/** The three sheets on the left, and the one being loaded on the right. */
+function Steps({ store, items, notes }: { store: Store | null; items: ItemListed[]; notes: NoteListed[] }) {
+  const stands = store ? openingStands(notes) : null;
   // One left waiting for its answer is shown again for its Try again; else the sheet that comes next.
-  const [step, setStep] = useState<Step>(() => {
+  const [chosen, setStep] = useState<Step>(() => {
     if (hasAction(LOAD_ITEMS))
       return "items";
     if (hasAction(LOAD_OPENING))
       return "opening";
-    return stands.kind === "open" && items.length > 0 ? "opening" : "items";
+    if (hasAction(LOAD_PATIENTS))
+      return "patients";
+    return stands?.kind === "open" && items.length > 0 ? "opening" : "items";
   });
+  // The opening stock goes into the pharmacy's store: with none (retired meanwhile), the item list is shown.
+  const step = chosen === "opening" && !store ? "items" : chosen;
 
   return (
     <main className="flex min-h-0 w-full flex-1 gap-5 px-6 py-4">
@@ -110,20 +116,26 @@ function Steps({ store, items, notes }: { store: Store; items: ItemListed[]; not
           <StepCard
             current={step === "opening"}
             title={words.opening.step}
-            badge={stands.kind === "loaded"}
-            line={stands.kind === "loaded"
-              ? words.opening.loadedLine(printedDate(stands.note.receivedOn), grouped(stands.note.lines), stands.note.lines === 1)
-              : stands.kind === "moved" ? words.opening.moved : words.opening.help}
+            badge={stands?.kind === "loaded"}
+            line={stands === null
+              ? words.opening.noStore
+              : stands.kind === "loaded"
+                ? words.opening.loadedLine(printedDate(stands.note.receivedOn), grouped(stands.note.lines), stands.note.lines === 1)
+                : stands.kind === "moved" ? words.opening.moved : words.opening.help}
           >
-            {stands.kind === "open" && <Button variant="quiet" className="self-start" onClick={() => setStep("opening")}>{words.opening.open}</Button>}
+            {stands?.kind === "open" && <Button variant="quiet" className="self-start" onClick={() => setStep("opening")}>{words.opening.open}</Button>}
+          </StepCard>
+          <StepCard current={step === "patients"} title={words.patients.step} line={words.patients.help}>
+            <Button variant="quiet" className="self-start" onClick={() => setStep("patients")}>{words.patients.open}</Button>
           </StepCard>
         </ol>
-        {stands.kind !== "moved" && <p className="text-sm text-muted-foreground">{words.opening.once}</p>}
-        <BackToStock />
+        {stands !== null && stands.kind !== "moved" && <p className="text-sm text-muted-foreground">{words.opening.once}</p>}
       </section>
-      {step === "items"
-        ? <ItemList onNext={stands.kind === "open" ? () => setStep("opening") : null} />
-        : <OpeningStock store={store} />}
+      {step === "patients"
+        ? <PatientList />
+        : step === "opening" && store
+          ? <OpeningStock store={store} />
+          : <ItemList onNext={stands?.kind === "open" ? () => setStep("opening") : null} />}
     </main>
   );
 }

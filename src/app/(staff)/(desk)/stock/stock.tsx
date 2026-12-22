@@ -93,7 +93,7 @@ export function StockDesk() {
         ))}
         {mayLoadSheets(facility.roles) && (
           <Button asChild variant="quiet" className="self-start">
-            <Link href="/stock/load">{en.loadSheets.open}</Link>
+            <Link href="/load">{en.loadSheets.open}</Link>
           </Button>
         )}
       </section>

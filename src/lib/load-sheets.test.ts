@@ -61,5 +61,6 @@ describe("the answer, for reading", () => {
 
   it("gives the blank sheet its header alone", () => {
     expect(decodeURIComponent(blankSheet("opening").split(",").slice(1).join(","))).toBe("code,batch_number,expires_on,quantity,unit_cost\r\n");
+    expect(decodeURIComponent(blankSheet("patients").split(",").slice(1).join(","))).toBe("name,sex,age,seen_on,phone,op_number,residence\r\n");
   });
 });

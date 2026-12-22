@@ -18,6 +18,8 @@ export const DESKS = [
   { id: "cashier", path: "/cashier", roles: ["cashier"] },
   // Those who decide requests: never the one who asked (rule 24). Someone standing in for one of them has it too.
   { id: "approvals", path: "/approvals", roles: ["finance_manager", "facility_admin"], standIn: true },
+  // The staff here: their roles, licences and private records, invitations and stand-ins. The administrator's alone.
+  { id: "staff", path: "/staff", roles: ["facility_admin"] },
   // Putting a payment right: finance and the administrator, never a stand-in, who decides requests only.
   { id: "money", path: "/money", roles: ["finance_manager", "facility_admin"] },
   // The pharmacy's stock: its shelves, what comes in, counting it and writing it off. The pharmacist and the technician land on the pharmacy first.

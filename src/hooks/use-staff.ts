@@ -22,3 +22,34 @@ export function useStaffNames() {
     staleTime: STAFF_NAMES_FRESH_MS,
   });
 }
+
+export const membersKey = ["staff", "members"] as const;
+export const invitationsKey = ["staff", "invitations"] as const;
+export const standInsKey = ["stand-ins"] as const;
+
+/** Everyone working here, with their roles, licence and private records (`GET /staff/members`): the administrator's. Read each time the desk opens. */
+export function useMembers() {
+  return useQuery({
+    queryKey: membersKey,
+    queryFn: async () => (await unwrap(api.GET("/staff/members"))).members,
+    refetchOnMount: "always",
+  });
+}
+
+/** The invitations sent from here, newest first (`GET /staff/invitations`): every one still open, and the latest answered. */
+export function useInvitations() {
+  return useQuery({
+    queryKey: invitationsKey,
+    queryFn: async () => (await unwrap(api.GET("/staff/invitations"))).invitations,
+    refetchOnMount: "always",
+  });
+}
+
+/** Who stands in, for which role, and when (`GET /stand-ins`). */
+export function useStandIns() {
+  return useQuery({
+    queryKey: standInsKey,
+    queryFn: async () => (await unwrap(api.GET("/stand-ins"))).standIns,
+    refetchOnMount: "always",
+  });
+}
