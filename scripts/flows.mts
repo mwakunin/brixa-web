@@ -9397,6 +9397,28 @@ const loadSheetsFlow: Flow = {
       await patients.getByText(loadedOnce).waitFor();
     });
 
+    await step("with no pharmacy store set up, the patient list is still offered, and only the opening stock waits for one", async () => {
+      // The list of stores says there are none: the patient list needs no store.
+      const storesCall = (url: URL) => url.pathname === "/stores";
+      await page.route(storesCall, async (route) => {
+        if (route.request().method() !== "GET")
+          return route.fallback();
+        const answered = await route.fetch();
+        await route.fulfill({ response: answered, json: { stores: [] } });
+      });
+      try {
+        await page.reload();
+        await steps.getByText("No pharmacy store is set up here yet").waitFor();
+        expect("the opening stock offered", await steps.getByRole("button", { name: "Load the opening stock" }).count(), 0);
+        await steps.getByRole("button", { name: "Load the patient list" }).click();
+        await choose(patients, "patients.csv", [PATIENTS, `Achieng Flowsp${TAG},F,34,2024-03-31,,,`]);
+        await patients.getByText(loadedOnce).waitFor();
+      }
+      finally {
+        await page.unroute(storesCall);
+      }
+    });
+
     await step("the storekeeper is not offered the sheets, nor given them at their address", async () => {
       const { context: desk } = await freshContext(browser);
       try {

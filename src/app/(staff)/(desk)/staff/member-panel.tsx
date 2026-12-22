@@ -80,8 +80,12 @@ export function MemberPanel({ member, self, onEnded }: { member: Member; self: b
     let now = member;
     try {
       const { roles, licence, categories } = body.change;
-      if (roles)
+      if (roles) {
         now = await step(api.PUT("/staff/members/{id}/roles", { params: { path: { id } }, body: roles, headers: headers("roles"), signal: signal() }));
+        // One's own roles decide the desks the header offers.
+        if (self)
+          void queryClient.invalidateQueries({ queryKey: ["me", "facilities"] });
+      }
       else if (licence)
         now = await step(api.PUT("/staff/members/{id}/licence", { params: { path: { id } }, body: licence, headers: headers("licence"), signal: signal() }));
       if (categories) {

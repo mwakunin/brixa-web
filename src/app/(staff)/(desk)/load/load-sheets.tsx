@@ -41,8 +41,9 @@ export function LoadSheets() {
 
   if (!loads)
     return <Whole><Empty title={words.adminOnly} help={words.adminOnlyHelp} /></Whole>;
-  if (store.data === null)
-    return <Whole><Empty title={en.stock.noStore} help={en.stock.noStoreHelp} /></Whole>;
+  // With no pharmacy store yet, only the opening stock waits for one: the item and patient lists need none.
+  if (store.data === null && items.data)
+    return <Steps store={null} items={items.data} notes={[]} />;
   if (store.data && items.data && notes.data)
     return <Steps store={store.data} items={items.data} notes={notes.data} />;
   if (failed === null)
@@ -88,17 +89,17 @@ function BackToStock() {
 type Step = "items" | "opening" | "patients";
 
 /** The three sheets on the left, and the one being loaded on the right. */
-function Steps({ store, items, notes }: { store: Store; items: ItemListed[]; notes: NoteListed[] }) {
-  const stands = openingStands(notes);
+function Steps({ store, items, notes }: { store: Store | null; items: ItemListed[]; notes: NoteListed[] }) {
+  const stands = store ? openingStands(notes) : null;
   // One left waiting for its answer is shown again for its Try again; else the sheet that comes next.
   const [step, setStep] = useState<Step>(() => {
     if (hasAction(LOAD_ITEMS))
       return "items";
-    if (hasAction(LOAD_OPENING))
+    if (hasAction(LOAD_OPENING) && store)
       return "opening";
     if (hasAction(LOAD_PATIENTS))
       return "patients";
-    return stands.kind === "open" && items.length > 0 ? "opening" : "items";
+    return stands?.kind === "open" && items.length > 0 ? "opening" : "items";
   });
 
   return (
@@ -113,22 +114,24 @@ function Steps({ store, items, notes }: { store: Store; items: ItemListed[]; not
           <StepCard
             current={step === "opening"}
             title={words.opening.step}
-            badge={stands.kind === "loaded"}
-            line={stands.kind === "loaded"
-              ? words.opening.loadedLine(printedDate(stands.note.receivedOn), grouped(stands.note.lines), stands.note.lines === 1)
-              : stands.kind === "moved" ? words.opening.moved : words.opening.help}
+            badge={stands?.kind === "loaded"}
+            line={stands === null
+              ? words.opening.noStore
+              : stands.kind === "loaded"
+                ? words.opening.loadedLine(printedDate(stands.note.receivedOn), grouped(stands.note.lines), stands.note.lines === 1)
+                : stands.kind === "moved" ? words.opening.moved : words.opening.help}
           >
-            {stands.kind === "open" && <Button variant="quiet" className="self-start" onClick={() => setStep("opening")}>{words.opening.open}</Button>}
+            {stands?.kind === "open" && <Button variant="quiet" className="self-start" onClick={() => setStep("opening")}>{words.opening.open}</Button>}
           </StepCard>
           <StepCard current={step === "patients"} title={words.patients.step} line={words.patients.help}>
             <Button variant="quiet" className="self-start" onClick={() => setStep("patients")}>{words.patients.open}</Button>
           </StepCard>
         </ol>
-        {stands.kind !== "moved" && <p className="text-sm text-muted-foreground">{words.opening.once}</p>}
+        {stands !== null && stands.kind !== "moved" && <p className="text-sm text-muted-foreground">{words.opening.once}</p>}
       </section>
       {step === "items"
-        ? <ItemList onNext={stands.kind === "open" ? () => setStep("opening") : null} />
-        : step === "opening"
+        ? <ItemList onNext={stands?.kind === "open" ? () => setStep("opening") : null} />
+        : step === "opening" && store
           ? <OpeningStock store={store} />
           : <PatientList />}
     </main>

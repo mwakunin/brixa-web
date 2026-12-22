@@ -2689,6 +2689,7 @@ export const en = {
       loaded: "Loaded",
       loadedLine: (day: string, lines: string, one: boolean) => (one ? `1 batch, ${day}.` : `${lines} batches, ${day}.`),
       moved: "Stock has already come in here, so it cannot be loaded. Receive what is missing as a delivery.",
+      noStore: "No pharmacy store is set up here yet. Its opening stock is loaded once it is.",
       once: "The opening stock loads once. After that, a wrong quantity is put right by a count or a write-off.",
       open: "Load the opening stock",
       title: "Load the opening stock",
