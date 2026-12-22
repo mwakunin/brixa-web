@@ -2899,6 +2899,8 @@ export const en = {
       sent: (day: string) => `Sent ${day}`,
       worksUntil: (day: string) => `The link works until ${day}.`,
       stopped: (day: string) => `The link stopped working on ${day}. Nobody accepted it.`,
+      accepted: "Accepted. They are now among the staff.",
+      revoked: "Withdrawn. The link no longer works.",
       delivery: {
         queued: "The email is on its way.",
         sent: "The email was sent.",

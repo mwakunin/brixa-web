@@ -28,7 +28,8 @@ const withdrawAction = (id: string) => `staff:withdraw:${id.toLowerCase()}`;
 /**
  * An invitation not accepted (board 21): to whom, as what, and whether the
  * email went. One still open can be withdrawn, and sent again from the form;
- * one that expired is sent again.
+ * one that expired is sent again. One accepted or withdrawn while it is open
+ * here says so.
  */
 export function InvitationPanel({ invitation, onWithdrawn, onAgain }: { invitation: Invitation; onWithdrawn: (invitation: Invitation) => void; onAgain: (invitation: Invitation) => void }) {
   const queryClient = useQueryClient();
@@ -80,7 +81,9 @@ export function InvitationPanel({ invitation, onWithdrawn, onAgain }: { invitati
             pending && !notDelivered(invitation) ? words.delivery[invitation.delivery] : null,
           ].filter(Boolean).join(". ")}
         </p>
-        <p className="text-secondary-foreground">{pending ? words.worksUntil(printedDate(expiresOn)) : words.stopped(printedDate(expiresOn))}</p>
+        <p className="text-secondary-foreground">
+          {pending ? words.worksUntil(printedDate(expiresOn)) : invitation.state === "expired" ? words.stopped(printedDate(expiresOn)) : invitation.state === "accepted" ? words.accepted : words.revoked}
+        </p>
       </Work>
       <Foot>
         <WriteProblem state={state} say={staffRefusalText} />
@@ -91,7 +94,7 @@ export function InvitationPanel({ invitation, onWithdrawn, onAgain }: { invitati
                   {state.kind === "sending" ? words.withdrawing : state.kind === "no_answer" ? en.staffDesk.invite.tryAgain : words.withdraw}
                 </Button>
               )
-            : <Button className="flex-[1_1_300px]" onClick={() => onAgain(invitation)}>{words.again}</Button>}
+            : invitation.state !== "accepted" && <Button className="flex-[1_1_300px]" onClick={() => onAgain(invitation)}>{words.again}</Button>}
         </div>
         <p className="text-sm text-muted-foreground">{en.staffDesk.keptLine}</p>
       </Foot>
