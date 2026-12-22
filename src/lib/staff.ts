@@ -157,14 +157,17 @@ export type ChangeOutcome
     | { kind: "nothing" }
     | { kind: "problems"; roles?: true; licence: LicenceProblems; parts: ("roles" | "licence" | "categories")[] };
 
-function licenceTyped(member: Member, draft: LicenceDraft | null): boolean {
+function licenceTyped(member: Member, draft: LicenceDraft | null, roles: readonly MembershipRole[]): boolean {
   if (draft === null)
     return false;
   const held = member.licence;
+  // Roles in one profession give the licence theirs, whatever was chosen before they changed: it is not sent.
+  const professions = professionsOf(roles);
+  const profession = professions.length === 1 ? professions[0] : draft.profession;
   return held === null
     || draft.number.trim().toUpperCase() !== held.number.toUpperCase()
     || draft.expiresOn !== held.expiresOn
-    || (draft.profession !== "" && draft.profession !== held.profession);
+    || (profession !== "" && profession !== held.profession);
 }
 
 /** What the edits on `member` send, or what must be put right first, or that nothing has changed. */
@@ -173,7 +176,7 @@ export function memberChange(member: Member, edits: MemberEdits): ChangeOutcome 
   const rolesChanged = edits.roles !== null && !sameSet(edits.roles, member.roles);
   const categoriesChanged = edits.categories !== null && !sameSet(edits.categories, member.sensitiveCategories);
   // The licence goes when it was retyped, or when the roles now need one the record does not carry over.
-  const typed = shown.licenceAsked && licenceTyped(member, edits.licence);
+  const typed = shown.licenceAsked && licenceTyped(member, edits.licence, shown.roles);
   const needed = shown.licenceAsked && (typed || !heldFits(member, shown.roles));
   const sendsLicence = needed && (typed || rolesChanged);
 
@@ -207,7 +210,7 @@ export function memberChange(member: Member, edits: MemberEdits): ChangeOutcome 
 /** The edits still unsaved once the record reads `member`: a part saved, or put back as it was, is left alone again. */
 export function editsLeft(member: Member, edits: MemberEdits): MemberEdits {
   const rolesSame = edits.roles !== null && sameSet(edits.roles, member.roles);
-  const licenceSame = edits.licence !== null && !licenceTyped(member, edits.licence);
+  const licenceSame = edits.licence !== null && !licenceTyped(member, edits.licence, edits.roles ?? member.roles);
   return {
     roles: rolesSame ? null : edits.roles,
     // The licence typed goes with roles not saved yet.

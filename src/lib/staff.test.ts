@@ -108,6 +108,14 @@ describe("what saving a member sends", () => {
     // The roles refused: the licence typed for them stays.
     expect(editsLeft(lucy, edits)).toEqual(edits);
   });
+
+  it("goes by the roles' one profession, not one a licence was typed in before the roles changed", () => {
+    // Lucy's laboratory licence retyped, then her role made pharmacist: the API records it in pharmacy.
+    const edits = { roles: ["pharmacist" as const], licence: { number: "PPB/1", expiresOn: "2027-06-30", profession: "laboratory" as const }, categories: null };
+    const saved: Member = { ...lucy, roles: ["pharmacist"], licence: { ...lucy.licence!, profession: "pharmacy", number: "PPB/1", expiresOn: "2027-06-30", state: "valid" } };
+    expect(editsLeft(saved, edits)).toEqual(NO_EDITS);
+    expect(memberChange(saved, { ...edits, roles: null })).toEqual({ kind: "nothing" });
+  });
 });
 
 describe("the members listed", () => {

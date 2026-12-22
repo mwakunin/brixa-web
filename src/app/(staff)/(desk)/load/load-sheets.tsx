@@ -92,15 +92,17 @@ type Step = "items" | "opening" | "patients";
 function Steps({ store, items, notes }: { store: Store | null; items: ItemListed[]; notes: NoteListed[] }) {
   const stands = store ? openingStands(notes) : null;
   // One left waiting for its answer is shown again for its Try again; else the sheet that comes next.
-  const [step, setStep] = useState<Step>(() => {
+  const [chosen, setStep] = useState<Step>(() => {
     if (hasAction(LOAD_ITEMS))
       return "items";
-    if (hasAction(LOAD_OPENING) && store)
+    if (hasAction(LOAD_OPENING))
       return "opening";
     if (hasAction(LOAD_PATIENTS))
       return "patients";
     return stands?.kind === "open" && items.length > 0 ? "opening" : "items";
   });
+  // The opening stock goes into the pharmacy's store: with none (retired meanwhile), the item list is shown.
+  const step = chosen === "opening" && !store ? "items" : chosen;
 
   return (
     <main className="flex min-h-0 w-full flex-1 gap-5 px-6 py-4">
@@ -129,11 +131,11 @@ function Steps({ store, items, notes }: { store: Store | null; items: ItemListed
         </ol>
         {stands !== null && stands.kind !== "moved" && <p className="text-sm text-muted-foreground">{words.opening.once}</p>}
       </section>
-      {step === "items"
-        ? <ItemList onNext={stands?.kind === "open" ? () => setStep("opening") : null} />
+      {step === "patients"
+        ? <PatientList />
         : step === "opening" && store
           ? <OpeningStock store={store} />
-          : <PatientList />}
+          : <ItemList onNext={stands?.kind === "open" ? () => setStep("opening") : null} />}
     </main>
   );
 }
