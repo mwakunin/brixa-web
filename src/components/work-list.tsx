@@ -7,7 +7,13 @@ import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
 /** One part of a desk's list, with how much work it holds. */
-export function Part({ title, count, children }: { title: string; count: number; children: React.ReactNode }) {
+export function Part({ title, count, lead = null, children }: {
+  title: string;
+  count: number;
+  /** What comes between the heading and the work, such as a field to find some of it. */
+  lead?: React.ReactNode;
+  children: React.ReactNode;
+}) {
   const id = useId();
   return (
     <>
@@ -15,6 +21,7 @@ export function Part({ title, count, children }: { title: string; count: number;
         {title}
         <span className="font-normal text-muted-foreground">{` ${count}`}</span>
       </h2>
+      {lead}
       {count === 0
         ? <p className="text-muted-foreground">{en.desk.nothing}</p>
         : <ul aria-labelledby={id} className="flex flex-col gap-2">{children}</ul>}

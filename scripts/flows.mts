@@ -9390,7 +9390,250 @@ const loadSheetsFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, leftFlow];
+const staffFlow: Flow = {
+  name: "staff",
+  about: "the administrator invites someone as a doctor, told what is missing first and through a lost answer under one key; withdraws it and invites them again as a records clerk; once they have joined, adds the nurse's role with a licence and a private record in one press, through a lost answer, then changes the licence alone; names them stand-in for the finance manager and ends it; keeps them, then ends their access; is not offered ending their own; finance is not given the desk",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    let admin: APIRequestContext | null = null;
+    let facilityId = "";
+    let memberId = "";
+    interface Member { id: string; email: string; roles: string[]; sensitiveCategories: string[]; licence: { profession: string; number: string; expiresOn: string } | null }
+    interface Invitation { id: string; email: string; state: string; roles: string[]; licence: { number: string } | null }
+    interface StandIn { id: string; membershipId: string; forRole: string; startsOn: string; endsOn: string; state: string }
+    const NAME = `Flows Staff ${RUN.toUpperCase()}`;
+    const EMAIL = madeUp("staff");
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    const read = async (path: string) => {
+      const answered = await admin!.get(`${API_URL}${path}`, { headers: as() });
+      expect(`reading ${path}`, answered.status(), 200);
+      return answered.json();
+    };
+    const members = async () => (await read("/staff/members")).members as Member[];
+    const ours = async () => (await members()).find(one => one.email === EMAIL);
+    const invitations = async () => ((await read("/staff/invitations")).invitations as Invitation[]).filter(one => one.email === EMAIL);
+    const standIns = async () => ((await read("/stand-ins")).standIns as StandIn[]).filter(one => one.membershipId === memberId);
+    const dayIn = (days: number) => new Date(Date.now() + 3 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
+    const region = (name: string) => page.getByRole("region", { name, exact: true });
+    const list = (title: string) => page.getByRole("list", { name: new RegExp(`^${title} \\d+$`) });
+    const form = region("Invite someone new");
+    const panel = region(NAME);
+    /** The next write to an address `call` matches is done by the API and its answer lost; the keys of every such write. */
+    const loseAnswer = async (call: (url: URL) => boolean, method: string): Promise<{ keys: (string | undefined)[]; stop: () => Promise<void> }> => {
+      const keys: (string | undefined)[] = [];
+      let lost = false;
+      await page.route(call, async (route) => {
+        if (route.request().method() !== method)
+          return route.fallback();
+        keys.push(route.request().headers()["idempotency-key"]);
+        if (lost)
+          return route.continue();
+        lost = true;
+        await route.fetch();
+        await route.abort("connectionreset");
+      });
+      return { keys, stop: () => page.unroute(call) };
+    };
+
+    await step("the administrator opens Staff from Approvals, and finds people by name or email", async () => {
+      await authRoom(1);
+      await signInAs(page, seeded("admin"), SEED_PASSWORD);
+      await page.waitForURL("**/approvals");
+      sessions.set(seeded("admin"), await context.storageState());
+      admin = await elsewhereAs("admin");
+      facilityId = ((await (await admin.get(`${API_URL}/me/facilities`)).json()).facilities as { id: string; name: string }[]).find(one => one.name === "Sample Hospital")!.id;
+      await page.locator("header").getByRole("link", { name: "Staff", exact: true }).click();
+      await page.waitForURL("**/staff");
+      await region("Nobody open").waitFor();
+      const find = page.getByLabel("Find someone");
+      await find.fill("cashier@sample");
+      expect("found by email", await list("Everyone").getByRole("listitem").count(), 1);
+      await find.fill("nobody by this name");
+      await page.getByText("Nobody here by that name or email.").waitFor();
+      await find.fill("");
+    });
+
+    await step("an invitation sent empty says what is missing, a doctor's asks for the licence, and it is sent once through a lost answer", async () => {
+      await page.getByRole("button", { name: "Invite someone new" }).click();
+      const press = form.getByRole("button", { name: "Send the invitation" });
+      await press.click();
+      await form.getByText("Type their name.").waitFor();
+      expect("the keyboard, at the name", await focused(form.getByLabel("Full name")), true);
+      await form.getByLabel("Full name").fill(NAME);
+      await form.getByLabel("Email").fill(EMAIL);
+      await form.getByRole("button", { name: "Doctor", exact: true }).click();
+      expect("the profession asked", await form.getByRole("group", { name: "The licence is held as" }).count(), 0);
+      await press.click();
+      await form.getByText("Type the licence number.").waitFor();
+      await form.getByLabel("Licence, KMPDC").fill(`FLOWS-${RUN.toUpperCase()}-1`);
+      await form.getByLabel("Last valid day").fill(dayIn(400));
+      const { keys, stop } = await loseAnswer(url => url.href === `${API_URL}/staff/invitations`, "POST");
+      await press.click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("the name, held", await form.getByLabel("Full name").isEnabled(), false);
+      await form.getByRole("button", { name: "Try again" }).click();
+      await panel.getByRole("button", { name: "Withdraw invitation" }).waitFor();
+      await stop();
+      expect("sent twice under one key", [keys.length, new Set(keys).size, keys[0] !== undefined], [2, 1, true]);
+      await list("Invited").getByRole("listitem").filter({ hasText: NAME }).getByText("Not accepted yet").waitFor();
+      expect("invited once, as a doctor with the licence", (await invitations()).map(one => [one.state, one.roles, one.licence?.number]), [["pending", ["doctor"], `FLOWS-${RUN.toUpperCase()}-1`]]);
+    });
+
+    let sentAgain = 0;
+    await step("withdrawn, the form opens again filled in, and they are invited again as a records clerk", async () => {
+      await panel.getByRole("button", { name: "Withdraw invitation" }).click();
+      await form.getByText("The invitation is withdrawn.").waitFor();
+      expect("the name, filled in", await form.getByLabel("Full name").inputValue(), NAME);
+      await form.getByRole("button", { name: "Doctor", exact: true }).click();
+      await form.getByRole("button", { name: "Records clerk", exact: true }).click();
+      expect("a licence asked", await form.getByLabel("Last valid day").count(), 0);
+      sentAgain = Date.now();
+      await form.getByRole("button", { name: "Send the invitation" }).click();
+      await panel.getByRole("button", { name: "Withdraw invitation" }).waitFor();
+      expect("one withdrawn, one waiting", (await invitations()).map(one => [one.state, one.roles]).sort(), [["pending", ["records_clerk"]], ["revoked", ["doctor"]]]);
+    });
+
+    await step("once they have joined, they are in Everyone and no longer invited", async () => {
+      const token = new URL(await emailedLink(EMAIL, "/accept-invitation", sentAgain)).searchParams.get("token");
+      const accepted = await admin!.post(`${API_URL}/invitations/accept`, { data: { token, password: "chosen-password-1" }, headers: { origin: APP_URL } });
+      if (accepted.status() === 429)
+        rateLimited = accepted.headers()["retry-after"] ?? null;
+      expect("accepting the invitation", accepted.status(), 200);
+      memberId = (await ours())!.id;
+      await page.reload();
+      await page.getByLabel("Find someone").fill(EMAIL);
+      await list("Everyone").getByRole("button", { name: `Open ${NAME}` }).click();
+      await panel.getByRole("heading", { level: 1, name: NAME }).waitFor();
+      expect("still invited", await page.getByRole("button", { name: `Open ${NAME}` }).count(), 0);
+    });
+
+    await step("nothing changed is said so; a second profession is asked for only when the roles span two", async () => {
+      await panel.getByRole("button", { name: "Save the changes" }).click();
+      await panel.getByText("Nothing has changed yet.").waitFor();
+      await panel.getByRole("button", { name: "Nurse", exact: true }).click();
+      await panel.getByLabel("Licence, NCK").waitFor();
+      await panel.getByRole("button", { name: "Doctor", exact: true }).click();
+      await panel.getByRole("group", { name: "The licence is held as" }).waitFor();
+      await panel.getByRole("button", { name: "Doctor", exact: true }).click();
+      expect("the profession asked", await panel.getByRole("group", { name: "The licence is held as" }).count(), 0);
+    });
+
+    await step("the nurse's role, its licence and a private record are saved by one press, through a lost answer part way", async () => {
+      const press = panel.getByRole("button", { name: `Save ${NAME}'s roles` });
+      await press.click();
+      await panel.getByText("Type the licence number.").waitFor();
+      await panel.getByLabel("Licence, NCK").fill(`FLOWS-${RUN.toUpperCase()}-2`);
+      await panel.getByLabel("Last valid day").fill(dayIn(300));
+      await panel.getByRole("button", { name: "HIV, STIs and TB" }).click();
+      // The roles' answer comes back; the private records' is lost the first time.
+      const keys: (string | undefined)[] = [];
+      let lost = false;
+      const call = (url: URL) => url.href === `${API_URL}/staff/members/${memberId}/roles` || url.href === `${API_URL}/staff/members/${memberId}/sensitive-access`;
+      await page.route(call, async (route) => {
+        keys.push(route.request().headers()["idempotency-key"]);
+        if (lost || !route.request().url().endsWith("/sensitive-access"))
+          return route.continue();
+        lost = true;
+        await route.fetch();
+        await route.abort("connectionreset");
+      });
+      await panel.getByRole("button", { name: "Save the changes" }).click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      await panel.getByRole("button", { name: "Try again" }).click();
+      await panel.getByText(`${NAME}'s changes are saved.`).waitFor();
+      await page.unroute(call);
+      const [roles, privately] = [keys.filter(key => key?.endsWith(".roles")), keys.filter(key => key?.endsWith(".private"))];
+      expect("each part sent twice under its own key", [keys.length, roles.length, new Set(roles).size, privately.length, new Set(privately).size], [4, 2, 1, 2, 1]);
+      const now = (await ours())!;
+      expect("the record", [now.roles.toSorted(), now.licence?.profession, now.licence?.number, now.licence?.expiresOn, now.sensitiveCategories], [["nurse", "records_clerk"], "nurse", `FLOWS-${RUN.toUpperCase()}-2`, dayIn(300), ["hiv"]]);
+    });
+
+    await step("a licence renewed alone is saved alone", async () => {
+      await panel.getByLabel("Licence, NCK").fill(`FLOWS-${RUN.toUpperCase()}-3`);
+      await panel.getByRole("button", { name: `Save ${NAME}'s licence` }).click();
+      await panel.getByText(`${NAME}'s changes are saved.`).waitFor();
+      expect("the licence", (await ours())!.licence?.number, `FLOWS-${RUN.toUpperCase()}-3`);
+    });
+
+    await step("named stand-in for the finance manager, they are listed as standing in, and ended it is gone", async () => {
+      await page.getByRole("button", { name: "Name a stand-in" }).click();
+      const naming = region("Name a stand-in");
+      const press = naming.getByRole("button", { name: "Name the stand-in" });
+      await press.click();
+      await naming.getByText("Choose who stands in.").waitFor();
+      await naming.getByRole("button", { name: "The finance manager" }).click();
+      await naming.getByLabel("Who stands in").selectOption({ label: NAME });
+      await naming.getByLabel("First day").fill(dayIn(0));
+      await naming.getByLabel("Last day").fill(dayIn(2));
+      await press.click();
+      await panel.getByRole("button", { name: "End it now" }).waitFor();
+      await list("Standing in").getByRole("listitem").filter({ hasText: NAME }).getByText(/^Decides as the finance manager, /).waitFor();
+      expect("the stand-in", (await standIns()).map(one => [one.forRole, one.startsOn, one.endsOn, one.state]), [["finance_manager", dayIn(0), dayIn(2), "current"]]);
+      await panel.getByRole("button", { name: "End it now" }).click();
+      await panel.getByText("This stand-in has ended.").waitFor();
+      expect("listed as standing in", await list("Standing in").getByRole("listitem").filter({ hasText: NAME }).count(), 0);
+      expect("the stand-in", (await standIns()).map(one => one.state), ["ended"]);
+    });
+
+    await step("ending their access is asked once more, kept, then ended; they are gone from Everyone", async () => {
+      await page.getByLabel("Find someone").fill(EMAIL);
+      await list("Everyone").getByRole("button", { name: `Open ${NAME}` }).click();
+      await panel.getByRole("button", { name: "End access", exact: true }).click();
+      await panel.getByText(`End ${NAME}'s access?`).waitFor();
+      await panel.getByRole("button", { name: "Keep", exact: true }).click();
+      await panel.getByRole("button", { name: "End access", exact: true }).click();
+      await panel.getByRole("button", { name: "End access now" }).click();
+      await region(`${NAME}'s access has ended`).waitFor();
+      await page.getByText("Nobody here by that name or email.").waitFor();
+      expect("still a member", await ours(), undefined);
+    });
+
+    await step("on their own record the administrator is not offered ending their access", async () => {
+      await page.getByLabel("Find someone").fill(seeded("admin"));
+      await list("Everyone").getByRole("button", { name: /^Open / }).click();
+      await page.getByText(`${seeded("admin")} · You`).waitFor();
+      expect("ending offered", await page.getByRole("button", { name: "End access", exact: true }).count(), 0);
+    });
+
+    await step("finance is not offered Staff, nor shown the staff at its address", async () => {
+      const { context: desk } = await freshContext(browser);
+      try {
+        const theirs = await desk.newPage();
+        await authRoom(1);
+        await signInAs(theirs, seeded("finance"), SEED_PASSWORD);
+        await theirs.waitForURL("**/approvals");
+        sessions.set(seeded("finance"), await desk.storageState());
+        await theirs.locator("header").getByRole("link", { name: "Approvals" }).waitFor();
+        expect("Staff offered", await theirs.locator("header").getByRole("link", { name: "Staff", exact: true }).count(), 0);
+        await theirs.goto(`${APP_URL}/staff`);
+        await theirs.getByText(/^The staff could not be read: /).waitFor();
+        expect("an invitation offered", await theirs.getByRole("button", { name: "Invite someone new" }).count(), 0);
+      }
+      finally {
+        await desk.close();
+      }
+    });
+
+    await step("what the flow left is put away: its invitations withdrawn, its stand-ins ended, its member's access ended", async () => {
+      if (admin && facilityId !== "") {
+        for (const { id } of (await invitations()).filter(one => one.state === "pending"))
+          expect("withdrawing the invitation", (await admin.post(`${API_URL}/staff/invitations/${id}/revoke`, { headers: as() })).status(), 200);
+        const member = await ours();
+        if (member) {
+          memberId = member.id;
+          for (const { id } of (await standIns()).filter(one => one.state !== "ended"))
+            expect("ending the stand-in", (await admin.post(`${API_URL}/stand-ins/${id}/end`, { headers: as() })).status(), 200);
+          expect("ending their access", (await admin.post(`${API_URL}/staff/members/${member.id}/end-access`, { headers: as() })).status(), 200);
+        }
+      }
+      await admin?.dispose();
+      await context.close();
+    }, { always: true });
+  },
+};
+
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, staffFlow, leftFlow];
 
 // ---------------------------------------------------------------------------
 // The run
