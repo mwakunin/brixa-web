@@ -9,6 +9,7 @@ import {
   editsLeft,
   inviteBody,
   inviteProblems,
+  licenceProblems,
   invitationsShown,
   keptRoles,
   memberChange,
@@ -55,6 +56,13 @@ describe("the professions roles need a licence in", () => {
     expect(councilFor(["lab_supervisor"], "")).toBe("KMLTTB");
     expect(councilFor(["nurse", "pharm_tech"], "")).toBeNull();
     expect(councilFor(["nurse", "pharm_tech"], "pharmacy")).toBe("PPB");
+  });
+
+  it("asks again for the profession when the one chosen is not among the roles' now", () => {
+    const typed = { number: "L-1", expiresOn: "2027-06-30", profession: "laboratory" as const };
+    expect(licenceProblems(typed, ["nurse", "pharm_tech"])).toEqual({ profession: true });
+    expect(licenceProblems({ ...typed, profession: "nurse" }, ["nurse", "pharm_tech"])).toEqual({});
+    expect(licenceProblems(typed, ["nurse"])).toEqual({});
   });
 
   it("keeps roles the desk does not offer", () => {

@@ -88,7 +88,11 @@ export function showFirstProblem(container: HTMLElement | null): void {
     return;
   problem.scrollIntoView({ block: "center" });
   const described = [...container.querySelectorAll<HTMLElement>(`[aria-describedby~="${CSS.escape(problem.id)}"]`)];
-  (described.find(control => control.matches("input, textarea")) ?? described[0])?.focus({ preventScroll: true });
+  const target = described.find(control => control.matches("input, textarea")) ?? described[0];
+  // A group of buttons is taken to as a whole, so its problem is read and no key chooses for the person.
+  if (target && !target.matches("input, select, textarea, button, a[href], [tabindex]"))
+    target.setAttribute("tabindex", "-1");
+  target?.focus({ preventScroll: true });
 }
 
 /** The explanation staff read once, closed by default. */

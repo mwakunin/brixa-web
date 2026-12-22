@@ -9539,6 +9539,9 @@ const staffFlow: Flow = {
       expect("the keyboard, at the name", await focused(form.getByLabel("Full name")), true);
       await form.getByLabel("Full name").fill(NAME);
       await form.getByLabel("Email").fill(EMAIL);
+      await press.click();
+      await form.getByText("Choose at least one role.").waitFor();
+      expect("the keyboard, at the roles", await focused(form.locator("fieldset", { hasText: "Choose at least one role." })), true);
       await form.getByRole("button", { name: "Doctor", exact: true }).click();
       expect("the profession asked", await form.getByRole("group", { name: "The licence is held as" }).count(), 0);
       await press.click();

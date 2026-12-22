@@ -113,6 +113,7 @@ export function StandInForm({ members, onNamed }: { members: readonly Member[]; 
             id={whoId}
             value={draft.membershipId}
             disabled={held}
+            required
             aria-describedby={problems.who ? `${whoId}-problem` : undefined}
             aria-invalid={problems.who ? true : undefined}
             onChange={event => edit({ membershipId: event.target.value })}

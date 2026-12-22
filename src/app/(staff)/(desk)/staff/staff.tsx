@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Part, Row } from "@/components/work-list";
 import { useBusinessDate } from "@/hooks/use-business-date";
 import { hasAction } from "@/hooks/use-repeat-safe";
-import { membersKey, useInvitations, useMembers, useStandIns } from "@/hooks/use-staff";
+import { membersKey, staffNamesKey, useInvitations, useMembers, useStandIns } from "@/hooks/use-staff";
 import { failureText } from "@/lib/api/refusal";
 import { businessDate, dayWithin, printedDateThisYear } from "@/lib/dates";
 import { roleNames } from "@/lib/facility";
@@ -181,6 +181,8 @@ export function StaffDesk() {
                     setChosen({ kind: "ended", ended });
                     // Read again only once the panel is left: gone from the list, it would be gone before its answer was seen.
                     void queryClient.invalidateQueries({ queryKey: membersKey });
+                    // Someone gone is no longer offered as a witness or a delivery's checker either.
+                    void queryClient.invalidateQueries({ queryKey: staffNamesKey });
                   }} />
               : openedInvitation
                 ? <InvitationPanel key={openedInvitation.id} invitation={openedInvitation} onWithdrawn={withdrawn => invite(inviteAgain(withdrawn), true)} onAgain={again => invite(inviteAgain(again), false)} />

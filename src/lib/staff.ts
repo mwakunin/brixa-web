@@ -91,7 +91,9 @@ export function licenceProblems(draft: LicenceDraft, roles: readonly MembershipR
     problems.number = true;
   if (draft.expiresOn === "")
     problems.expiresOn = true;
-  if (professionsOf(roles).length > 1 && draft.profession === "")
+  // A profession chosen before the roles changed, and no longer among theirs, is asked for again.
+  const professions = professionsOf(roles);
+  if (professions.length > 1 && !professions.some(profession => profession === draft.profession))
     problems.profession = true;
   return problems;
 }
