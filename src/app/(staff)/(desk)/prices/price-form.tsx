@@ -262,7 +262,7 @@ function PriceTable({ draft, byId, asked, today, held, problems, onType, onRemov
                 <td className="py-2.5 pr-6 pt-4 text-right sm:whitespace-nowrap">{item ? (item.cashPriceCents === null ? words.noPrice : formatKes(item.cashPriceCents)) : ""}</td>
                 <td className="py-2 pr-3">
                   <span className="flex items-center gap-2">
-                    <span aria-hidden="true" className="text-sm text-muted-foreground">KES</span>
+                    <span aria-hidden="true" className="text-sm text-muted-foreground">{words.currency}</span>
                     <input
                       type="text"
                       inputMode="decimal"

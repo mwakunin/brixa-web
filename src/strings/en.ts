@@ -2989,6 +2989,7 @@ export const en = {
     now: "Now",
     newPrice: "New price",
     newPriceOf: (name: string) => `${name}, new price in shillings`,
+    currency: "KES",
     priceProblem: "Type the price in shillings, such as 900 or 2.50.",
     unknownItem: "An item no longer on the list",
     takeOff: "Take off",

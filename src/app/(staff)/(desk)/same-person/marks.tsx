@@ -64,7 +64,7 @@ export function SamePersonMarks() {
         )}
         {listed?.length === 0 && <p className="text-secondary-foreground">{words.none}</p>}
         {marks.hasNextPage && (
-          <Button variant="quiet" className="self-start" disabled={marks.isFetchingNextPage} onClick={() => void marks.fetchNextPage()}>
+          <Button variant="quiet" className="self-start" disabled={marks.isFetching} onClick={() => void marks.fetchNextPage()}>
             {marks.isFetchingNextPage ? words.reading : words.next(MARKS_PAGE)}
           </Button>
         )}
