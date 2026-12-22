@@ -10,7 +10,7 @@ import { useWorking } from "@/components/facility-gate";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { LOAD_ITEMS, LOAD_OPENING } from "@/hooks/use-load-sheets";
+import { LOAD_ITEMS, LOAD_OPENING, LOAD_PATIENTS } from "@/hooks/use-load-sheets";
 import { hasAction } from "@/hooks/use-repeat-safe";
 import { useDeliveries, usePharmacyStore, useStockItems } from "@/hooks/use-stores";
 import { failureText } from "@/lib/api/refusal";
@@ -22,13 +22,14 @@ import { en } from "@/strings/en";
 
 import { ItemList } from "./item-list";
 import { OpeningStock } from "./opening-stock";
+import { PatientList } from "./patient-list";
 
 const words = en.loadSheets;
 
 /**
- * Loading the sheets the pharmacy is set up from, by the administrator: once
+ * Loading the sheets the hospital is set up from, by the administrator: once
  * what is set up already is known, so the sheet opened first is the one that
- * comes next.
+ * comes next. Reached from Stock and from Staff.
  */
 export function LoadSheets() {
   const { facility } = useWorking();
@@ -84,9 +85,9 @@ function BackToStock() {
   return <Link href="/stock" className="flex min-h-11 items-center self-start text-link underline underline-offset-2">{words.back}</Link>;
 }
 
-type Step = "items" | "opening";
+type Step = "items" | "opening" | "patients";
 
-/** The two sheets on the left, and the one being loaded on the right. */
+/** The three sheets on the left, and the one being loaded on the right. */
 function Steps({ store, items, notes }: { store: Store; items: ItemListed[]; notes: NoteListed[] }) {
   const stands = openingStands(notes);
   // One left waiting for its answer is shown again for its Try again; else the sheet that comes next.
@@ -95,6 +96,8 @@ function Steps({ store, items, notes }: { store: Store; items: ItemListed[]; not
       return "items";
     if (hasAction(LOAD_OPENING))
       return "opening";
+    if (hasAction(LOAD_PATIENTS))
+      return "patients";
     return stands.kind === "open" && items.length > 0 ? "opening" : "items";
   });
 
@@ -117,13 +120,17 @@ function Steps({ store, items, notes }: { store: Store; items: ItemListed[]; not
           >
             {stands.kind === "open" && <Button variant="quiet" className="self-start" onClick={() => setStep("opening")}>{words.opening.open}</Button>}
           </StepCard>
+          <StepCard current={step === "patients"} title={words.patients.step} line={words.patients.help}>
+            <Button variant="quiet" className="self-start" onClick={() => setStep("patients")}>{words.patients.open}</Button>
+          </StepCard>
         </ol>
         {stands.kind !== "moved" && <p className="text-sm text-muted-foreground">{words.opening.once}</p>}
-        <BackToStock />
       </section>
       {step === "items"
         ? <ItemList onNext={stands.kind === "open" ? () => setStep("opening") : null} />
-        : <OpeningStock store={store} />}
+        : step === "opening"
+          ? <OpeningStock store={store} />
+          : <PatientList />}
     </main>
   );
 }

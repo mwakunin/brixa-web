@@ -9167,7 +9167,7 @@ const controlledFlow: Flow = {
 
 const loadSheetsFlow: Flow = {
   name: "load-sheets",
-  about: "the administrator loads an item list: told what to put right in it, then, the same file corrected and chosen again, asked for the day its prices start, and loaded through a lost answer under one key; then a store's opening stock, checked, loaded once through a lost answer, what has expired said, and never offered again; nobody else is given the sheets",
+  about: "the administrator loads an item list: told what to put right in it, then, the same file corrected and chosen again, asked for the day its prices start, and loaded through a lost answer under one key; then a store's opening stock, checked, loaded once through a lost answer, what has expired said, and never offered again; then the patient list, once per seed, checked and loaded through a lost answer, and after that refused; the sheets are opened from Staff too, and nobody else is given them",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -9194,7 +9194,8 @@ const loadSheetsFlow: Flow = {
     const panel = (name: string) => page.getByRole("region", { name, exact: true });
     const items = panel("Load the item list");
     const opening = panel("Load the opening stock");
-    const steps = panel("Setting up the pharmacy");
+    const steps = panel("Before go-live");
+    const patients = panel("Load the patient list");
     const choose = (on: Locator, name: string, rows: string[]) => on.locator("input[type=file]").setInputFiles({ name, mimeType: "text/csv", buffer: Buffer.from(`${rows.join("\r\n")}\r\n`) });
     /** The next load is done by the API and its answer lost; the keys sent, for one to be sent twice. */
     const loseAnswer = async (path: string): Promise<{ keys: (string | undefined)[]; stop: () => Promise<void> }> => {
@@ -9226,7 +9227,7 @@ const loadSheetsFlow: Flow = {
       morphine = all.find(one => one.drug?.controlled && one.isActive)!;
       await page.getByRole("link", { name: "Stock", exact: true }).click();
       await page.getByRole("link", { name: "Load the sheets" }).click();
-      await page.waitForURL("**/stock/load");
+      await page.waitForURL("**/load");
       await steps.getByText("Stock has already come in here").waitFor();
       expect("the opening stock offered", await steps.getByRole("button", { name: "Load the opening stock" }).count(), 0);
       await items.waitFor();
@@ -9342,6 +9343,60 @@ const loadSheetsFlow: Flow = {
       await items.waitFor();
     });
 
+    const TAG = RUN.replace(/\d/g, digit => "abcdefghij"[Number(digit)]);
+    const PATIENTS = "name,sex,age,seen_on,phone,op_number,residence";
+    const loadedOnce = "The patient list is loaded once, and it has been";
+    let patientsLoaded = false;
+    await step("the patient list is opened from Staff, the third sheet; once per seed, its rows to put right are shown first, and it is not loaded", async () => {
+      const checked = await admin!.post(`${API_URL}/patients/import/preview`, { headers: as(), data: { csv: `${PATIENTS}\r\nAchieng Flowsp${TAG},F,34,2024-03-31,,,\r\n` } });
+      patientsLoaded = checked.status() === 409;
+      if (!patientsLoaded)
+        expect("checking the patient list", checked.status(), 200);
+      await page.locator("header").getByRole("link", { name: "Staff", exact: true }).click();
+      await page.getByRole("link", { name: "Load the sheets" }).click();
+      await page.waitForURL("**/load");
+      await steps.getByRole("button", { name: "Load the patient list" }).click();
+      await patients.waitFor();
+      if (patientsLoaded)
+        return;
+      const loads: string[] = [];
+      const noted = (made: PageRequest) => {
+        if (made.method() === "POST" && made.url() === `${API_URL}/patients/import`)
+          loads.push(made.url());
+      };
+      page.on("request", noted);
+      await choose(patients, "patients.csv", [PATIENTS, `Achieng Flowsp${TAG},F,34,2024-03-31,0712 345 678,FLP/${TAG}/1,Nyeri`, `Otieno Flowsp${TAG},M,many,2024-03-31,,,`]);
+      await alert(page, "1 row to put right").waitFor();
+      await patients.getByRole("row").nth(1).getByText("age: whole years, 0 to 120").waitFor();
+      await patients.getByRole("button", { name: "Load 2 patients" }).click();
+      await page.waitForTimeout(300);
+      expect("loads sent", loads.length, 0);
+      page.off("request", noted);
+    });
+
+    await step("put right, it says who may be the same person and who is given a number, and loads once through a lost answer; then it is refused", async () => {
+      if (!patientsLoaded) {
+        await choose(patients, "patients.csv", [PATIENTS, `Achieng Flowsp${TAG},F,34,2024-03-31,0712 345 678,FLP/${TAG}/1,Nyeri`, `Otieno Flowsp${TAG},M,50,2024-03-31,,,`, `Achieng Flowsp${TAG},F,35,2024-03-31,,,Nyeri`]);
+        await patients.getByText("All 3 rows are ready to load").waitFor();
+        await patients.getByRole("row").filter({ hasText: `FLP/${TAG.toUpperCase()}/1` }).getByText("Female").waitFor();
+        await patients.getByRole("row").nth(3).getByText("may be the same person as row 2").waitFor();
+        await patients.getByRole("row").nth(2).getByText("Given the next number").waitFor();
+        const { keys, stop } = await loseAnswer("/patients/import");
+        await patients.getByRole("button", { name: "Load 3 patients" }).click();
+        await alert(page, "No answer: the connection dropped").waitFor();
+        expect("the file, held", await patients.locator("input[type=file]").isEnabled(), false);
+        await patients.getByRole("button", { name: "Try again" }).click();
+        await patients.getByText("The patient list is loaded").waitFor();
+        await stop();
+        expect("sent twice under one key", [keys.length, new Set(keys).size, keys[0] !== undefined], [2, 1, true]);
+        expect("patients loaded", await patients.getByRole("definition").first().textContent(), "3");
+        await page.reload();
+        await steps.getByRole("button", { name: "Load the patient list" }).click();
+      }
+      await choose(patients, "patients.csv", [PATIENTS, `Achieng Flowsp${TAG},F,34,2024-03-31,,,`]);
+      await patients.getByText(loadedOnce).waitFor();
+    });
+
     await step("the storekeeper is not offered the sheets, nor given them at their address", async () => {
       const { context: desk } = await freshContext(browser);
       try {
@@ -9352,7 +9407,7 @@ const loadSheetsFlow: Flow = {
         sessions.set(seeded("stores"), await desk.storageState());
         await theirs.getByLabel("Find an item").waitFor();
         expect("the sheets offered", await theirs.getByRole("link", { name: "Load the sheets" }).count(), 0);
-        await theirs.goto(`${APP_URL}/stock/load`);
+        await theirs.goto(`${APP_URL}/load`);
         await theirs.getByRole("heading", { name: "The administrator loads the sheets" }).waitFor();
         expect("a file asked for", await theirs.locator("input[type=file]").count(), 0);
       }

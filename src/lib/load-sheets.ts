@@ -1,6 +1,7 @@
 /**
- * The two sheets loaded before go-live (board 20b), apart from the screen
- * that loads them: the item list with its prices, and the opening stock. The
+ * The three sheets loaded before go-live (board 20b, and gap 51), apart from
+ * the screen that loads them: the item list with its prices, the opening
+ * stock, and the paper register's patient list. The
  * API reads each one, checks every row and says what is wrong with it; this
  * only turns the file chosen into text, and orders the answer for reading.
  */
@@ -8,7 +9,7 @@ import type { paths } from "@/lib/api/schema";
 import type { MembershipRole } from "@/lib/facility";
 import type { NoteListed } from "@/lib/stores";
 
-type Checked<Path extends "/stock-items/import/preview" | "/stores/{id}/opening-stock/preview"> = paths[Path]["post"]["responses"][200]["content"]["application/json"];
+type Checked<Path extends "/stock-items/import/preview" | "/stores/{id}/opening-stock/preview" | "/patients/import/preview"> = paths[Path]["post"]["responses"][200]["content"]["application/json"];
 
 export type ItemsCheck = Checked<"/stock-items/import/preview">;
 export type ItemRow = ItemsCheck["rows"][number];
@@ -16,11 +17,15 @@ export type ItemsLoaded = paths["/stock-items/import"]["post"]["responses"][201]
 export type OpeningCheck = Checked<"/stores/{id}/opening-stock/preview">;
 export type OpeningRow = OpeningCheck["rows"][number];
 export type OpeningLoaded = paths["/stores/{id}/opening-stock"]["post"]["responses"][201]["content"]["application/json"];
+export type PatientsCheck = Checked<"/patients/import/preview">;
+export type PatientRow = PatientsCheck["rows"][number];
+export type PatientsLoaded = paths["/patients/import"]["post"]["responses"][201]["content"]["application/json"];
 
-/** Which sheet, and what the API takes of it: its header (`IMPORT_HEADER`, `OPENING_HEADER`) and its longest text. */
+/** Which sheet, and what the API takes of it: its header (`IMPORT_HEADER`, `OPENING_HEADER`, `PATIENT_HEADER`) and its longest text. */
 export const SHEETS = {
   items: { file: "item-list.csv", header: ["code", "name", "category", "drug_code", "base_unit", "pack_size", "unit_price"], longest: 2_000_000 },
   opening: { file: "opening-stock.csv", header: ["code", "batch_number", "expires_on", "quantity", "unit_cost"], longest: 1_000_000 },
+  patients: { file: "patient-list.csv", header: ["name", "sex", "age", "seen_on", "phone", "op_number", "residence"], longest: 3_000_000 },
 } as const;
 
 export type SheetKind = keyof typeof SHEETS;

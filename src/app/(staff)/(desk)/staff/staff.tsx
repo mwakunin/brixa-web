@@ -1,6 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useState } from "react";
 
 import type { InviteDraft, Invitation, Member, StandIn } from "@/lib/staff";
@@ -147,6 +148,11 @@ export function StaffDesk() {
           </>
         )}
         {reading && <p role="status" className="text-muted-foreground">{words.checking}</p>}
+        {members.data && (
+          <Button asChild variant="quiet" className="self-start">
+            <Link href="/load">{en.loadSheets.open}</Link>
+          </Button>
+        )}
         {failed !== null && (
           <Alert variant="problem">
             <AlertDescription>{words.readFailed(failureText(failed))}</AlertDescription>
