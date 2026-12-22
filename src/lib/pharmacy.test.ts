@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Dispense, Drafts, Medicine, MedicineDraft, Prescription, Product, Waiting, Worklist } from "./pharmacy";
 
 import { ApiError } from "./api/refusal";
-import { answersSince, batchGone, batchLine, choosing, directions, draftsAfter, emptyMedicine, flagged, givable, handedOverWords, nextToFill, notSuppliedBody, owedOf, pharmacyRefusal, productChosen, productsShown, quantityShown, reasonTyped, refusedAt, restWords, shownEarly, spansBatches, stillToGive, toFill, toGiveLabel, toGiveWords, toPrepare, unitsOf, whenWords, withAnswers, withoutEnded } from "./pharmacy";
+import { answersSince, batchGone, batchLine, choosing, directions, draftsAfter, emptyMedicine, flagged, givable, handedOverWords, needsWitness, nextToFill, notSuppliedBody, owedOf, pharmacyRefusal, productChosen, productsShown, quantityShown, reasonTyped, refusedAt, restWords, shownEarly, spansBatches, stillToGive, toFill, toGiveLabel, toGiveWords, toPrepare, unitsOf, whenWords, withAnswers, withoutEnded, witnessRefused } from "./pharmacy";
 
 const product = (code: string, onHand = 100, over: Partial<Product> = {}): Product => ({ stockItemId: `s-${code}`, code, name: code, baseUnit: "tablet", unitPriceCents: 250, onHand, batches: onHand > 0 ? [{ batchId: `b-${code}`, batchNumber: `B-${code}`, expiresOn: "2027-08-31", onHand }] : [], ...over });
 const medicine = (over: Partial<Medicine> = {}): Medicine => ({
@@ -430,5 +430,28 @@ describe("a refusal", () => {
     expect(pharmacyRefusal(refused({ line: 2 }))).toBe("The store does not hold that much of it in date");
     expect(pharmacyRefusal(refused({}, "This visit is closed"))).toBe("This visit is closed");
     expect(pharmacyRefusal(new TypeError("x"))).toBe("No connection. Check the network and try again.");
+  });
+});
+
+describe("a witness to a hand-over", () => {
+  const lines = (...orderItemIds: string[]) => ({ lines: orderItemIds.map(orderItemId => ({ orderItemId })) }) as unknown as Dispense;
+  const morphine = medicine({ orderItemId: "m-2", controlled: true, controlledSchedule: "I" });
+
+  it("is needed when a medicine handed over is a controlled drug", () => {
+    expect(needsWitness(lines("m-1", "m-2"), prescription(medicine(), morphine))).toBe(true);
+    expect(needsWitness(lines("m-2"), prescription(morphine))).toBe(true);
+  });
+
+  it("is not needed for medicines that are not, nor for a controlled one not handed over now", () => {
+    expect(needsWitness(lines("m-1"), prescription(medicine(), morphine))).toBe(false);
+    expect(needsWitness(lines("m-1"), prescription(medicine()))).toBe(false);
+  });
+
+  it("is not known before the prescription is read: the API's refusal asks for one then", () => {
+    expect(needsWitness(lines("m-2"), undefined)).toBe(false);
+    const refusal = (code: string) => new ApiError({ kind: "refused", code, message: "A controlled drug is witnessed: choose who saw it", fields: {} }, 409);
+    expect(witnessRefused(refusal("witness_needed"))).toBe(true);
+    expect(witnessRefused(refusal("witness_not_found"))).toBe(false);
+    expect(witnessRefused(new TypeError("x"))).toBe(false);
   });
 });

@@ -14,7 +14,7 @@ describe("the desks a person has", () => {
 
   it("are Approvals, then Money, for a finance manager or the facility admin", () => {
     expect(desksFor(["finance_manager"]).map(desk => desk.id)).toEqual(["approvals", "money"]);
-    expect(desksFor(["facility_admin"]).map(desk => desk.id)).toEqual(["approvals", "money"]);
+    expect(desksFor(["facility_admin"]).map(desk => desk.id)).toEqual(["approvals", "money", "stock", "deliveries", "counts", "write-offs", "controlled-drugs"]);
   });
 
   it("add Approvals for someone standing in for one who decides, after their own desks, and nothing else of the role", () => {
@@ -28,7 +28,7 @@ describe("the desks a person has", () => {
   });
 
   it("are none while no desk for their roles is built", () => {
-    expect(desksFor(["storekeeper"])).toEqual([]);
+    expect(desksFor(["auditor"])).toEqual([]);
     expect(desksFor([])).toEqual([]);
   });
 
@@ -44,9 +44,13 @@ describe("the desks a person has", () => {
 });
 
 describe("the pharmacy", () => {
-  it("is the desk of a pharmacist and of a pharmacy technician", () => {
-    expect(desksFor(["pharmacist"]).map(desk => desk.id)).toEqual(["pharmacy"]);
-    expect(desksFor(["pharm_tech"]).map(desk => desk.id)).toEqual(["pharmacy"]);
+  it("is the desk of a pharmacist and of a pharmacy technician, with the stock beside it, and the controlled drugs for the pharmacist", () => {
+    expect(desksFor(["pharmacist"]).map(desk => desk.id)).toEqual(["pharmacy", "stock", "deliveries", "counts", "write-offs", "controlled-drugs"]);
+    expect(desksFor(["pharm_tech"]).map(desk => desk.id)).toEqual(["pharmacy", "stock", "deliveries", "counts", "write-offs"]);
+  });
+
+  it("leaves a storekeeper on the stock", () => {
+    expect(desksFor(["storekeeper"]).map(desk => desk.id)).toEqual(["stock", "deliveries", "counts", "write-offs"]);
   });
 });
 

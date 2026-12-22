@@ -5,6 +5,9 @@ import { NO_REASON } from "@/lib/reasons";
 
 type Listed = paths["/approvals"]["get"]["responses"][200]["content"]["application/json"];
 
+/** A price change asked for, with each new price (`GET /price-changes`). */
+export type PriceChange = paths["/price-changes"]["get"]["responses"][200]["content"]["application/json"]["changes"][number];
+
 /** A request to decide, or one decided, as Approvals lists it (`GET /approvals`). */
 export type Approval = Listed["waiting"][number];
 export type ApprovalType = Approval["type"];
@@ -21,17 +24,21 @@ export type Deciding
     | { decision: "review"; note?: string };
 
 /**
- * The types this screen decides, in the order its filters show them: money
- * and private records. Price changes and stock come with the screens that
- * show what they change (administration, stores), so they are not listed
- * here yet, though the API lists them.
+ * The types this screen decides, in the order its filters show them: money,
+ * prices, stock and private records.
  */
-export const SHOWN_TYPES = ["waiver", "credit_note", "write_off", "adjustment_reversal", "refund", "payment_reversal", "break_glass"] as const satisfies readonly ApprovalType[];
+export const SHOWN_TYPES = ["waiver", "credit_note", "write_off", "adjustment_reversal", "refund", "payment_reversal", "price_change", "stock_adjustment", "break_glass"] as const satisfies readonly ApprovalType[];
 
 export type ShownType = (typeof SHOWN_TYPES)[number];
 
 export function isShown(type: ApprovalType): type is ShownType {
   return (SHOWN_TYPES as readonly ApprovalType[]).includes(type);
+}
+
+/** Which way a stock change goes, by what it is worth: off the shelf, back onto it, or neither when it comes to nothing. */
+export function stockWay(approval: Pick<Approval, "amountCents">): "off" | "on" | "even" {
+  const cents = approval.amountCents ?? 0;
+  return cents < 0 ? "off" : cents > 0 ? "on" : "even";
 }
 
 /** The filters: each type shown that the person decides, with how many wait, in the screen's order. */

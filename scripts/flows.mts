@@ -2329,7 +2329,7 @@ const cashierFlow: Flow = {
 
 const approvalsFlow: Flow = {
   name: "approvals",
-  about: "finance sees what waits, by type: approves a refund through a lost answer under one key, a payment's reversal, which reverses it, and a waiver, which comes off the bill, and rejects another with its reason kept while a third is looked at; looks back 31 days; the administrator looks first at a locked record opened and reviews it with a note",
+  about: "finance sees what waits, by type: approves a refund through a lost answer under one key, a payment's reversal, which reverses it, and a waiver, which comes off the bill, and rejects another with its reason kept while a third is looked at; approves stock written off and put back, which moves the shelf, and new prices, once what they change is read, and rejects others; looks back 31 days; the administrator looks first at a locked record opened and reviews it with a note",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -2354,6 +2354,16 @@ const approvalsFlow: Flow = {
     let lockedId = "";
     let lockedVisitId = "";
     const waivers: { id: string; amountCents: number; reason: string }[] = [];
+    let keeper: APIRequestContext | null = null;
+    let admin: APIRequestContext | null = null;
+    let storeId = "";
+    let batchId = "";
+    let itemName = "";
+    /** What the shelf held of the batch before the flow, for the end to put back. */
+    let held = 0;
+    let priced: { id: string; name: string; cashPriceCents: number }[] = [];
+    const priceRequests: string[] = [];
+    const NOTE = `Flows: approvals ${RUN}`;
     const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
     const ok = async (what: string, sent: Promise<APIResponse>, status = 200) => {
       const answered = await sent;
@@ -2440,7 +2450,7 @@ const approvalsFlow: Flow = {
       const filters = await page.getByRole("group", { name: "Show" }).getByRole("button").allInnerTexts();
       // Only the types with something waiting are offered, of those finance decides: other runs may leave credit notes and the like.
       const offered = filters.map(text => text.replace(/\s*\d+$/, ""));
-      const financeDecides = ["All", "Waivers", "Credit notes", "Write-offs", "Undoing", "Refunds", "Reversals"];
+      const financeDecides = ["All", "Waivers", "Credit notes", "Write-offs", "Undoing", "Refunds", "Reversals", "Prices", "Stock"];
       expect("the filters, of the types waiting that finance decides", [offered.every(name => financeDecides.includes(name)), ["All", "Waivers", "Refunds", "Reversals"].every(name => offered.includes(name))], [true, true]);
       expect("no filter offered for a type with nothing waiting", filters.filter(text => /\s0$/.test(text.trim())), []);
     });
@@ -2539,8 +2549,115 @@ const approvalsFlow: Flow = {
       expect("why it was rejected", await fact("Rejected because"), "Talk to me first: Flows: come and see me");
     });
 
+    const onShelf = async () => ((await ok("reading the shelf", keeper!.get(`${API_URL}/stores/${storeId}/stock`, { headers: as() }))) as { items: { batches: { batchId: string; onHand: number }[] }[] }).items.flatMap(one => one.batches).find(one => one.batchId === batchId)?.onHand ?? 0;
+    const askStock = async (kind: "damaged" | "found", quantity: number) => (await ok("asking for a stock change", keeper!.post(`${API_URL}/stock-adjustments`, { headers: as(), data: { storeId, kind, reason: NOTE, lines: [{ batchId, quantity }] } }), 201)) as { id: string; valueCents: number; requestedByName: string };
+    const askPrices = async (reason: string, lines: { billableItemId: string; unitPriceCents: number }[]) => {
+      const effectiveFrom = await page.evaluate(() => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi" }).format(new Date(Date.now() + 86_400_000)));
+      const { id } = await ok("asking for new prices", admin!.post(`${API_URL}/price-changes`, { headers: as(), data: { effectiveFrom, reason, lines } }), 201) as { id: string };
+      priceRequests.push(id);
+      return id;
+    };
+    const kes = (cents: number) => `KES ${(cents / 100).toLocaleString("en-GB", { maximumFractionDigits: 2, minimumFractionDigits: cents % 100 === 0 ? 0 : 2 })}`;
+    const cells = async () => (await page.getByRole("region", { name: "The request" }).locator("tbody tr").all().then(rows => Promise.all(rows.map(async one => one.locator("td:visible").allInnerTexts())))).map(texts => texts.map(text => text.replace(/\s+/g, " ")));
+
+    await step("the administrator asks for new prices", async () => {
+      admin = await elsewhereAs("admin");
+      const { items } = await ok("reading the price list", admin.get(`${API_URL}/billable-items`, { headers: as() })) as { items: { id: string; name: string; isActive: boolean; cashPriceCents: number | null }[] };
+      priced = items.filter(one => one.isActive && one.cashPriceCents !== null).slice(0, 2) as typeof priced;
+      await askPrices(`${NOTE} dearer`, priced.map(one => ({ billableItemId: one.id, unitPriceCents: one.cashPriceCents + 10_000 })));
+    });
+
+    await step("stock written off, filtered to, is approved once its batch is shown, and the shelf changes; put back, it is as it was", async () => {
+      keeper = await elsewhereAs("stores");
+      const { stores } = await ok("reading the stores", keeper.get(`${API_URL}/stores`, { headers: as() })) as { stores: { id: string; kind: string; isActive: boolean }[] };
+      storeId = stores.find(one => one.kind === "pharmacy" && one.isActive)!.id;
+      const { items } = await ok("reading the shelf", keeper.get(`${API_URL}/stores/${storeId}/stock`, { headers: as() })) as { items: { name: string; batches: { batchId: string; onHand: number }[] }[] };
+      const item = items.find(one => one.name.startsWith("Paracetamol 500"))!;
+      itemName = item.name;
+      batchId = item.batches[0].batchId;
+      held = item.batches[0].onHand;
+      const off = await askStock("damaged", -2);
+      await page.reload();
+      await page.getByRole("button", { name: /^Stock \d+$/ }).click();
+      expect("only stock listed", (await list().getByRole("list").first().getByRole("button").allInnerTexts()).every(text => text.startsWith("Stock")), true);
+      const asked = list().getByRole("list").first().getByRole("button").filter({ hasText: NOTE });
+      await asked.filter({ hasText: "Stock written off" }).click();
+      expect("the address", new URL(page.url()).search, `?request=${off.id}`);
+      await heading(page).filter({ hasText: `Stock written off: ${kes(Math.abs(off.valueCents))}` }).waitFor();
+      await page.getByRole("cell", { name: "2 tablets off" }).waitFor();
+      expect("the batch it moves", (await cells()).map(row => row[0].startsWith(itemName)), [true]);
+      expect("what it shows", [(await fact("Asked by")).replace(/\d\d:\d\d/, "HH:MM"), await fact("Why")], [`${off.requestedByName}, at HH:MM`, `Damaged: ${NOTE}`]);
+      expect("on the shelf while it waits", await onShelf(), held);
+      await page.getByRole("button", { name: "Approve the stock change" }).click();
+      await page.getByRole("status").filter({ hasText: "Stock written off: approved" }).waitFor();
+      expect("on the shelf once approved", await onShelf(), held - 2);
+      await askStock("found", 2);
+      await page.reload();
+      await asked.filter({ hasText: "Stock put back" }).click();
+      await page.getByRole("cell", { name: "2 tablets back on" }).waitFor();
+      await page.getByRole("button", { name: "Approve the stock change" }).click();
+      await page.getByRole("status").filter({ hasText: "Stock put back: approved" }).waitFor();
+      expect("on the shelf, as before", await onShelf(), held);
+    });
+
+    await step("new prices are not approved while what they change cannot be read, nor once their day has passed; each shows beside today's, and is rejected", async () => {
+      const id = priceRequests[0];
+      const call = (url: URL) => url.href.startsWith(`${API_URL}/price-changes`);
+      await page.route(call, route => route.abort("connectionreset"));
+      await page.evaluate(asked => window.history.replaceState(null, "", `?request=${asked}`), id);
+      await page.reload();
+      const failed = page.getByRole("alert").filter({ hasText: "What it changes could not be read" });
+      await failed.waitFor();
+      const approve = page.getByRole("button", { name: "Approve the new prices" });
+      expect("Approve held while they are not read", await approve.isDisabled(), true);
+      await page.unroute(call);
+      // Asked for a day which has passed since, as this browser is told: the API takes no such request.
+      await page.route(call, async (route) => {
+        const answered = await route.fetch();
+        const body = await answered.json() as { changes: { effectiveFrom: string }[] };
+        for (const change of body.changes)
+          change.effectiveFrom = "2025-11-30";
+        await route.fulfill({ response: answered, json: body });
+      });
+      await failed.getByRole("button", { name: "Try again" }).click();
+      await page.getByText("Its day has passed").waitFor();
+      expect("from when", await fact("Charged from"), "30 November 2025");
+      await page.unroute(call);
+      // Among the latest it is not listed, as behind 100 newer: it is found among those waiting.
+      await page.route(call, async (route) => {
+        const asked = route.request();
+        if (asked.method() !== "GET" || new URL(asked.url()).searchParams.has("status"))
+          return route.fallback();
+        await route.fulfill({ response: await route.fetch(), json: { changes: [] } });
+      });
+      await page.reload();
+      await page.getByRole("columnheader", { name: "Now" }).waitFor();
+      await page.getByRole("cell", { name: kes(priced[0].cashPriceCents), exact: true }).first().waitFor();
+      expect("a day still to come", await page.getByText("Its day has passed").count(), 0);
+      expect("each price, now and new", (await cells()).sort(), priced.map(one => [one.name, kes(one.cashPriceCents), kes(one.cashPriceCents + 10_000)]).sort());
+      await page.unroute(call);
+      await page.getByRole("button", { name: "Wrong amount or item" }).click();
+      await page.getByRole("button", { name: "Reject, with a reason" }).click();
+      await page.getByRole("status").filter({ hasText: "New prices: rejected" }).waitFor();
+      const { changes } = await ok("reading the price changes", admin!.get(`${API_URL}/price-changes`, { headers: as() })) as { changes: { id: string; status: string; rejectionReason: string | null }[] };
+      expect("rejected, with why", changes.filter(one => one.id === id).map(one => [one.status, one.rejectionReason]), [["rejected", "wrong_amount_or_item"]]);
+    });
+
+    await step("new prices approved are charged from their day", async () => {
+      // Asked for at today's price, so the price list stays as it was.
+      const id = await askPrices(`${NOTE} yearly review`, [{ billableItemId: priced[0].id, unitPriceCents: priced[0].cashPriceCents }]);
+      await page.reload();
+      await list().getByRole("list").first().getByRole("button").filter({ hasText: "Cash prices" }).filter({ hasText: `${NOTE} yearly review` }).click();
+      expect("the address", new URL(page.url()).search, `?request=${id}`);
+      await page.getByRole("button", { name: "Approve the new prices" }).click();
+      await page.getByRole("status").filter({ hasText: "New prices: approved" }).waitFor();
+      expect("today's price beside it, once decided", await page.getByRole("columnheader", { name: "Now" }).count(), 0);
+      const { changes } = await ok("reading the price changes", admin!.get(`${API_URL}/price-changes`, { headers: as() })) as { changes: { id: string; status: string }[] };
+      expect("approved", changes.find(one => one.id === id)?.status, "approved");
+    });
+
     await step("finance looks back 31 days", async () => {
-      await page.getByRole("button", { name: /^All \d+$/ }).click();
+      await row(name, "KES 50").click();
       await page.getByRole("button", { name: "Show the last 31 days" }).click();
       await list().getByRole("heading", { name: /^Decided, the last 31 days/ }).waitFor();
       expect("the way to look further back, gone", await page.getByRole("button", { name: "Show the last 31 days" }).count(), 0);
@@ -2620,6 +2737,21 @@ const approvalsFlow: Flow = {
         const withdrawn = await cashier.post(`${API_URL}/payment-reversals/${reversalId}/withdraw`, { headers: as() });
         expect("withdrawing a reversal still waiting", [200, 409].includes(withdrawn.status()), true);
       }
+      for (const id of priceRequests)
+        expect("withdrawing new prices still waiting", [200, 409].includes((await admin!.post(`${API_URL}/price-changes/${id}/withdraw`, { headers: as() })).status()), true);
+      if (keeper && storeId) {
+        const { adjustments } = await ok("reading the stock requests", keeper.get(`${API_URL}/stock-adjustments?status=pending`, { headers: as() })) as { adjustments: { id: string; reason: string | null }[] };
+        for (const one of adjustments.filter(each => each.reason === NOTE))
+          await ok("withdrawing a stock request still waiting", keeper.post(`${API_URL}/stock-adjustments/${one.id}/withdraw`, { headers: as() }));
+        // By the shelf itself: a step may have failed after its approval went through.
+        const short = held - await onShelf();
+        if (batchId !== "" && short > 0) {
+          const back = await askStock("found", short);
+          await ok("putting back what was taken off", finance.post(`${API_URL}/stock-adjustments/${back.id}/approve`, { headers: as() }));
+        }
+      }
+      await admin?.dispose();
+      await keeper?.dispose();
       await finance.dispose();
       if (lockedId) {
         const admin = await elsewhereAs("admin");
@@ -6253,7 +6385,7 @@ const glassFlow: Flow = {
 
 const pharmacyFlow: Flow = {
   name: "pharmacy",
-  about: "the pharmacist opens a made-up patient's prescription, chooses what to give it from, hears the price, prepares part of it through a lost answer and hands it over not paid, marks the rest not supplied, cancels another's preparation, is refused what the shelf or another desk does not allow, and a technician is told what a pharmacist prepares",
+  about: "the pharmacist opens a made-up patient's prescription, chooses what to give it from, hears the price, prepares part of it through a lost answer and hands it over not paid, marks the rest not supplied, hands a controlled drug over before a witness, cancels another's preparation, is refused what the shelf or another desk does not allow, and a technician is told what a pharmacist prepares",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -6436,7 +6568,7 @@ const pharmacyFlow: Flow = {
       await heading(page).filter({ hasText: "Nobody chosen" }).waitFor();
       const row = work.getByRole("listitem").filter({ hasText: first });
       await row.filter({ hasText: /RX-\S+ · 2 medicines · waiting/ }).waitFor();
-      await work.getByRole("listitem").filter({ hasText: fourth }).getByText("2 out of stock", { exact: true }).waitFor();
+      await work.getByRole("listitem").filter({ hasText: fourth }).getByText("1 out of stock", { exact: true }).waitFor();
       await row.getByRole("button").hover();
       expect("prescriptions read", opened, []);
     });
@@ -6909,6 +7041,8 @@ const pharmacyFlow: Flow = {
         await route.fulfill({ response: await route.fetch(), status: 200, json: { lines: lines.map(line => ({ ...line, quantity: 1, baseUnit: "bottle", amountCents: 15_000, unitPriceCents: 15_000, completes: false, code: "BOTTLE", name: "Bottle" })), totalCents: 15_000 } });
       });
       await open(fourth);
+      // Only the suspension is worked on here.
+      await section(/^Morphine/).getByRole("button", { name: "Not now", exact: true }).click();
       const bottle = section(/^Paracetamol 120 mg/);
       expect("the products, scrolling on their own", await bottle.getByRole("button", { name: /^Paracetamol suspension 0/ }).evaluate(button => button.parentElement!.scrollHeight > button.parentElement!.clientHeight), true);
       await bottle.getByRole("button", { name: /^Paracetamol suspension 8/ }).click();
@@ -6957,8 +7091,7 @@ const pharmacyFlow: Flow = {
       await page.reload();
       await open(fourth);
       await section(/^Paracetamol 120 mg/).getByText("We do not stock this.", { exact: true }).waitFor();
-      await section(/^Morphine/).getByText("We do not stock this.", { exact: true }).waitFor();
-      expect("a button to prepare", await panel.getByRole("button", { name: /^Prepare/ }).count(), 0);
+      expect("the only product, chosen", await section(/^Morphine/).getByRole("button", { name: /^Morphine 10 mg\/mL injection/ }).getAttribute("aria-pressed"), "true");
       const { context: techContext } = await freshContext(browser);
       try {
         const tech = await techContext.newPage();
@@ -6974,6 +7107,35 @@ const pharmacyFlow: Flow = {
       finally {
         await techContext.close();
       }
+    });
+
+    await step("a controlled drug's witness is asked for once handing over is pressed, not before; it is not handed over until they are chosen, and the register names them", async () => {
+      await panel.getByRole("button", { name: /^Prepare/ }).click();
+      await done("Prepared").waitFor();
+      const [prepared] = await preparedNow(3);
+      expect("prepared", prepared!.lines.map(line => [line.name, line.quantity]), [["Morphine 10 mg/mL injection", 2]]);
+      const before = handOverKeys.length;
+      const witness = panel.getByLabel("Witnessed by");
+      expect("a witness asked for before handing over is pressed", await witness.count(), 0);
+      await panel.getByRole("button", { name: `Hand over to ${fourth} now` }).click();
+      await witness.locator("option", { hasText: "Dennis Mutiso" }).waitFor({ state: "attached" });
+      expect("the keyboard, at the witness", await focused(witness), true);
+      expect("a problem said before anything was missed", await panel.getByText("Choose who saw it handed over.").count(), 0);
+      const press = panel.getByRole("button", { name: `Hand over to ${fourth}`, exact: true });
+      await press.click();
+      await panel.getByText("Choose who saw it handed over.").waitFor();
+      expect("the keyboard, back at the witness", await focused(witness), true);
+      expect("hand-overs sent", handOverKeys.length - before, 0);
+      expect("the pharmacist, among the witnesses", await witness.locator("option", { hasText: "Faith Atieno" }).count(), 0);
+      await witness.selectOption({ label: "Dennis Mutiso" });
+      handedOver.push(...prepared!.lines);
+      await press.click();
+      await done(`Handed over to ${fourth}`).waitFor();
+      const drugs = (await (await ok("reading the controlled drugs", context.request.get(`${API_URL}/controlled-drugs`, { headers: as() }))).json() as { drugs: { code: string; genericName: string; stores: { storeId: string }[] }[] }).drugs;
+      const morphine = drugs.find(one => one.genericName === "Morphine")!;
+      const { lines } = await (await ok("reading the register", context.request.get(`${API_URL}/controlled-register?drugCode=${encodeURIComponent(morphine.code)}&storeId=${morphine.stores[0]!.storeId}`, { headers: as() }))).json() as { lines: { quantityOut: number; patient: { name: string } | null; witness: string | null }[] };
+      const line = lines.filter(one => one.patient?.name.includes(familyName)).at(-1);
+      expect("the register's line", [line?.quantityOut, line?.witness], [2, "Dennis Mutiso"]);
     });
 
     /** Does each, whatever another met, and then fails with all that went wrong. */
@@ -7794,7 +7956,1441 @@ const appointmentsFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, leftFlow];
+const storesFlow: Flow = {
+  name: "stores",
+  about: "the storekeeper finds an item, sets the level it is reordered at, receives a delivery someone else checked, once through a lost answer, is refused an expired batch, and reverses a line typed wrong; the technician reads the level, and does not set it",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    const supplier = `Flows Supplies ${RUN}`;
+    const batch = `FL-${RUN}`;
+    let keeper: APIRequestContext | null = null;
+    let facilityId = "";
+    let storeId = "";
+    let onHand = 0;
+    let level = 0;
+    let itemId = "";
+    interface Held { stockItemId: string; code: string; name: string; onHand: number; reorderLevel: number | null }
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    const read = async (path: string) => {
+      const answered = await keeper!.get(`${API_URL}${path}`, { headers: as() });
+      expect(`reading ${path.split("?")[0]}`, answered.status(), 200);
+      return answered.json();
+    };
+    const heldNow = async () => ((await read(`/stores/${storeId}/stock`)).items as Held[]).find(item => item.stockItemId === itemId)!;
+    const item = () => page.getByRole("region", { name: "The item" });
+    const delivery = () => page.getByRole("region", { name: "The delivery" });
+    const receive = () => delivery().getByRole("button", { name: /^Receive 1 line into/ });
+    const openItem = async () => {
+      await page.getByLabel("Find an item").fill("paracetamol 500");
+      await page.getByRole("region", { name: "Needs attention" }).getByRole("button", { name: /^Open Paracetamol 500/ }).click();
+      await item().getByRole("heading", { level: 1 }).filter({ hasText: "Paracetamol 500" }).waitFor();
+    };
+    const fillLine = async (expires: string) => {
+      const choice = delivery().getByLabel("Item", { exact: true });
+      await choice.selectOption(itemId);
+      await delivery().getByLabel("Batch", { exact: true }).fill(batch);
+      await delivery().getByLabel("Expires", { exact: true }).fill(expires);
+      await delivery().getByLabel("How many").fill("30");
+      await delivery().getByLabel("Counted in").selectOption("loose");
+      await delivery().getByLabel("Cost of the line").fill("1,500.50");
+    };
+    const inDays = (days: number) => new Date(Date.now() + 3 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
+
+    await step("the storekeeper lands on the stock, and finds an item by its name, with what is on the shelf", async () => {
+      await authRoom(1);
+      await signInAs(page, seeded("stores"), SEED_PASSWORD);
+      await page.waitForURL("**/stock");
+      sessions.set(seeded("stores"), await context.storageState());
+      keeper = await elsewhereAs("stores");
+      facilityId = ((await (await keeper.get(`${API_URL}/me/facilities`)).json()).facilities as { id: string; name: string }[]).find(one => one.name === "Sample Hospital")!.id;
+      storeId = ((await read("/stores")).stores as { id: string; kind: string; isActive: boolean }[]).find(one => one.kind === "pharmacy" && one.isActive)!.id;
+      const found = ((await read(`/stores/${storeId}/stock`)).items as Held[]).find(one => one.name.startsWith("Paracetamol 500"))!;
+      itemId = found.stockItemId;
+      onHand = found.onHand;
+      level = found.reorderLevel ?? 0;
+      await openItem();
+      await item().getByText(`${onHand.toLocaleString("en-US")} tablets on the shelf`).waitFor();
+    });
+
+    await step("a reorder level that is not a whole number is asked again, and one above the shelf puts the item in Running low", async () => {
+      const field = item().getByLabel("Reorder when fewer than");
+      await field.fill("2.5");
+      await item().getByRole("button", { name: "Save the level" }).click();
+      expect("what the field says", (await readOut(field)).includes("Type a whole number: 0 for never."), true);
+      await field.fill(String(onHand + 1));
+      await item().getByRole("button", { name: "Save the level" }).click();
+      await item().getByText("Saved.").waitFor();
+      expect("the level kept", (await heldNow()).reorderLevel, onHand + 1);
+      await page.getByLabel("Find an item").fill("");
+      await page.getByRole("list", { name: /^Running low/ }).getByText("Paracetamol 500").waitFor();
+    });
+
+    await step("set back, it leaves Running low by itself", async () => {
+      await item().getByLabel("Reorder when fewer than").fill(String(level));
+      await item().getByRole("button", { name: "Save the level" }).click();
+      await item().getByText("Saved.").waitFor();
+      await page.getByRole("region", { name: "Needs attention" }).getByText(`reorder at ${(onHand + 1).toLocaleString("en-US")}`).waitFor({ state: "detached" });
+    });
+
+    await step("a delivery with nothing typed is not sent, and the keyboard goes to the first field to fill", async () => {
+      await item().getByRole("link", { name: "Receive a delivery" }).click();
+      await page.waitForURL("**/deliveries");
+      let sent = 0;
+      const count = (made: PageRequest) => {
+        if (made.method() === "POST" && made.url().endsWith("/goods-received"))
+          sent += 1;
+      };
+      page.on("request", count);
+      await receive().click();
+      await delivery().getByText("Say who it came from.").waitFor();
+      expect("the keyboard at the supplier", await focused(delivery().getByLabel("Supplier")), true);
+      page.off("request", count);
+      expect("deliveries sent", sent, 0);
+    });
+
+    await step("an expired batch is refused on its line, in words, and what was typed stays", async () => {
+      await delivery().getByLabel("Supplier").fill(supplier);
+      await delivery().getByLabel("Checked by").selectOption({ label: "Faith Atieno" });
+      expect("the storekeeper among who may check", await delivery().getByLabel("Checked by").getByRole("option", { name: "Moses Kiprotich" }).count(), 0);
+      await fillLine(inDays(-1));
+      await receive().click();
+      await alert(page, "Line 1: This batch has expired").waitFor();
+      expect("the supplier still typed", await delivery().getByLabel("Supplier").inputValue(), supplier);
+      expect("on the shelf", (await heldNow()).onHand, onHand);
+      // Taken off the delivery, the line's refusal goes with it.
+      await delivery().getByRole("button", { name: "Add an item" }).click();
+      await delivery().getByRole("button", { name: "Take line 1 off" }).click();
+      expect("refusals of a line no longer there", await alert(page, "This batch has expired").count(), 0);
+      await fillLine(inDays(-1));
+    });
+
+    await step("a delivery half typed is as it was left after another desk was opened", async () => {
+      const header = page.locator("header");
+      await header.getByRole("link", { name: "Stock" }).click();
+      await page.waitForURL("**/stock");
+      await header.getByRole("link", { name: "Deliveries" }).click();
+      await page.waitForURL("**/deliveries");
+      expect("the supplier, the batch and its cost", [await delivery().getByLabel("Supplier").inputValue(), await delivery().getByLabel("Batch", { exact: true }).inputValue(), await delivery().getByLabel("Cost of the line").inputValue()], [supplier, batch, "1,500.50"]);
+    });
+
+    await step("a batch with 60 days left is told before it is received; a lost answer is tried again under one key, and it is received once", async () => {
+      await delivery().getByLabel("Expires", { exact: true }).fill(inDays(60));
+      await delivery().getByText("expires in 60 days.").waitFor();
+      const keys: (string | undefined)[] = [];
+      await page.route("**/goods-received", async (route) => {
+        if (route.request().method() !== "POST") {
+          await route.fallback();
+          return;
+        }
+        keys.push(route.request().headers()["idempotency-key"]);
+        const answered = await route.fetch();
+        if (keys.length === 1)
+          await route.abort("connectionreset");
+        else
+          await route.fulfill({ response: answered });
+      });
+      await receive().click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("the supplier held", await delivery().getByLabel("Supplier").isDisabled(), true);
+      await delivery().getByRole("button", { name: "Try again" }).click();
+      await delivery().getByText(/^Received: GRN-/).waitFor();
+      await page.unroute("**/goods-received");
+      expect("sent twice under one key", [keys.length, new Set(keys).size, keys[0] !== undefined], [2, 1, true]);
+      await delivery().getByText(new RegExp(`${batch} expires on `)).waitFor();
+      expect("on the shelf, once", (await heldNow()).onHand, onHand + 30);
+    });
+
+    await step("the note names who received and who checked it, and a line typed wrong is reversed with why", async () => {
+      await delivery().getByRole("button", { name: "Open the note" }).click();
+      await delivery().getByText(supplier).waitFor();
+      await delivery().getByText("Moses Kiprotich").waitFor();
+      await delivery().getByText("Faith Atieno").waitFor();
+      await delivery().getByRole("cell", { name: "KES 1,500.50" }).waitFor();
+      await delivery().getByRole("button", { name: /^Reverse line 1, Paracetamol/ }).click();
+      await delivery().getByRole("button", { name: "Reverse the line" }).click();
+      await delivery().getByText("Say what was typed wrong, in a few words.").waitFor();
+      await delivery().getByLabel("Why").fill("Flows: the quantity was typed wrong");
+      // The note not read again after it: said, as the line does not show the reversal yet.
+      await page.route("**/goods-received/*", route => route.abort("connectionreset"));
+      await delivery().getByRole("button", { name: "Reverse the line" }).click();
+      await delivery().getByText("Line 1 reversed").waitFor();
+      await alert(page, "The delivery could not be read:").waitFor();
+      await delivery().getByText("Moses Kiprotich").waitFor();
+      await page.unroute("**/goods-received/*");
+      await delivery().getByRole("button", { name: "Try again" }).click();
+      await delivery().getByText("Reversed: Flows: the quantity was typed wrong").waitFor();
+      expect("on the shelf, as before", (await heldNow()).onHand, onHand);
+    });
+
+    await step("another delivery starts empty", async () => {
+      await page.getByRole("button", { name: "New delivery" }).click();
+      expect("the supplier", await delivery().getByLabel("Supplier").inputValue(), "");
+      expect("the lines", await delivery().getByRole("group", { name: /^Line \d/ }).count(), 1);
+      // The one received is not kept: another desk opened, and back, it is still empty.
+      await page.locator("header").getByRole("link", { name: "Stock" }).click();
+      await page.waitForURL("**/stock");
+      await page.locator("header").getByRole("link", { name: "Deliveries" }).click();
+      await page.waitForURL("**/deliveries");
+      expect("the supplier, back from another desk", await delivery().getByLabel("Supplier").inputValue(), "");
+    });
+
+    await step("the pharmacy technician reads the level, and has no field to change it", async () => {
+      const { context: other } = await freshContext(browser);
+      try {
+        const tech = await other.newPage();
+        await authRoom(1);
+        await signInAs(tech, seeded("pharmtech"), SEED_PASSWORD);
+        await tech.waitForURL("**/pharmacy");
+        await tech.locator("header").getByRole("link", { name: "Stock" }).click();
+        await tech.getByLabel("Find an item").fill("paracetamol 500");
+        await tech.getByRole("button", { name: /^Open Paracetamol 500/ }).click();
+        await tech.getByRole("region", { name: "The item" }).getByText("Reorder when fewer than").waitFor();
+        expect("buttons to save the level", await tech.getByRole("button", { name: "Save the level" }).count(), 0);
+        await tech.getByRole("link", { name: "Receive a delivery" }).waitFor();
+      }
+      finally {
+        await other.close();
+      }
+    });
+
+    await step("what the flow set is put back", async () => {
+      if (keeper && itemId !== "")
+        expect("the level put back", (await keeper.put(`${API_URL}/stores/${storeId}/reorder-levels`, { headers: as(), data: { levels: [{ stockItemId: itemId, level }] } })).status(), 200);
+      await keeper?.dispose();
+      await context.close();
+    }, { always: true });
+  },
+};
+
+const countsFlow: Flow = {
+  name: "counts",
+  about: "the storekeeper counts one item blind, each box kept as it is left, once through a lost answer; the difference waits for approval, is rejected, and the item is counted again as expected; a batch not on the sheet is added, a count is cancelled with why, and a controlled drug is counted by a pharmacist, before a witness",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    let keeper: APIRequestContext | null = null;
+    let finance: APIRequestContext | null = null;
+    let facilityId = "";
+    let storeId = "";
+    let adjustmentId = "";
+    interface Held { stockItemId: string; code: string; name: string; onHand: number; batches: { batchId: string; batchNumber: string | null; onHand: number }[] }
+    interface Sheet { id: string; number: string; status: string; adjustmentId: string | null; lines: { batchId: string; counted: number | null; difference: number | null }[] }
+    let item: Held;
+    let other: Held;
+    let batches: Held["batches"] = [];
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    const read = async (path: string) => {
+      const answered = await keeper!.get(`${API_URL}${path}`, { headers: as() });
+      expect(`reading ${path.split("?")[0]}`, answered.status(), 200);
+      return answered.json();
+    };
+    const latest = async (): Promise<Sheet> => read(`/stock-takes/${((await read(`/stock-takes?storeId=${storeId}`)).takes as { id: string }[])[0].id}`);
+    const heldNow = async (stockItemId: string) => ((await read(`/stores/${storeId}/stock`)).items as Held[]).find(one => one.stockItemId === stockItemId)!;
+    /** One count is open at a time, and none starts while a correction waits: what this run or one stopped part way left. */
+    const clear = async () => {
+      for (const take of (await read(`/stock-takes?storeId=${storeId}&status=counting`)).takes as { id: string }[])
+        await keeper!.post(`${API_URL}/stock-takes/${take.id}/cancel`, { headers: as(), data: { reason: "Flows: left open" } });
+      const waiting = ((await read(`/stock-adjustments?storeId=${storeId}`)).adjustments as { id: string; status: string }[]).filter(one => one.status === "pending");
+      if (waiting.length === 0)
+        return;
+      finance ??= await elsewhereAs("finance");
+      const counted = ((await read(`/stock-takes?storeId=${storeId}`)).takes as { adjustmentId: string | null }[]).map(one => one.adjustmentId);
+      for (const one of waiting.filter(each => counted.includes(each.id)))
+        await finance.post(`${API_URL}/stock-adjustments/${one.id}/reject`, { headers: as(), data: { reason: "talk_first" } });
+    };
+    const count = () => page.getByRole("region", { name: "The count" });
+    const list = () => page.getByRole("region", { name: "Counts" });
+    const boxOf = (batch: string | null) => count().getByRole("textbox", { name: new RegExp(`${batch === null ? "no batch number" : `batch ${batch}`}, counted$`) });
+    const finish = () => count().getByRole("button", { name: "Finish the count" });
+    /** Waits until `holds`, or fails naming what was waited for. */
+    const until = async (what: string, holds: () => Promise<boolean>) => {
+      const end = Date.now() + 15_000;
+      while (!await holds()) {
+        if (Date.now() > end)
+          throw new Error(`waited 15 s for ${what}`);
+        await page.waitForTimeout(150);
+      }
+    };
+    const saved = async (index: number, quantity: number) => {
+      await until(`batch ${index + 1} kept as ${quantity}`, async () => (await latest()).lines.find(line => line.batchId === batches[index].batchId)?.counted === quantity);
+    };
+    const tick = async (names: string[]) => {
+      await list().getByRole("button", { name: "A shelf or some items" }).click();
+      for (const name of names)
+        await count().getByRole("checkbox", { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")} \\(`) }).check();
+      await count().getByRole("button", { name: /^Start the count of/ }).click();
+      await count().getByRole("heading", { level: 1, name: /^STK-/ }).waitFor();
+    };
+    const cancelIt = async (why: string) => {
+      await count().getByRole("button", { name: "Stop and cancel it" }).click();
+      await count().getByLabel("Why").fill(why);
+      await count().getByRole("button", { name: "Cancel the count" }).click();
+      await count().getByText("This count was cancelled").waitFor();
+    };
+
+    await step("the storekeeper starts a count of one item from its stock, and is not told what is expected", async () => {
+      await authRoom(1);
+      await signInAs(page, seeded("stores"), SEED_PASSWORD);
+      await page.waitForURL("**/stock");
+      sessions.set(seeded("stores"), await context.storageState());
+      keeper = await elsewhereAs("stores");
+      facilityId = ((await (await keeper.get(`${API_URL}/me/facilities`)).json()).facilities as { id: string; name: string }[]).find(one => one.name === "Sample Hospital")!.id;
+      storeId = ((await read("/stores")).stores as { id: string; kind: string; isActive: boolean }[]).find(one => one.kind === "pharmacy" && one.isActive)!.id;
+      await clear();
+      const stock = (await read(`/stores/${storeId}/stock`)).items as Held[];
+      item = stock.find(one => one.name.startsWith("Paracetamol 500"))!;
+      other = stock.find(one => one.stockItemId !== item.stockItemId && one.batches.length > 0)!;
+      batches = item.batches;
+      await page.getByLabel("Find an item").fill("paracetamol 500");
+      await page.getByRole("button", { name: /^Open Paracetamol 500/ }).click();
+      await page.getByRole("button", { name: "Count this item" }).click();
+      await page.waitForURL("**/counts");
+      await count().getByRole("heading", { level: 1, name: /^STK-/ }).waitFor();
+      expect("boxes on the sheet", await count().getByRole("textbox").count(), batches.length);
+      const said = (await count().innerText()).replaceAll(",", "");
+      for (const batch of batches)
+        expect(`the ${batch.onHand} expected of ${batch.batchNumber} is not on the sheet`, new RegExp(`(^|\\D)${batch.onHand}(\\D|$)`, "m").test(said.replaceAll(batch.batchNumber ?? "\0", "")), false);
+      expect("what the API gives", (await latest()).lines.every(line => line.difference === null), true);
+    });
+
+    await step("finished with nothing counted, it says so and takes the keyboard to the first line", async () => {
+      await finish().click();
+      await count().getByRole("alert").filter({ hasText: "not counted yet" }).waitFor();
+      expect("the keyboard at the first box", await focused(boxOf(batches[0].batchNumber)), true);
+      expect("still counting", (await latest()).status, "counting");
+    });
+
+    await step("a count that is not a whole number is not sent, and says what to type", async () => {
+      let sent = 0;
+      const watch = (made: PageRequest) => {
+        if (made.method() === "PUT" && made.url().endsWith("/counts"))
+          sent += 1;
+      };
+      page.on("request", watch);
+      const box = boxOf(batches[0].batchNumber);
+      await box.fill("2.5");
+      await page.getByLabel("Find an item or batch").focus();
+      await count().getByText("Type a whole number: 0 for none.").first().waitFor();
+      expect("what the box says", (await readOut(box)).includes("Type a whole number: 0 for none."), true);
+      page.off("request", watch);
+      expect("counts sent", sent, 0);
+    });
+
+    await step("a box is kept as it is left; a lost answer is tried again under one key", async () => {
+      const keys: (string | undefined)[] = [];
+      let done = 0;
+      await page.route("**/stock-takes/*/counts", async (route) => {
+        if (route.request().method() !== "PUT") {
+          await route.fallback();
+          return;
+        }
+        keys.push(route.request().headers()["idempotency-key"]);
+        const answered = await route.fetch();
+        if (keys.length === 1)
+          await route.abort("connectionreset");
+        else
+          await route.fulfill({ response: answered });
+        done += 1;
+      });
+      const box = boxOf(batches[0].batchNumber);
+      await box.fill(String(batches[0].onHand - 2));
+      await box.press("Enter");
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("the box held", await box.isEditable(), false);
+      await count().getByRole("button", { name: "Try again" }).click();
+      await alert(page, "No answer: the connection dropped").waitFor({ state: "detached" });
+      await until("the second answer", async () => done === 2);
+      await page.unroute("**/stock-takes/*/counts");
+      expect("sent twice under one key", [keys.length, new Set(keys).size, keys[0] !== undefined], [2, 1, true]);
+      await saved(0, batches[0].onHand - 2);
+      for (const [index, batch] of batches.entries()) {
+        if (index === 0)
+          continue;
+        await boxOf(batch.batchNumber).fill(String(batch.onHand));
+        await boxOf(batch.batchNumber).press("Enter");
+        await saved(index, batch.onHand);
+      }
+      await count().getByText("Every line is counted.").waitFor();
+    });
+
+    await step("finished, it shows what differs, which waits for approval, and nothing on the shelf moves", async () => {
+      // Typed again and finished without leaving the box by hand: it is kept first.
+      await boxOf(batches[0].batchNumber).fill(String(batches[0].onHand - 3));
+      await finish().click();
+      await count().getByText("Finished: the differences wait for approval").waitFor();
+      await count().getByRole("cell", { name: "3 fewer" }).waitFor();
+      const sheet = await latest();
+      adjustmentId = sheet.adjustmentId!;
+      expect("the difference", sheet.lines.find(line => line.batchId === batches[0].batchId)!.difference, -3);
+      expect("on the shelf", (await heldNow(item.stockItemId)).onHand, item.onHand);
+      await list().getByText("Waiting for approval").first().waitFor();
+    });
+
+    await step("another count does not start while it waits, and says why", async () => {
+      await list().getByRole("button", { name: "The whole pharmacy" }).click();
+      await alert(page, "waits for its correction").waitFor();
+      expect("the newest count", (await latest()).adjustmentId, adjustmentId);
+    });
+
+    await step("rejected, it says who and why, and its items are counted again, all as expected", async () => {
+      finance ??= await elsewhereAs("finance");
+      expect("the rejection", (await finance.post(`${API_URL}/stock-adjustments/${adjustmentId}/reject`, { headers: as(), data: { reason: "talk_first" } })).status(), 200);
+      await page.reload();
+      await list().getByRole("button", { name: /^Open STK-/ }).first().click();
+      await count().getByText("The differences were not approved").waitFor();
+      await count().getByText("Talk to me first").waitFor();
+      await count().getByRole("button", { name: "Count these items again" }).click();
+      await finish().waitFor();
+      for (const [index, batch] of batches.entries()) {
+        await boxOf(batch.batchNumber).fill(String(batch.onHand));
+        await boxOf(batch.batchNumber).press("Enter");
+        await saved(index, batch.onHand);
+      }
+      await finish().click();
+      await count().getByText("Finished: all as expected").waitFor();
+      expect("a correction asked for", (await latest()).adjustmentId, null);
+    });
+
+    await step("a batch that is not on the sheet is added with its count, and not one already there; the count is cancelled with why", async () => {
+      await tick([item.name]);
+      await count().getByRole("button", { name: "A batch on the shelf that is not here" }).click();
+      await count().getByLabel("Item", { exact: true }).selectOption(item.stockItemId);
+      const choice = count().getByLabel("Batch", { exact: true });
+      await until("its batches read", async () => (await count().getByText("Every batch of it received here is on the sheet").count()) > 0 || await choice.isEnabled());
+      for (const batch of batches)
+        expect(`${batch.batchNumber}, on the sheet, is offered`, await choice.locator(`option[value="${batch.batchId}"]`).count(), 0);
+      await count().getByLabel("Item", { exact: true }).selectOption(other.stockItemId);
+      await choice.locator(`option[value="${other.batches[0].batchId}"]`).waitFor({ state: "attached" });
+      await count().getByRole("button", { name: "Add it to the sheet" }).click();
+      await count().getByText("Choose the batch.").waitFor();
+      await choice.selectOption(other.batches[0].batchId);
+      await count().getByLabel(/^How many/).fill("7");
+      // Every other line counted: finished now, the count would go without the batch still being added.
+      for (const [index, batch] of batches.entries()) {
+        await boxOf(batch.batchNumber).fill(String(batch.onHand));
+        await boxOf(batch.batchNumber).press("Enter");
+        await saved(index, batch.onHand);
+      }
+      await finish().click();
+      await count().getByRole("alert").filter({ hasText: "is not on the sheet yet" }).waitFor();
+      expect("the count, with a batch still being added", (await latest()).status, "counting");
+      await count().getByRole("button", { name: "Add it to the sheet" }).click();
+      await until("the batch on the sheet", async () => (await boxOf(other.batches[0].batchNumber).inputValue()) === "7");
+      expect("kept", (await latest()).lines.find(line => line.batchId === other.batches[0].batchId)?.counted, 7);
+      // Finishing waits for a save under way: what was typed in another box meanwhile would be left out of it.
+      let drop = () => {};
+      const dropped = new Promise<void>((resolve) => {
+        drop = resolve;
+      });
+      await page.route("**/stock-takes/*/counts", async (route) => {
+        await dropped;
+        await route.abort("connectionreset");
+      });
+      await boxOf(batches[0].batchNumber).fill(String(batches[0].onHand + 1));
+      await finish().click();
+      await page.waitForTimeout(300);
+      const heldMeanwhile = !await boxOf(other.batches[0].batchNumber).isEditable();
+      // Left for another count and come back to, it waits still: a batch added meanwhile would be left out of it too.
+      const finishingOne = await count().getByRole("heading", { level: 1 }).innerText();
+      const opens = list().getByRole("button", { name: /^Open STK-/ });
+      await opens.nth(1).click();
+      await count().getByRole("heading", { level: 1, name: finishingOne }).waitFor({ state: "detached" });
+      await opens.first().click();
+      await count().getByRole("heading", { level: 1, name: finishingOne }).waitFor();
+      const heldShownAgain = [!await boxOf(other.batches[0].batchNumber).isEditable(), await count().getByRole("button", { name: "A batch on the shelf that is not here" }).isDisabled()];
+      drop();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("another box, while finishing waits for a save", heldMeanwhile, true);
+      expect("the same box and adding a batch, left and come back to", heldShownAgain, [true, true]);
+      expect("another box, once finishing stopped", await boxOf(other.batches[0].batchNumber).isEditable(), true);
+      await page.unroute("**/stock-takes/*/counts");
+      await count().getByRole("button", { name: "Try again" }).click();
+      await saved(0, batches[0].onHand + 1);
+      await count().getByRole("button", { name: "Stop and cancel it" }).click();
+      await count().getByRole("button", { name: "Cancel the count" }).click();
+      await count().getByText("Say why, in a few words.").waitFor();
+      await count().getByRole("button", { name: "Keep counting" }).click();
+      await cancelIt("Flows: counted another day");
+      expect("on the shelf", (await heldNow(other.stockItemId)).onHand, other.onHand);
+    });
+
+    await step("what was typed waits on its sheet while another count is looked at: behind a save that got no answer, and after a refused one", async () => {
+      await tick([item.name, other.name]);
+      const first = boxOf(batches[0].batchNumber);
+      const second = boxOf(other.batches[0].batchNumber);
+      const opens = list().getByRole("button", { name: /^Open STK-/ });
+      const number = await count().getByRole("heading", { level: 1 }).innerText();
+      const goAway = async () => {
+        await opens.nth(1).click();
+        await count().getByRole("heading", { level: 1, name: number }).waitFor({ state: "detached" });
+      };
+      const comeBack = async () => {
+        await opens.first().click();
+        await count().getByRole("heading", { level: 1, name: number }).waitFor();
+      };
+      let drop = () => {};
+      const dropped = new Promise<void>((resolve) => {
+        drop = resolve;
+      });
+      await page.route("**/stock-takes/*/counts", async (route) => {
+        await dropped;
+        await route.abort("connectionreset");
+      });
+      await first.fill("11");
+      await first.press("Enter");
+      await second.fill("12");
+      await page.getByLabel("Find an item or batch").focus();
+      await goAway();
+      const failed = page.waitForEvent("requestfailed", made => made.url().endsWith("/counts"));
+      drop();
+      await failed;
+      await comeBack();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("the count sent, and the one behind it", [await first.inputValue(), await second.inputValue()], ["11", "12"]);
+      await page.unroute("**/stock-takes/*/counts");
+      await count().getByRole("button", { name: "Try again" }).click();
+      const keptAs = async (batchId: string, quantity: number) => (await latest()).lines.find(line => line.batchId === batchId)?.counted === quantity;
+      await until("both kept", async () => await keptAs(batches[0].batchId, 11) && await keptAs(other.batches[0].batchId, 12));
+      // Refused, said, and left: kept when the sheet is opened again, not shown as though it were.
+      await page.route("**/stock-takes/*/counts", route => route.fulfill({ status: 409, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" }, json: { message: "Flows: refused once", code: "flows_refused" } }));
+      await second.fill("13");
+      await page.getByLabel("Find an item or batch").focus();
+      await alert(page, "Flows: refused once").waitFor();
+      await page.unroute("**/stock-takes/*/counts");
+      await goAway();
+      await comeBack();
+      await until("the refused count kept", async () => keptAs(other.batches[0].batchId, 13));
+      expect("in its box", await second.inputValue(), "13");
+      await cancelIt("Flows: only looked at");
+    });
+
+    await step("cancelled by someone else meanwhile, the sheet says so and the next count can be started", async () => {
+      await tick([item.name]);
+      const box = boxOf(batches[0].batchNumber);
+      await box.waitFor();
+      expect("cancelled elsewhere", (await keeper!.post(`${API_URL}/stock-takes/${(await latest()).id}/cancel`, { headers: as(), data: { reason: "Flows: cancelled elsewhere" } })).status(), 200);
+      await box.fill("5");
+      await box.press("Enter");
+      await count().getByText("This count was cancelled").waitFor();
+      await list().getByRole("button", { name: "A shelf or some items" }).waitFor({ timeout: 10_000 });
+    });
+
+    await step("the whole pharmacy is one press, and a sheet with a controlled drug is not a storekeeper's to finish", async () => {
+      await list().getByRole("button", { name: "The whole pharmacy" }).click();
+      await count().getByText("so a pharmacist finishes the count, before a witness").waitFor();
+      expect("buttons to finish it", await finish().count(), 0);
+      const lines = (await latest()).lines.length;
+      await list().getByText(`0 of ${lines} counted`).waitFor();
+      await count().getByLabel("Find an item or batch").fill("paracetamol 500");
+      expect("lines found", await count().getByRole("textbox").count(), batches.length);
+      await cancelIt("Flows: opened by mistake");
+    });
+
+    await step("a pharmacist finishes a count of a controlled drug, once its witness is chosen", async () => {
+      const morphine = ((await read(`/stores/${storeId}/stock`)).items as Held[]).find(one => one.name.startsWith("Morphine"))!;
+      const { context: desk } = await freshContext(browser);
+      try {
+        const theirs = await desk.newPage();
+        await authRoom(1);
+        await signInAs(theirs, seeded("pharmacy"), SEED_PASSWORD);
+        await theirs.waitForURL("**/pharmacy");
+        await theirs.goto(`${APP_URL}/counts`);
+        const sheet = theirs.getByRole("region", { name: "The count" });
+        await theirs.getByRole("button", { name: "A shelf or some items" }).click();
+        await sheet.getByRole("checkbox", { name: /^Morphine/ }).check();
+        await sheet.getByRole("button", { name: /^Start the count of/ }).click();
+        for (const batch of morphine.batches)
+          await sheet.getByRole("textbox", { name: new RegExp(`batch ${batch.batchNumber}, counted$`) }).fill(String(batch.onHand));
+        await sheet.getByRole("button", { name: "Finish the count" }).click();
+        await sheet.getByText("Choose who saw it counted.").waitFor();
+        const witness = sheet.getByLabel("Witnessed by");
+        expect("the keyboard, at the witness", await focused(witness), true);
+        expect("still counting", (await latest()).status, "counting");
+        await witness.selectOption({ label: "Dennis Mutiso" });
+        const sent = theirs.waitForRequest(made => made.method() === "POST" && made.url().endsWith("/submit"));
+        await sheet.getByRole("button", { name: "Finish the count" }).click();
+        expect("the witness sent", typeof ((await sent).postDataJSON() as { witnessId?: string }).witnessId, "string");
+        await sheet.getByText("Finished: all as expected").waitFor();
+      }
+      finally {
+        await desk.close();
+      }
+    });
+
+    await step("no count is left open, and no correction waiting", async () => {
+      if (keeper && storeId !== "")
+        await clear();
+      await finance?.dispose();
+      await keeper?.dispose();
+      await context.close();
+    }, { always: true });
+  },
+};
+
+const writeOffsFlow: Flow = {
+  name: "write-offs",
+  about: "the storekeeper asks to write off damaged stock, once through a lost answer, and withdraws it; asked for again and approved, the shelf changes and the disposal form prints; what is found is put back; one rejected says why; an expired batch is offered whole but for what is asked for; and a controlled drug is a pharmacist's to ask for, before a witness",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    let keeper: APIRequestContext | null = null;
+    let finance: APIRequestContext | null = null;
+    let pharmacist: APIRequestContext | null = null;
+    let facilityId = "";
+    let storeId = "";
+    interface Held { stockItemId: string; name: string; onHand: number; batches: { batchId: string; batchNumber: string | null; expiresOn: string | null; expired: boolean; onHand: number }[] }
+    interface Asked { id: string; kind: string; status: string; reason: string | null; requestedBy: string; decidedByName: string | null; disposalFormId: string | null; witnessName: string | null; lines: { batchId: string; quantity: number }[] }
+    let item: Held;
+    let morphine: Held;
+    /** What the flow took off the shelf and has not put back, for the end. */
+    let owed = 0;
+    const NOTE = `Flows: ${RUN}`;
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    const read = async (path: string) => {
+      const answered = await keeper!.get(`${API_URL}${path}`, { headers: as() });
+      expect(`reading ${path.split("?")[0]}`, answered.status(), 200);
+      return answered.json();
+    };
+    const stockNow = async (): Promise<Held[]> => (await read(`/stores/${storeId}/stock`)).items;
+    const heldNow = async () => (await stockNow()).find(one => one.stockItemId === item.stockItemId)!.batches.find(one => one.batchId === item.batches[0].batchId)?.onHand ?? 0;
+    /** This run's requests, the newest first. */
+    const ours = async (): Promise<Asked[]> => ((await read(`/stock-adjustments?storeId=${storeId}`)).adjustments as Asked[]).filter(one => one.reason?.startsWith(NOTE));
+    const decide = async (id: string, how: "approve" | "reject") => {
+      finance ??= await elsewhereAs("finance");
+      expect(`finance: ${how}`, (await finance.post(`${API_URL}/stock-adjustments/${id}/${how}`, { headers: as(), ...(how === "reject" && { data: { reason: "talk_first" } }) })).status(), 200);
+    };
+    const request = (on = page) => on.getByRole("region", { name: "The request" });
+    const list = (on = page) => on.getByRole("region", { name: "Write-offs" });
+    const kind = (name: string, on = page) => request(on).getByRole("button", { name, exact: true });
+    const note = (on = page) => request(on).getByLabel("Anything to add (needed for Other)");
+    const fill = async (stockItemId: string, batchId: string, quantity: string, on = page) => {
+      await request(on).getByLabel("Item", { exact: true }).selectOption(stockItemId);
+      const batch = request(on).getByLabel("Batch", { exact: true });
+      await batch.locator(`option[value="${batchId}"]`).waitFor({ state: "attached" });
+      await batch.selectOption(batchId);
+      await request(on).getByLabel(/^How many/).fill(quantity);
+    };
+    const askFor = async (what: string, button: RegExp, why: string) => {
+      await list().getByRole("button", { name: "New write-off" }).click();
+      await kind(what).click();
+      await fill(item.stockItemId, item.batches[0].batchId, "2");
+      await note().fill(`${NOTE} ${why}`);
+      await request().getByRole("button", { name: button }).click();
+      await request().getByText("Asked: waiting for approval").waitFor();
+      return (await ours())[0];
+    };
+    const reopen = async (what: string) => {
+      await page.reload();
+      await list().getByRole("list", { name: /^Decided/ }).getByRole("button", { name: new RegExp(`^Open ${what}`) }).first().click();
+    };
+
+    await step("the storekeeper opens Write-offs, which lists by itself what has expired on the shelf", async () => {
+      await authRoom(1);
+      await signInAs(page, seeded("stores"), SEED_PASSWORD);
+      await page.waitForURL("**/stock");
+      sessions.set(seeded("stores"), await context.storageState());
+      keeper = await elsewhereAs("stores");
+      facilityId = ((await (await keeper.get(`${API_URL}/me/facilities`)).json()).facilities as { id: string; name: string }[]).find(one => one.name === "Sample Hospital")!.id;
+      storeId = ((await read("/stores")).stores as { id: string; kind: string; isActive: boolean }[]).find(one => one.kind === "pharmacy" && one.isActive)!.id;
+      const stock = await stockNow();
+      item = stock.find(one => one.name.startsWith("Paracetamol 500"))!;
+      morphine = stock.find(one => one.name.startsWith("Morphine"))!;
+      await page.locator("header").getByRole("link", { name: "Write-offs" }).click();
+      await page.waitForURL("**/write-offs");
+      expect("Expired, chosen first", await kind("Expired").getAttribute("aria-pressed"), "true");
+      const expired = stock.flatMap(one => one.batches).filter(batch => batch.expired && batch.onHand > 0).length;
+      if (expired === 0)
+        await request().getByText("No batch on the shelf is past its date.").waitFor();
+      expect("boxes to type in", await request().getByRole("textbox", { name: /, take off$/ }).count(), expired);
+    });
+
+    await step("a request with nothing chosen is not sent, and a controlled drug is not the storekeeper's to ask for", async () => {
+      let sent = 0;
+      const watch = (made: PageRequest) => {
+        if (made.method() === "POST" && made.url().endsWith("/stock-adjustments"))
+          sent += 1;
+      };
+      page.on("request", watch);
+      await kind("Damaged").click();
+      const ask = request().getByRole("button", { name: "Ask to write off this batch" });
+      await ask.click();
+      const choice = request().getByLabel("Item", { exact: true });
+      expect("what the item says", (await readOut(choice)).includes("Choose the item."), true);
+      expect("the keyboard at the item", await focused(choice), true);
+      await fill(morphine.stockItemId, morphine.batches[0].batchId, "1");
+      await ask.click();
+      expect("what the item says of morphine", (await readOut(choice)).includes("a pharmacist asks for it"), true);
+      await fill(item.stockItemId, item.batches[0].batchId, "2.5");
+      await ask.click();
+      expect("what the quantity says", (await readOut(request().getByLabel(/^How many/))).includes("Type a whole number, above 0."), true);
+      page.off("request", watch);
+      expect("requests sent", sent, 0);
+    });
+
+    await step("a lost answer is tried again under one key, and it is asked for once; nothing on the shelf moves", async () => {
+      await request().getByLabel(/^How many/).fill("2");
+      await note().fill(`${NOTE} dropped`);
+      // Another desk opened, and back: it is as it was left.
+      await page.locator("header").getByRole("link", { name: "Stock" }).click();
+      await page.waitForURL("**/stock");
+      await page.locator("header").getByRole("link", { name: "Write-offs" }).click();
+      await page.waitForURL("**/write-offs");
+      expect("what was typed, back from another desk", [await request().getByLabel(/^How many/).inputValue(), await note().inputValue()], ["2", `${NOTE} dropped`]);
+      const keys: (string | undefined)[] = [];
+      await page.route("**/stock-adjustments", async (route) => {
+        if (route.request().method() !== "POST") {
+          await route.fallback();
+          return;
+        }
+        keys.push(route.request().headers()["idempotency-key"]);
+        const answered = await route.fetch();
+        if (keys.length === 1)
+          await route.abort("connectionreset");
+        else
+          await route.fulfill({ response: answered });
+      });
+      await request().getByRole("button", { name: "Ask to write off this batch" }).click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("the quantity held", await request().getByLabel(/^How many/).isDisabled(), true);
+      await request().getByRole("button", { name: "Try again" }).click();
+      await request().getByText("Asked: waiting for approval").waitFor();
+      await page.unroute("**/stock-adjustments");
+      expect("sent twice under one key", [keys.length, new Set(keys).size, keys[0] !== undefined], [2, 1, true]);
+      expect("asked for, once", (await ours()).map(one => [one.kind, one.status, one.lines[0].quantity]), [["damaged", "pending", -2]]);
+      expect("on the shelf", await heldNow(), item.batches[0].onHand);
+      await list().getByRole("list", { name: /^Waiting for approval/ }).getByText("asked by you").first().waitFor();
+    });
+
+    await step("an expired batch is offered whole but for what is asked for already; one left out is not sent, and the API's refusal is said on its row", async () => {
+      // The seed has no expired batch, and none can be received: this browser is told two are. The API knows they are not.
+      await page.route("**/stores/*/stock", async (route) => {
+        const answered = await route.fetch();
+        const body = await answered.json() as { items: Held[] };
+        for (const one of body.items.filter(each => [item.stockItemId, morphine.stockItemId].includes(each.stockItemId)))
+          Object.assign(one.batches[0], { expired: true, expiresOn: "2026-11-30" });
+        await route.fulfill({ response: answered, json: body });
+      });
+      await page.reload();
+      const batch = item.batches[0];
+      const box = request().getByRole("textbox", { name: new RegExp(`batch ${batch.batchNumber}, take off$`) });
+      await box.waitFor();
+      expect("offered", await box.inputValue(), String(batch.onHand - 2));
+      await request().getByText("2 tablets asked for already").waitFor();
+      await request().getByText("A controlled drug: a pharmacist asks for it.").waitFor();
+      expect("boxes to type in", await request().getByRole("textbox", { name: /, take off$/ }).count(), 1);
+      await box.fill("");
+      await request().getByRole("button", { name: "Ask to write off", exact: true }).click();
+      expect("what the box says", (await readOut(box)).includes("Type how many to take off, of at least one batch."), true);
+      expect("the keyboard at the box", await focused(box), true);
+      await box.fill("3");
+      await request().getByRole("button", { name: "Ask to write off this batch" }).click();
+      await alert(page, "That batch has not expired").waitFor();
+      expect("what the box says once refused", (await readOut(box)).includes("That batch has not expired"), true);
+      expect("still typed", await box.inputValue(), "3");
+      expect("requests", (await ours()).length, 1);
+      await page.unroute("**/stores/*/stock");
+      // Not answered, and nothing expired is left by the next read, as when finance approved it meanwhile: it is still tried again.
+      await page.route("**/stock-adjustments", route => (route.request().method() === "POST" ? route.abort("connectionreset") : route.fallback()));
+      await request().getByRole("button", { name: "Ask to write off this batch" }).click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      await request().getByText("No batch on the shelf is past its date.").waitFor();
+      expect("Try again, with nothing expired left", await request().getByRole("button", { name: "Try again" }).count(), 1);
+      await page.unroute("**/stock-adjustments");
+    });
+
+    await step("whoever asked withdraws it while it waits", async () => {
+      await page.reload();
+      await list().getByRole("list", { name: /^Waiting for approval/ }).getByRole("button", { name: /^Open Damaged, asked by you/ }).first().click();
+      await request().getByText(`${NOTE} dropped`).waitFor();
+      await request().getByRole("button", { name: "Withdraw it" }).click();
+      await request().getByText("Nothing on the shelf changed.").waitFor();
+      expect("the keyboard at the heading", await focused(request().getByRole("heading", { level: 1 })), true);
+      expect("withdrawn", (await ours())[0].status, "withdrawn");
+      expect("buttons to withdraw it", await request().getByRole("button", { name: "Withdraw it" }).count(), 0);
+    });
+
+    await step("approved by finance, the shelf holds 2 fewer, and its disposal form prints", async () => {
+      const made = await askFor("Damaged", /^Ask to write off this batch$/, "broken");
+      expect("a form before it is approved", await request().getByRole("button", { name: "Print the disposal form" }).count(), 0);
+      await decide(made.id, "approve");
+      owed = 2;
+      await reopen("Damaged");
+      const approved = (await ours()).find(one => one.id === made.id)!;
+      await request().getByText(approved.decidedByName!).waitFor();
+      await request().getByRole("cell", { name: "2 tablets off" }).waitFor();
+      const pdf = context.waitForEvent("response", answered => new URL(answered.url()).pathname === `/documents/${approved.disposalFormId}/pdf`);
+      await request().getByRole("button", { name: "Print the disposal form" }).click();
+      expect("the form", (await within("the form's PDF", pdf)).status(), 200);
+      expect("on the shelf", await heldNow(), item.batches[0].onHand - 2);
+    });
+
+    await step("what is found goes back onto its batch, with no form to print", async () => {
+      const made = await askFor("Found", /^Ask to put this batch back$/, "behind the shelf");
+      expect("put back", made.lines[0].quantity, 2);
+      await decide(made.id, "approve");
+      owed = 0;
+      await reopen("Found");
+      await request().getByRole("cell", { name: "2 tablets back on" }).waitFor();
+      expect("forms to print", await request().getByRole("button", { name: "Print the disposal form" }).count(), 0);
+      expect("on the shelf, as before", await heldNow(), item.batches[0].onHand);
+    });
+
+    await step("Other needs its words, and goes the way its line says; rejected, it says who and why", async () => {
+      await list().getByRole("button", { name: "New write-off" }).click();
+      await kind("Other").click();
+      await fill(item.stockItemId, item.batches[0].batchId, "1");
+      await request().getByLabel("Which way").selectOption({ label: "Put back on the shelf" });
+      const ask = request().getByRole("button", { name: "Ask to correct this batch" });
+      await ask.click();
+      expect("what the note says", (await readOut(note())).includes("Say what happened, in a few words."), true);
+      await note().fill(`${NOTE} returned by a ward`);
+      await ask.click();
+      await request().getByText("Asked: waiting for approval").waitFor();
+      const made = (await ours())[0];
+      expect("what is asked", [made.kind, made.lines[0].quantity], ["other", 1]);
+      await decide(made.id, "reject");
+      await reopen("Other");
+      await request().getByText("Talk to me first.").waitFor();
+      expect("on the shelf", await heldNow(), item.batches[0].onHand);
+    });
+
+    await step("a pharmacist asks for a controlled drug, once its witness is chosen", async () => {
+      const { context: desk } = await freshContext(browser);
+      try {
+        const theirs = await desk.newPage();
+        await authRoom(1);
+        await signInAs(theirs, seeded("pharmacy"), SEED_PASSWORD);
+        await theirs.waitForURL("**/pharmacy");
+        sessions.set(seeded("pharmacy"), await desk.storageState());
+        pharmacist = await elsewhereAs("pharmacy");
+        await theirs.locator("header").getByRole("link", { name: "Write-offs" }).click();
+        await kind("Lost", theirs).click();
+        await fill(morphine.stockItemId, morphine.batches[0].batchId, "1", theirs);
+        await note(theirs).fill(`${NOTE} not in the cupboard`);
+        const ask = request(theirs).getByRole("button", { name: "Ask to write off this batch" });
+        await ask.click();
+        const witness = request(theirs).getByLabel("Witnessed by");
+        expect("what the witness says", (await readOut(witness)).includes("Choose who saw it."), true);
+        expect("the keyboard at the witness", await focused(witness), true);
+        await witness.selectOption({ label: "Dennis Mutiso" });
+        await ask.click();
+        await request(theirs).getByText("Asked: waiting for approval").waitFor();
+        await request(theirs).getByText("Dennis Mutiso").waitFor();
+        expect("the witness kept", (await ours())[0].witnessName, "Dennis Mutiso");
+        await request(theirs).getByRole("button", { name: "Withdraw it" }).click();
+        await request(theirs).getByText("Nothing on the shelf changed.").waitFor();
+      }
+      finally {
+        await desk.close();
+      }
+    });
+
+    await step("no request of this run is left waiting, and the shelf is as it was", async () => {
+      if (keeper && storeId !== "") {
+        for (const one of (await ours()).filter(each => each.status === "pending")) {
+          await keeper.post(`${API_URL}/stock-adjustments/${one.id}/withdraw`, { headers: as() });
+          await pharmacist?.post(`${API_URL}/stock-adjustments/${one.id}/withdraw`, { headers: as() });
+        }
+        if (owed > 0) {
+          const back = await keeper.post(`${API_URL}/stock-adjustments`, { headers: as(), data: { storeId, kind: "found", reason: `${NOTE} put back`, lines: [{ batchId: item.batches[0].batchId, quantity: owed }] } });
+          await decide(((await back.json()) as { id: string }).id, "approve");
+        }
+        expect("left waiting", (await ours()).filter(one => one.status === "pending").length, 0);
+      }
+      await finance?.dispose();
+      await pharmacist?.dispose();
+      await keeper?.dispose();
+      await context.close();
+    }, { always: true });
+  },
+};
+
+const controlledFlow: Flow = {
+  name: "controlled-drugs",
+  about: "the pharmacist opens morphine's register, read only then, for the days asked for; reads it again once more was entered; prints it as the paper register is laid out, read again first; counts what is in the cupboard from it; is refused one controlled already, and adds a medicine to the controlled list through a lost answer; the administrator reads the register, and neither counts nor adds",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    let pharmacist: APIRequestContext | null = null;
+    let facilityId = "";
+    let storeId = "";
+    interface Listed { code: string; genericName: string; strength: string; form: string; addedByName: string | null; stores: { storeId: string; balance: number }[] }
+    interface Entry { quantityIn: number; quantityOut: number; balance: number; patient: { name: string } | null; witness: string | null }
+    let morphine: Listed;
+    let balance = 0;
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    const read = async (path: string) => {
+      const answered = await pharmacist!.get(`${API_URL}${path}`, { headers: as() });
+      expect(`reading ${path.split("?")[0]}`, answered.status(), 200);
+      return answered.json();
+    };
+    const listed = async () => (await read("/controlled-drugs")).drugs as Listed[];
+    const nameOf = (drug: Pick<Listed, "genericName" | "strength" | "form">) => `${drug.genericName} ${drug.strength}, ${drug.form.toLowerCase()}`;
+    const today = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10);
+    const entriesFrom = async (from: string, to: string) => (await read(`/controlled-register?drugCode=${encodeURIComponent(morphine.code)}&storeId=${storeId}&from=${from}&to=${to}`)) as { balanceBefore: number; lines: Entry[] };
+    const list = (on = page) => on.getByRole("region", { name: "Controlled drugs", exact: true });
+    const panel = (on = page) => on.getByRole("region", { name: "The register", exact: true });
+    const sheet = page.locator(".print-sheet");
+    const reads: string[] = [];
+    page.on("request", (made) => {
+      if (made.method() === "GET" && new URL(made.url()).pathname === "/controlled-register")
+        reads.push(made.url());
+    });
+    /** One count is open at a time: what this run or one stopped part way left. */
+    const clear = async () => {
+      for (const take of (await read(`/stock-takes?storeId=${storeId}&status=counting`)).takes as { id: string }[])
+        await pharmacist!.post(`${API_URL}/stock-takes/${take.id}/cancel`, { headers: as(), data: { reason: "Flows: left open" } });
+    };
+
+    await step("the pharmacist sees what is controlled here, and no register is read until one is opened", async () => {
+      await authRoom(1);
+      await signInAs(page, seeded("pharmacy"), SEED_PASSWORD);
+      await page.waitForURL("**/pharmacy");
+      sessions.set(seeded("pharmacy"), await context.storageState());
+      pharmacist = await elsewhereAs("pharmacy");
+      facilityId = ((await (await pharmacist.get(`${API_URL}/me/facilities`)).json()).facilities as { id: string; name: string }[]).find(one => one.name === "Sample Hospital")!.id;
+      storeId = ((await read("/stores")).stores as { id: string; kind: string; isActive: boolean }[]).find(one => one.kind === "pharmacy" && one.isActive)!.id;
+      await clear();
+      morphine = (await listed()).find(one => one.genericName === "Morphine")!;
+      balance = morphine.stores.find(one => one.storeId === storeId)!.balance;
+      await page.getByRole("link", { name: "Controlled drugs" }).click();
+      await list().getByRole("listitem").filter({ hasText: "Morphine" }).filter({ hasText: `${balance} ` }).waitFor();
+      await panel().getByText("No register open").waitFor();
+      expect("registers read", reads.length, 0);
+    });
+
+    await step("opened, it shows this month's entries after what was brought forward, ending on the balance now", async () => {
+      await list().getByRole("button", { name: `Open ${nameOf(morphine)}` }).click();
+      const { balanceBefore, lines } = await entriesFrom(`${today.slice(0, 8)}01`, today);
+      const rows = panel().getByRole("row");
+      await rows.nth(1).getByText("Brought forward").waitFor();
+      expect("the keyboard, at the register's head", await focused(panel().getByRole("heading", { level: 1 })), true);
+      expect("rows: the head, what was brought forward, and each entry", await rows.count(), lines.length + 2);
+      expect("brought forward", await rows.nth(1).getByRole("cell").last().innerText(), String(balanceBefore));
+      expect("the balance at the end", await rows.last().getByRole("cell").last().innerText(), String(balance));
+      await panel().getByText(`Balance ${balance} `).waitFor();
+      const seen = lines.find(one => one.witness !== null);
+      if (seen)
+        await panel().getByText(`witness ${seen.witness}`).first().waitFor();
+    });
+
+    await step("opened after the balance moved at another desk, it is read with the balance as it is now", async () => {
+      const call = (url: URL) => url.pathname === "/controlled-drugs" && url.origin === API_URL;
+      // The list as it was read before one went out at another desk.
+      await page.route(call, async (route) => {
+        const answered = await route.fetch();
+        const body = await answered.json() as { drugs: Listed[] };
+        for (const store of body.drugs.find(one => one.code === morphine.code)!.stores)
+          store.balance += 1;
+        await route.fulfill({ response: answered, json: body });
+      });
+      await page.reload();
+      await list().getByRole("listitem").filter({ hasText: "Morphine" }).filter({ hasText: `${balance + 1} ` }).waitFor();
+      await page.unrouteAll({ behavior: "wait" });
+      await list().getByRole("button", { name: `Open ${nameOf(morphine)}` }).click();
+      await panel().getByText(`Balance ${balance} `).waitFor({ timeout: 10_000 });
+      await panel().getByRole("row").nth(1).getByText("Brought forward").waitFor();
+      expect("more said to be entered since", await panel().getByText("More was entered since this was read.").count(), 0);
+    });
+
+    await step("days out of order are not read, and say so at the field; days with nothing entered say that", async () => {
+      const before = reads.length;
+      const last = panel().getByLabel("To", { exact: true });
+      await last.fill("2026-01-01");
+      await panel().getByRole("button", { name: "Show these days" }).click();
+      await panel().getByText("Choose a day on or after the first.").waitFor();
+      expect("the keyboard, at the last day", await focused(last), true);
+      expect("registers read", reads.length - before, 0);
+      await panel().getByLabel("From", { exact: true }).fill("2026-01-01");
+      await panel().getByRole("button", { name: "Show these days" }).click();
+      await panel().getByText("Nothing was entered on these days.").waitFor();
+      expect("registers read", reads.length - before, 1);
+    });
+
+    await step("once more was entered than it shows, it says so, and is read again", async () => {
+      await panel().getByLabel("From", { exact: true }).fill(`${today.slice(0, 8)}01`);
+      await panel().getByLabel("To", { exact: true }).fill(today);
+      const before = reads.length;
+      const { lines } = await entriesFrom(`${today.slice(0, 8)}01`, today);
+      const came = page.waitForResponse(one => one.request().method() === "GET" && new URL(one.url()).pathname === "/controlled-register");
+      await panel().getByRole("button", { name: "Show these days" }).click();
+      await (await came).finished();
+      await panel().getByText("Reading the register").waitFor({ state: "detached" });
+      await page.waitForTimeout(300);
+      expect("registers read, for days shown a moment ago", reads.length - before, 1);
+      // Early in a month nothing may be entered yet, and it says so.
+      expect("said to have nothing entered", await panel().getByText("Nothing was entered on these days.").count(), lines.length === 0 ? 1 : 0);
+      // The list told of one more than the register shows, as when a delivery is typed at another desk.
+      await page.route(url => url.pathname === "/controlled-drugs" && url.origin === API_URL, async (route) => {
+        const answered = await route.fetch();
+        const body = await answered.json() as { drugs: Listed[] };
+        for (const store of body.drugs.find(one => one.code === morphine.code)!.stores)
+          store.balance += 1;
+        await route.fulfill({ response: answered, json: body });
+      });
+      await panel().getByRole("button", { name: "Show these days" }).click();
+      await panel().getByText("More was entered since this was read.").waitFor();
+      await page.unrouteAll({ behavior: "wait" });
+      await panel().getByRole("button", { name: "Read it again" }).click();
+      await panel().getByText("More was entered since this was read.").waitFor({ state: "detached" });
+    });
+
+    await step("printed, it is read again first, and only the register is on the paper, each entry with its witness", async () => {
+      await page.evaluate(() => {
+        const seen = globalThis as unknown as { printed: number; print: () => void };
+        seen.printed = 0;
+        seen.print = () => {
+          seen.printed += 1;
+        };
+      });
+      const before = reads.length;
+      await panel().getByRole("button", { name: "Print the register" }).click();
+      await sheet.waitFor({ state: "attached" });
+      expect("times printed", await page.evaluate(() => (globalThis as unknown as { printed: number }).printed), 1);
+      expect("read again first", reads.length - before, 1);
+      expect("on the screen", await sheet.isVisible(), false);
+      const { lines } = await entriesFrom(`${today.slice(0, 8)}01`, today);
+      await page.emulateMedia({ media: "print" });
+      try {
+        expect("on the paper", await sheet.isVisible(), true);
+        expect("the desk, on the paper", await page.locator("main").isVisible(), false);
+        // The sheet's head and the columns', what was brought forward, each entry, the balance at the end, and where it is signed.
+        expect("rows on the paper", await sheet.locator("tr").count(), lines.length + 5);
+        const witnessed = lines.filter(one => one.witness !== null);
+        expect("witnesses on the paper", (await sheet.locator("tr > td:nth-child(9)").allInnerTexts()).filter(said => said !== "").length, witnessed.length);
+      }
+      finally {
+        await page.emulateMedia({ media: null });
+      }
+    });
+
+    await step("left while the register is read to be printed, nothing is printed", async () => {
+      let answer = () => {};
+      const answered = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      const call = (url: URL) => url.pathname === "/controlled-register" && url.origin === API_URL;
+      await page.route(call, async (route) => {
+        await answered;
+        await route.continue();
+      });
+      const came = page.waitForResponse(one => call(new URL(one.url())));
+      await panel().getByRole("button", { name: "Print the register" }).click();
+      await list().getByRole("button", { name: "Add a controlled item" }).click();
+      await page.getByRole("region", { name: "Add a controlled item" }).waitFor();
+      answer();
+      await (await came).finished();
+      await page.waitForTimeout(500);
+      expect("times printed, with the one before", await page.evaluate(() => (globalThis as unknown as { printed: number }).printed), 1);
+      await page.unroute(call);
+    });
+
+    await step("stock that cannot be read says so where the count would start, and is read again", async () => {
+      const call = (url: URL) => url.href === `${API_URL}/stores/${storeId}/stock`;
+      await page.route(call, route => route.abort("connectionreset"));
+      await page.reload();
+      await list().getByRole("button", { name: `Open ${nameOf(morphine)}` }).click();
+      const failed = panel().getByRole("alert").filter({ hasText: "The stock could not be read" });
+      await failed.waitFor();
+      await page.unroute(call);
+      await failed.getByRole("button", { name: "Try again" }).click();
+      await panel().getByRole("button", { name: "Count the morphine now, with a witness" }).waitFor();
+      expect("the failure, once read", await failed.count(), 0);
+    });
+
+    await step("a press starts the count of what is in the cupboard, and nothing else", async () => {
+      await panel().getByRole("button", { name: "Count the morphine now, with a witness" }).click();
+      await page.waitForURL("**/counts");
+      await page.getByRole("region", { name: "The count" }).getByRole("heading", { level: 1, name: /^STK-/ }).waitFor();
+      const [take] = (await read(`/stock-takes?storeId=${storeId}&status=counting`)).takes as { id: string }[];
+      const { lines } = await read(`/stock-takes/${take.id}`) as { lines: { name: string }[] };
+      expect("what is counted", [...new Set(lines.map(line => line.name.split(" ")[0]))], ["Morphine"]);
+      await clear();
+    });
+
+    await step("left for another desk while the count starts, that desk stays, and the count is started", async () => {
+      let answer = () => {};
+      const answered = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      const call = (url: URL) => url.pathname === "/stock-takes" && url.origin === API_URL;
+      await page.goto(`${APP_URL}/controlled-drugs`);
+      await list().getByRole("button", { name: `Open ${nameOf(morphine)}` }).click();
+      await page.route(call, async (route) => {
+        if (route.request().method() === "POST")
+          await answered;
+        await route.fallback();
+      });
+      const came = page.waitForResponse(one => call(new URL(one.url())) && one.request().method() === "POST");
+      await panel().getByRole("button", { name: "Count the morphine now, with a witness" }).click();
+      await page.getByRole("link", { name: "Stock", exact: true }).click();
+      await page.waitForURL("**/stock");
+      answer();
+      await (await came).finished();
+      await page.waitForTimeout(1_000);
+      expect("the desk shown", new URL(page.url()).pathname, "/stock");
+      expect("counts started", ((await read(`/stock-takes?storeId=${storeId}&status=counting`)).takes as unknown[]).length, 1);
+      await page.unroute(call);
+      await clear();
+    });
+
+    await step("one controlled already is not offered; one that became so meanwhile is refused, and says so", async () => {
+      await page.goto(`${APP_URL}/controlled-drugs`);
+      await list().getByRole("button", { name: "Add a controlled item" }).click();
+      const form = page.getByRole("region", { name: "Add a controlled item" });
+      const find = form.getByLabel("Which medicine?");
+      const press = form.getByRole("button", { name: "Add it to the controlled list" });
+      await press.click();
+      await form.getByText("Find the medicine and choose it.").waitFor();
+      expect("the keyboard, at the search", await focused(find), true);
+      await find.fill("morphine");
+      await form.getByRole("listitem").filter({ hasText: nameOf(morphine) }).filter({ hasText: "Controlled already" }).waitFor();
+      expect("morphine, to press", await form.getByRole("button", { name: nameOf(morphine), exact: true }).count(), 0);
+      // The browser is told it is not controlled, as a search made before someone else added it would say.
+      await page.route(url => url.pathname === "/drugs", async (route) => {
+        const answered = await route.fetch();
+        const { drugs } = await answered.json() as { drugs: object[] };
+        await route.fulfill({ response: answered, json: { drugs: drugs.map(drug => ({ ...drug, controlled: false })) } });
+      });
+      await find.fill("morphine 10");
+      await form.getByRole("button", { name: nameOf(morphine), exact: true }).click();
+      await press.click();
+      await alert(page, "That drug is already controlled here").waitFor();
+      await page.unrouteAll({ behavior: "wait" });
+    });
+
+    await step("a medicine is added for good through a lost answer, under one key", async () => {
+      // The browser is told it was added, and lists it from then on: added for true, it could never be taken off again.
+      const adding = ((await read("/drugs?q=ceftriaxone")).drugs as Listed[])[0];
+      const added = { code: adding.code, genericName: adding.genericName, strength: adding.strength, form: adding.form, schedule: null, addedAt: new Date().toISOString(), addedByName: "Faith Atieno", stores: [] };
+      const name = nameOf(adding);
+      await page.goto(`${APP_URL}/controlled-drugs`);
+      await list().getByRole("button", { name: "Add a controlled item" }).click();
+      const form = page.getByRole("region", { name: "Add a controlled item" });
+      const find = form.getByLabel("Which medicine?");
+      const press = form.getByRole("button", { name: "Add it to the controlled list" });
+      await find.fill(`${adding.genericName} ${adding.strength}`);
+      await form.getByRole("button", { name, exact: true }).first().click();
+      await form.getByText("It stays on the list for good").waitFor();
+      const sent: string[] = [];
+      const keys: (string | undefined)[] = [];
+      await page.route(url => url.pathname === "/controlled-drugs" && url.origin === API_URL, async (route) => {
+        const made = route.request();
+        if (made.method() === "GET") {
+          const answered = await route.fetch();
+          const { drugs } = await answered.json() as { drugs: unknown[] };
+          await route.fulfill({ response: answered, json: { drugs: keys.length > 1 ? [...drugs, added] : drugs } });
+          return;
+        }
+        if (made.method() !== "POST") {
+          await route.fallback();
+          return;
+        }
+        keys.push(made.headers()["idempotency-key"]);
+        sent.push((made.postDataJSON() as { drugCode: string }).drugCode);
+        if (keys.length === 1)
+          await route.abort("connectionreset");
+        else
+          await route.fulfill({ status: 201, json: added, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" } });
+      });
+      await press.click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("another chosen meanwhile", await form.getByRole("button", { name: "Choose another" }).isEnabled(), false);
+      await form.getByRole("button", { name: "Try again" }).click();
+      await panel().getByRole("heading", { level: 1, name }).waitFor();
+      expect("the medicine sent", sent, [adding.code, adding.code]);
+      expect("sent twice under one key", [keys.length, new Set(keys).size, keys[0] !== undefined], [2, 1, true]);
+      await panel().getByText("Added here by Faith Atieno").waitFor();
+      // Not stocked: there is nothing to count.
+      expect("a count offered", await panel().getByRole("button", { name: /^Count the/ }).count(), 0);
+      await page.unrouteAll({ behavior: "wait" });
+
+      // Another medicine opened while one is being added: its register stays, and the other's is not read.
+      let answer = () => {};
+      const answered = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      await page.goto(`${APP_URL}/controlled-drugs`);
+      await list().getByRole("button", { name: "Add a controlled item" }).click();
+      await find.fill(`${adding.genericName} ${adding.strength}`);
+      await form.getByRole("button", { name, exact: true }).first().click();
+      const call = (url: URL) => url.pathname === "/controlled-drugs" && url.origin === API_URL;
+      await page.route(call, async (route) => {
+        if (route.request().method() !== "POST") {
+          await route.fallback();
+          return;
+        }
+        await answered;
+        await route.fulfill({ status: 201, json: added, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" } });
+      });
+      const came = page.waitForResponse(one => call(new URL(one.url())) && one.request().method() === "POST");
+      await press.click();
+      await list().getByRole("button", { name: `Open ${nameOf(morphine)}` }).click();
+      await panel().getByRole("heading", { level: 1, name: nameOf(morphine) }).waitFor();
+      const before = reads.length;
+      answer();
+      await (await came).finished();
+      await page.waitForTimeout(1_000);
+      expect("the register shown", await panel().getByRole("heading", { level: 1, name: nameOf(morphine) }).count(), 1);
+      expect("another register read", reads.slice(before).filter(one => one.includes(encodeURIComponent(adding.code))).length, 0);
+      await page.unrouteAll({ behavior: "wait" });
+    });
+
+    await step("the administrator reads and prints the register, and neither counts nor adds", async () => {
+      const { context: desk } = await freshContext(browser);
+      try {
+        const theirs = await desk.newPage();
+        await authRoom(1);
+        await signInAs(theirs, seeded("admin"), SEED_PASSWORD);
+        await theirs.waitForURL("**/approvals");
+        await theirs.getByRole("link", { name: "Controlled drugs" }).click();
+        await list(theirs).getByRole("button", { name: `Open ${nameOf(morphine)}` }).click();
+        await panel(theirs).getByText("Brought forward").waitFor();
+        await panel(theirs).getByRole("button", { name: "Print the register" }).waitFor();
+        expect("a count offered", await panel(theirs).getByRole("button", { name: /^Count the/ }).count(), 0);
+        expect("adding offered", await list(theirs).getByRole("button", { name: "Add a controlled item" }).count(), 0);
+      }
+      finally {
+        await desk.close();
+      }
+    });
+
+    await step("no count is left open", async () => {
+      if (pharmacist && storeId !== "")
+        await clear();
+      await pharmacist?.dispose();
+      await context.close();
+    }, { always: true });
+  },
+};
+
+const loadSheetsFlow: Flow = {
+  name: "load-sheets",
+  about: "the administrator loads an item list: told what to put right in it, then, the same file corrected and chosen again, asked for the day its prices start, and loaded through a lost answer under one key; then a store's opening stock, checked, loaded once through a lost answer, what has expired said, and never offered again; nobody else is given the sheets",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    let admin: APIRequestContext | null = null;
+    let finance: APIRequestContext | null = null;
+    let keeper: APIRequestContext | null = null;
+    let facilityId = "";
+    let storeId = "";
+    interface Item { id: string; code: string; name: string; baseUnit: string; packSize: number; isActive: boolean; drug: { code: string; controlled: boolean } | null }
+    interface Held { batches: { batchId: string; batchNumber: string | null; onHand: number }[] }
+    let paracetamol: Item;
+    let morphine: Item;
+    const CODE = `FLOWS-${RUN.toUpperCase()}`;
+    const STORE = `Flows store ${RUN}`;
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    const read = async (path: string) => {
+      const answered = await admin!.get(`${API_URL}${path}`, { headers: as() });
+      expect(`reading ${path.split("?")[0]}`, answered.status(), 200);
+      return answered.json();
+    };
+    const itemsNow = async () => (await read("/stock-items")).items as Item[];
+    const ourItem = async () => (await itemsNow()).find(one => one.code === CODE);
+    const dayIn = (days: number) => new Date(Date.now() + 3 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
+    const panel = (name: string) => page.getByRole("region", { name, exact: true });
+    const items = panel("Load the item list");
+    const opening = panel("Load the opening stock");
+    const steps = panel("Setting up the pharmacy");
+    const choose = (on: Locator, name: string, rows: string[]) => on.locator("input[type=file]").setInputFiles({ name, mimeType: "text/csv", buffer: Buffer.from(`${rows.join("\r\n")}\r\n`) });
+    /** The next load is done by the API and its answer lost; the keys sent, for one to be sent twice. */
+    const loseAnswer = async (path: string): Promise<{ keys: (string | undefined)[]; stop: () => Promise<void> }> => {
+      const keys: (string | undefined)[] = [];
+      const call = (url: URL) => url.href === `${API_URL}${path}`;
+      await page.route(call, async (route) => {
+        if (route.request().method() !== "POST")
+          return route.fallback();
+        keys.push(route.request().headers()["idempotency-key"]);
+        if (keys.length > 1)
+          return route.continue();
+        await route.fetch();
+        await route.abort("connectionreset");
+      });
+      return { keys, stop: () => page.unroute(call) };
+    };
+    const ITEMS = "code,name,category,drug_code,base_unit,pack_size,unit_price";
+    const OPENING = "code,batch_number,expires_on,quantity,unit_cost";
+
+    await step("the administrator opens the sheets from Stock, where deliveries have come in already: the opening stock is not offered", async () => {
+      await authRoom(1);
+      await signInAs(page, seeded("admin"), SEED_PASSWORD);
+      await page.waitForURL("**/approvals");
+      sessions.set(seeded("admin"), await context.storageState());
+      admin = await elsewhereAs("admin");
+      facilityId = ((await (await admin.get(`${API_URL}/me/facilities`)).json()).facilities as { id: string; name: string }[]).find(one => one.name === "Sample Hospital")!.id;
+      const all = await itemsNow();
+      paracetamol = all.find(one => one.name.startsWith("Paracetamol 500"))!;
+      morphine = all.find(one => one.drug?.controlled && one.isActive)!;
+      await page.getByRole("link", { name: "Stock", exact: true }).click();
+      await page.getByRole("link", { name: "Load the sheets" }).click();
+      await page.waitForURL("**/stock/load");
+      await steps.getByText("Stock has already come in here").waitFor();
+      expect("the opening stock offered", await steps.getByRole("button", { name: "Load the opening stock" }).count(), 0);
+      await items.waitFor();
+    });
+
+    await step("pressed with no sheet, or with a workbook, it says so at the file", async () => {
+      await items.getByRole("button", { name: "Load the sheet", exact: true }).click();
+      await items.getByText("Choose the sheet first.").waitFor();
+      expect("the keyboard, at the file", await focused(items.locator("input[type=file]")), true);
+      await items.locator("input[type=file]").setInputFiles({ name: "items.xlsx", mimeType: "application/vnd.ms-excel", buffer: Buffer.from("PK") });
+      await items.getByText("This is not a CSV file.").waitFor();
+    });
+
+    await step("a sheet with rows to put right shows them first, with the drug list's codes, and is not loaded", async () => {
+      const loads: string[] = [];
+      const noted = (made: PageRequest) => {
+        if (made.method() === "POST" && made.url() === `${API_URL}/stock-items/import`)
+          loads.push(made.url());
+      };
+      page.on("request", noted);
+      await choose(items, "items.csv", [ITEMS, `${CODE},Flows gauze,consumable,,roll,12,2.50`, `${CODE}-B,Amoxicillin 250 mg,drug,,capsule,100,5`]);
+      await alert(page, "1 row to put right").waitFor();
+      const first = items.getByRole("row").nth(1);
+      await first.getByText("drug_code: needed for a drug").waitFor();
+      await first.getByText(/ is Amoxicillin/i).first().waitFor();
+      await items.getByRole("button", { name: "Load 2 rows into the item list" }).click();
+      await page.waitForTimeout(300);
+      expect("loads sent", loads.length, 0);
+      page.off("request", noted);
+    });
+
+    await step("while another sheet is read, the one before is no longer there to load", async () => {
+      await page.evaluate(() => {
+        const seen = globalThis as unknown as { letRead: () => void };
+        const read = Blob.prototype.arrayBuffer;
+        const held = new Promise<void>((resolve) => {
+          seen.letRead = resolve;
+        });
+        Blob.prototype.arrayBuffer = async function () {
+          await held;
+          return read.call(this);
+        };
+      });
+      await choose(items, "another.csv", [ITEMS, `${CODE},Flows gauze,consumable,,roll,12,2.50`]);
+      await page.waitForTimeout(300);
+      const before = await items.getByRole("row").count();
+      await page.evaluate(() => (globalThis as unknown as { letRead: () => void }).letRead());
+      await items.getByText("another.csv").waitFor();
+      expect("rows of the sheet before", before, 0);
+    });
+
+    await step("the same file, corrected and chosen again, is ready; the day its prices start is asked for, and it loads once through a lost answer", async () => {
+      await choose(items, "items.csv", [ITEMS, `${CODE},Flows gauze,consumable,,roll,12,2.50`, `${paracetamol.code},${paracetamol.name},drug,${paracetamol.drug!.code},${paracetamol.baseUnit},${paracetamol.packSize},`]);
+      await items.getByText("All 2 rows are ready to load").waitFor();
+      await items.getByRole("row").nth(1).getByText("KES 2.50").waitFor();
+      await items.getByRole("row").nth(2).getByText("On the list already").waitFor();
+      const press = items.getByRole("button", { name: "Load 2 rows into the item list" });
+      await press.click();
+      await items.getByText("Choose today, or a day after it.").waitFor();
+      const day = items.getByLabel("The day its prices start");
+      expect("the keyboard, at the day", await focused(day), true);
+      await day.fill(dayIn(7));
+      await items.getByText("All 2 rows are ready to load").waitFor();
+      const { keys, stop } = await loseAnswer("/stock-items/import");
+      await press.click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("the file and the day, held", [await items.locator("input[type=file]").isEnabled(), await day.isEnabled()], [false, false]);
+      await items.getByRole("button", { name: "Try again" }).click();
+      await items.getByText("The item list is loaded").waitFor();
+      await stop();
+      expect("sent twice under one key", [keys.length, new Set(keys).size, keys[0] !== undefined], [2, 1, true]);
+      await items.getByText("Its prices wait in Approvals").waitFor();
+      expect("the item, as loaded", [(await ourItem())?.name, (await ourItem())?.packSize], ["Flows gauze", 12]);
+      const changes = ((await read("/price-changes?status=pending")).changes as { effectiveFrom: string; lines: { code: string; unitPriceCents: number }[] }[]).filter(one => one.lines.some(line => line.code === CODE));
+      expect("one price asked for, from that day", changes.map(one => [one.effectiveFrom, one.lines.map(line => [line.code, line.unitPriceCents])]), [[dayIn(7), [[CODE, 250]]]]);
+    });
+
+    await step("a store with nothing in it is offered its opening stock first, checked row by row", async () => {
+      const made = await admin!.post(`${API_URL}/stores`, { headers: as(), data: { name: STORE, kind: "other" } });
+      expect("the store made", made.status(), 201);
+      const store = await made.json() as { id: string };
+      storeId = store.id;
+      // This browser is told that the made-up store is the only one here, as the pharmacy's has stock.
+      await page.route(url => url.href === `${API_URL}/stores`, async route => route.request().method() === "GET" ? route.fulfill({ response: await route.fetch(), json: { stores: [store] } }) : route.fallback());
+      await page.reload();
+      await opening.getByText(`Into ${STORE}`).waitFor();
+      await choose(opening, "opening.csv", [OPENING, `${paracetamol.code},FLOWS-1,${dayIn(400)},1000,0.45`, `${morphine.code},FLOWS-2,${dayIn(400)},20,150`, `${CODE}-NO,FLOWS-3,${dayIn(400)},5,1`]);
+      await alert(page, "1 row to put right").waitFor();
+      await opening.getByRole("row").nth(1).getByText("import the item list first").waitFor();
+      await opening.getByRole("row").filter({ hasText: morphine.code }).getByText("Controlled: opens its register").waitFor();
+      await opening.getByRole("row").filter({ hasText: "FLOWS-1" }).getByText("KES 450").waitFor();
+    });
+
+    await step("put right, it loads once through a lost answer, says what has expired, and is not offered again", async () => {
+      await choose(opening, "opening.csv", [OPENING, `${paracetamol.code},FLOWS-1,${dayIn(400)},1000,0.45`, `${paracetamol.code},FLOWS-2,${dayIn(30)},10,0.45`, `${paracetamol.code},FLOWS-3,${dayIn(-1)},4,0.50`]);
+      await opening.getByText("All 3 rows are ready to load").waitFor();
+      await opening.getByRole("row").filter({ hasText: "FLOWS-2" }).getByText("Expires in 30 days").waitFor();
+      await opening.getByRole("row").filter({ hasText: "FLOWS-3" }).getByText(/^Expired on .*: to write off$/).waitFor();
+      const { keys, stop } = await loseAnswer(`/stores/${storeId}/opening-stock`);
+      await opening.getByRole("button", { name: `Load 3 rows into ${STORE}` }).click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      await opening.getByRole("button", { name: "Try again" }).click();
+      await opening.getByText("The opening stock is loaded").waitFor();
+      await stop();
+      expect("sent twice under one key", [keys.length, new Set(keys).size, keys[0] !== undefined], [2, 1, true]);
+      await opening.getByText("1 batch has expired").waitFor();
+      const held = ((await read(`/stores/${storeId}/stock`)).items as Held[]).flatMap(one => one.batches).map(batch => [batch.batchNumber, batch.onHand]).sort();
+      expect("the shelf, loaded once", held, [["FLOWS-1", 1000], ["FLOWS-2", 10], ["FLOWS-3", 4]]);
+      await steps.getByText(/^3 batches, /).waitFor();
+      await page.reload();
+      await steps.getByText("Loaded", { exact: true }).waitFor();
+      expect("the opening stock offered", await steps.getByRole("button", { name: "Load the opening stock" }).count(), 0);
+      await items.waitFor();
+    });
+
+    await step("the storekeeper is not offered the sheets, nor given them at their address", async () => {
+      const { context: desk } = await freshContext(browser);
+      try {
+        const theirs = await desk.newPage();
+        await authRoom(1);
+        await signInAs(theirs, seeded("stores"), SEED_PASSWORD);
+        await theirs.waitForURL("**/stock");
+        sessions.set(seeded("stores"), await desk.storageState());
+        await theirs.getByLabel("Find an item").waitFor();
+        expect("the sheets offered", await theirs.getByRole("link", { name: "Load the sheets" }).count(), 0);
+        await theirs.goto(`${APP_URL}/stock/load`);
+        await theirs.getByRole("heading", { name: "The administrator loads the sheets" }).waitFor();
+        expect("a file asked for", await theirs.locator("input[type=file]").count(), 0);
+      }
+      finally {
+        await desk.close();
+      }
+    });
+
+    await step("the price asked for is withdrawn, the made-up store emptied and retired, and the made-up item retired", async () => {
+      if (admin && facilityId !== "") {
+        // One stopped part way left its own too.
+        const prices = ((await read("/price-changes?status=pending")).changes as { id: string; lines: { code: string }[] }[]).filter(one => one.lines.some(line => line.code.startsWith("FLOWS-")));
+        for (const { id } of prices)
+          expect("withdrawing the price", (await admin.post(`${API_URL}/price-changes/${id}/withdraw`, { headers: as() })).status(), 200);
+        const stores = ((await read("/stores")).stores as { id: string; name: string; isActive: boolean }[]).filter(one => one.isActive && one.name.startsWith("Flows store "));
+        for (const { id } of stores) {
+          const lines = ((await read(`/stores/${id}/stock`)).items as Held[]).flatMap(one => one.batches).filter(batch => batch.onHand > 0).map(batch => ({ batchId: batch.batchId, quantity: -batch.onHand }));
+          if (lines.length > 0) {
+            keeper ??= await elsewhereAs("stores");
+            const asked = await keeper.post(`${API_URL}/stock-adjustments`, { headers: as(), data: { storeId: id, kind: "other", reason: `Flows: ${RUN} emptied`, lines } });
+            expect("emptying the store", asked.status(), 201);
+            finance ??= await elsewhereAs("finance");
+            expect("finance: approve", (await finance.post(`${API_URL}/stock-adjustments/${((await asked.json()) as { id: string }).id}/approve`, { headers: as() })).status(), 200);
+          }
+          expect("retiring the store", (await admin.patch(`${API_URL}/stores/${id}`, { headers: as(), data: { isActive: false } })).status(), 200);
+        }
+        for (const made of (await itemsNow()).filter(one => one.isActive && one.code.startsWith("FLOWS-")))
+          expect("retiring the item", (await admin.patch(`${API_URL}/stock-items/${made.id}`, { headers: as(), data: { isActive: false } })).status(), 200);
+      }
+      await finance?.dispose();
+      await keeper?.dispose();
+      await admin?.dispose();
+      await context.close();
+    }, { always: true });
+  },
+};
+
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, leftFlow];
 
 // ---------------------------------------------------------------------------
 // The run

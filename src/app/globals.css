@@ -195,3 +195,29 @@
     outline-offset: 2px;
   }
 }
+
+/*
+ * A sheet made to be printed (`.print-sheet`, put at the end of the body):
+ * hidden on the screen, and all that is on the paper. Its pages are
+ * numbered, as the paper register's are.
+ */
+.print-sheet {
+  display: none;
+}
+@media print {
+  body:has(> .print-sheet) > :not(.print-sheet) {
+    display: none;
+  }
+  .print-sheet {
+    display: block;
+    page: register;
+  }
+  @page register {
+    size: A4 landscape;
+    margin: 12mm 12mm 16mm;
+    @bottom-right {
+      content: "Page " counter(page) " of " counter(pages);
+      font: 9pt sans-serif;
+    }
+  }
+}

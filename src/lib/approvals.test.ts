@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { type Approval, decidedList, offeredFilters, sentNote, sentWhy, typeFilters, waitingQueue } from "./approvals";
+import { type Approval, decidedList, offeredFilters, sentNote, sentWhy, stockWay, typeFilters, waitingQueue } from "./approvals";
 
 function approval(over: Partial<Approval>): Approval {
   return {
@@ -32,7 +32,7 @@ describe("the filters", () => {
       { type: "refund", waiting: 0 },
       { type: "waiver", waiting: 3 },
       { type: "stock_adjustment", waiting: 4 },
-    ])).toEqual([{ type: "waiver", waiting: 3 }, { type: "refund", waiting: 0 }, { type: "break_glass", waiting: 2 }]);
+    ])).toEqual([{ type: "waiver", waiting: 3 }, { type: "refund", waiting: 0 }, { type: "price_change", waiting: 1 }, { type: "stock_adjustment", waiting: 4 }, { type: "break_glass", waiting: 2 }]);
   });
 
   it("are offered for a type with something waiting, and for the one chosen once nothing of it waits", () => {
@@ -51,13 +51,13 @@ describe("what waits", () => {
     expect(waitingQueue([later, locked, opened, earlier], new Set(["locked"]), null).map(a => a.id)).toEqual(["locked", "earlier", "opened", "later"]);
   });
 
-  it("leaves out prices and stock, which other screens decide, and keeps to the filter chosen", () => {
+  it("holds money, prices and stock alike, and keeps to the filter chosen", () => {
     const waiver = approval({ id: "waiver" });
     const prices = approval({ id: "prices", type: "price_change", patient: null });
     const stock = approval({ id: "stock", type: "stock_adjustment", patient: null });
     const refund = approval({ id: "refund", type: "refund" });
-    expect(waitingQueue([waiver, prices, stock, refund], new Set(), null).map(a => a.id)).toEqual(["waiver", "refund"]);
-    expect(waitingQueue([waiver, prices, stock, refund], new Set(), "refund").map(a => a.id)).toEqual(["refund"]);
+    expect(waitingQueue([waiver, prices, stock, refund], new Set(), null).map(a => a.id)).toEqual(["waiver", "prices", "stock", "refund"]);
+    expect(waitingQueue([waiver, prices, stock, refund], new Set(), "stock_adjustment").map(a => a.id)).toEqual(["stock"]);
   });
 
   it("does not put first a locked id that is not a record opened", () => {
@@ -72,8 +72,14 @@ describe("what was decided", () => {
     const refund = approval({ id: "refund", type: "refund", status: "approved" });
     const prices = approval({ id: "prices", type: "price_change", status: "approved" });
     const waiver = approval({ id: "waiver", status: "rejected" });
-    expect(decidedList([refund, prices, waiver], null).map(a => a.id)).toEqual(["refund", "waiver"]);
+    expect(decidedList([refund, prices, waiver], null).map(a => a.id)).toEqual(["refund", "prices", "waiver"]);
     expect(decidedList([refund, prices, waiver], "waiver").map(a => a.id)).toEqual(["waiver"]);
+  });
+});
+
+describe("a stock change", () => {
+  it("goes the way its value does: off the shelf, back onto it, or neither", () => {
+    expect([-145_000, 2_000, 0, null].map(amountCents => stockWay({ amountCents }))).toEqual(["off", "on", "even", "even"]);
   });
 });
 

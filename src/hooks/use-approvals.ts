@@ -2,7 +2,8 @@
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
-import type { Approval } from "@/lib/approvals";
+import type { Approval, PriceChange } from "@/lib/approvals";
+import type { StockAdjustment } from "@/lib/counts";
 
 import { api } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/refusal";
@@ -54,5 +55,52 @@ export function useOpenings(enabled: boolean) {
     queryKey: unreviewedKey,
     queryFn: async () => unwrap(api.GET("/break-glass", { params: { query: { unreviewed: "true" } } })),
     enabled,
+  });
+}
+
+/** How many stock adjustments the API gives at a time. */
+const ADJUSTMENTS_PAGE = 50;
+
+/**
+ * The batches a stock request moves, found in the list the API gives
+ * (`GET /stock-adjustments`), read page by page as far as the request. What
+ * was asked for never changes, so it is read once. `id` is null for a
+ * request of another type.
+ */
+export function useStockRequest(id: string | null) {
+  return useQuery({
+    queryKey: ["stock-request", id],
+    queryFn: async (): Promise<StockAdjustment> => {
+      for (let offset = 0; ; offset += ADJUSTMENTS_PAGE) {
+        const { adjustments } = await unwrap(api.GET("/stock-adjustments", { params: { query: { offset } } }));
+        const found = adjustments.find(one => one.id === id);
+        if (found)
+          return found;
+        if (adjustments.length < ADJUSTMENTS_PAGE)
+          throw new Error("The stock request is not listed.");
+      }
+    },
+    enabled: id !== null,
+    staleTime: Infinity,
+  });
+}
+
+/**
+ * The new prices a request asks for (`GET /price-changes`), read once, as a
+ * stock request is. The API gives the latest 100, so one still waiting behind
+ * 100 newer is looked for among those waiting.
+ */
+export function usePriceRequest(id: string | null) {
+  return useQuery({
+    queryKey: ["price-request", id],
+    queryFn: async (): Promise<PriceChange> => {
+      const among = async (status?: "pending") => (await unwrap(api.GET("/price-changes", { params: { query: { status } } }))).changes.find(one => one.id === id);
+      const found = await among() ?? await among("pending");
+      if (!found)
+        throw new Error("The price change is not listed.");
+      return found;
+    },
+    enabled: id !== null,
+    staleTime: Infinity,
   });
 }

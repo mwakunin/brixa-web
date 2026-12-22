@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { centsFromShillings, formatKes } from "./money";
+import { centsFromAmount, centsFromShillings, formatKes } from "./money";
 
 describe("printing money", () => {
   it("prints whole shillings without cents, grouped in thousands", () => {
@@ -43,5 +43,21 @@ describe("an amount typed in shillings", () => {
     // The field has no length limit, so a number is refused whole, never cut to one that is taken.
     expect(centsFromShillings("9".repeat(400))).toBeNull();
     expect(centsFromShillings("        100000")).toBe(10_000_000);
+  });
+});
+
+describe("an amount copied from a paper", () => {
+  it("reads whole shillings, grouped or not, and up to two decimals", () => {
+    expect(centsFromAmount("48,200")).toBe(4_820_000);
+    expect(centsFromAmount("48,200.00")).toBe(4_820_000);
+    expect(centsFromAmount(" 1250.5 ")).toBe(125_050);
+    expect(centsFromAmount("0.75")).toBe(75);
+    expect(centsFromAmount("0")).toBe(0);
+  });
+
+  it("reads nothing else, nor more than the API takes", () => {
+    for (const typed of ["", "12.345", "-5", "1,20", "KES 5", "5.", ".5", "20,000,000.01"])
+      expect(centsFromAmount(typed), typed).toBeNull();
+    expect(centsFromAmount("20,000,000")).toBe(2_000_000_000);
   });
 });

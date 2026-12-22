@@ -32,3 +32,16 @@ export function centsFromShillings(typed: string): number | null {
   const cents = Number(text.replace(/[, ]/g, "")) * 100;
   return cents <= MOST_CENTS ? cents : null;
 }
+
+/**
+ * An amount copied from a paper, such as a delivery note's line, as cents:
+ * whole shillings as `centsFromShillings` reads them, or with up to two
+ * decimals ("48,200.00", "1250.5"). Nothing for anything else.
+ */
+export function centsFromAmount(typed: string): number | null {
+  const match = /^(\d+|\d{1,3}(?:[, ]\d{3})+)(?:\.(\d{1,2}))?$/.exec(typed.trim());
+  if (!match)
+    return null;
+  const cents = Number(match[1].replace(/[, ]/g, "")) * 100 + Number((match[2] ?? "").padEnd(2, "0"));
+  return cents <= MOST_CENTS ? cents : null;
+}

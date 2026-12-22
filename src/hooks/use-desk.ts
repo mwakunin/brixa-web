@@ -74,6 +74,8 @@ export function useOpenVisits() {
   });
 }
 
+export const priceListKey = ["billable-items"] as const;
+
 /** The lab's tests (`GET /lab-tests`), and the item catalogue with today's cash prices (`GET /billable-items`). */
 export function useLabTests() {
   return useQuery({
@@ -85,7 +87,7 @@ export function useLabTests() {
 
 export function usePriceList() {
   return useQuery({
-    queryKey: ["billable-items"],
+    queryKey: priceListKey,
     queryFn: async () => (await unwrap(api.GET("/billable-items"))).items,
     staleTime: 5 * 60_000,
   });

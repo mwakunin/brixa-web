@@ -8,31 +8,52 @@ import type { Approval, Deciding, Rejection, ShownType } from "@/lib/approvals";
 
 import { Foot, HowItWorks, showFirstProblem, Work } from "@/components/desk-panel";
 import { ReasonChoice } from "@/components/reason-choice";
+import { StockLines } from "@/components/stock-lines";
 import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { approvalsKey, unreviewedKey } from "@/hooks/use-approvals";
+import { approvalsKey, unreviewedKey, usePriceRequest, useStockRequest } from "@/hooks/use-approvals";
 import { useBusinessDate } from "@/hooks/use-business-date";
 import { dueKey } from "@/hooks/use-cashier";
+import { priceListKey } from "@/hooks/use-desk";
 import { toPayKey } from "@/hooks/use-payments";
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
+import { storesKey } from "@/hooks/use-stores";
 import { adjustmentsKey } from "@/hooks/use-waivers";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
-import { sentNote, sentWhy } from "@/lib/approvals";
-import { printedSince } from "@/lib/dates";
+import { sentNote, sentWhy, stockWay } from "@/lib/approvals";
+import { printedDateThisYear, printedSince } from "@/lib/dates";
 import { formatKes } from "@/lib/money";
 import { codedReason, type ReasonPick, reasonProblem } from "@/lib/reasons";
 import { en } from "@/strings/en";
+
+import { PriceLines } from "./price-lines";
 
 const words = en.approvals;
 
 const REJECTIONS: readonly Rejection[] = ["not_justified", "wrong_amount_or_item", "talk_first", "other"];
 
-/** Who a request is for, as Approvals names it: the patient, or the payer's bill it is on. */
+/** Who or what a request is for, as Approvals names it: the patient, the payer's bill it is on, the price list or the store. */
 export function requestFor(approval: Approval): string {
+  if (approval.type === "price_change")
+    return words.priceList(approval.reference ?? "");
+  if (approval.type === "stock_adjustment")
+    return approval.reference ?? "";
   return approval.patient?.name ?? words.payerBill;
+}
+
+/** What kind of request it is: a stock change, by which way it goes. */
+export function requestName(approval: Approval): string {
+  return approval.type === "stock_adjustment" ? words.stockNames[stockWay(approval)] : words.types[approval.type as ShownType];
+}
+
+/** How much a request is worth, or null: a stock change without its sign, which its name says. */
+export function requestAmount(approval: Approval): string | null {
+  if (approval.amountCents === null)
+    return null;
+  return formatKes(approval.type === "stock_adjustment" ? Math.abs(approval.amountCents) : approval.amountCents);
 }
 
 /** What a decision came to, whatever the type's own answer. */
@@ -64,6 +85,12 @@ async function sendDecision(type: ShownType, id: string, body: Deciding, key: st
     case "payment_reversal":
       await unwrap(approve ? api.POST("/payment-reversals/{id}/approve", request) : api.POST("/payment-reversals/{id}/reject", { ...request, body: why! }));
       break;
+    case "price_change":
+      await unwrap(approve ? api.POST("/price-changes/{id}/approve", request) : api.POST("/price-changes/{id}/reject", { ...request, body: why! }));
+      break;
+    case "stock_adjustment":
+      await unwrap(approve ? api.POST("/stock-adjustments/{id}/approve", request) : api.POST("/stock-adjustments/{id}/reject", { ...request, body: why! }));
+      break;
   }
   return approve ? "approved" : "rejected";
 }
@@ -72,7 +99,8 @@ async function sendDecision(type: ShownType, id: string, body: Deciding, key: st
  * One request: what it is, for whom, how much, on what, who asked and why,
  * and the decision. Deciding is repeat-safe: with no answer, the decision is
  * held and the only way on is Try again. A rejection says why, in one press;
- * a private record opened is reviewed, with a note if wanted. The API
+ * a private record opened is reviewed, with a note if wanted. New prices
+ * and stock are approved once what they change has been read. The API
  * refuses a request decided by whoever asked, or a payment's reversal by
  * whoever took it (rule 24), in its own words. A request decided already
  * shows who decided it, when, and why a rejection.
@@ -125,6 +153,9 @@ export function ApprovalPanel({ id, approval, listsRead, readProblem, locked, pe
   const [pointed, setPointed] = useState(0);
   const shownType = (approval ?? known)?.type as ShownType | undefined;
 
+  const stock = useStockRequest(shownType === "stock_adjustment" ? id : null);
+  const prices = usePriceRequest(shownType === "price_change" ? id : null);
+
   const decide = useRepeatSafe<Deciding, Decided>(action, async ({ key, body }, signal) => {
     try {
       return await sendDecision(shownType!, id, body, key, signal);
@@ -137,6 +168,11 @@ export function ApprovalPanel({ id, approval, listsRead, readProblem, locked, pe
       void queryClient.invalidateQueries({ queryKey: adjustmentsKey });
       void queryClient.invalidateQueries({ queryKey: toPayKey });
       void queryClient.invalidateQueries({ queryKey: unreviewedKey });
+      // Approved stock changes the shelf, and approved prices the price list.
+      if (shownType === "stock_adjustment")
+        void queryClient.invalidateQueries({ queryKey: storesKey });
+      if (shownType === "price_change")
+        void queryClient.invalidateQueries({ queryKey: priceListKey });
     }
   });
   const { state } = decide;
@@ -180,7 +216,10 @@ export function ApprovalPanel({ id, approval, listsRead, readProblem, locked, pe
 
   const type = shown.type as ShownType;
   const isReview = type === "break_glass";
-  const typeName = isReview && locked ? words.lockedOpened : words.types[type];
+  const typeName = isReview && locked ? words.lockedOpened : requestName(shown);
+  // What a request for new prices or a stock change asks, read apart: nobody approves what they cannot see.
+  const changes = type === "stock_adjustment" ? stock : type === "price_change" ? prices : null;
+  const unread = changes !== null && !changes.data;
   const asker = shown.requestedByName ?? "";
   const result = state.kind === "done" ? state.result : null;
   const pending = shown.status === "pending" && !result;
@@ -217,7 +256,7 @@ export function ApprovalPanel({ id, approval, listsRead, readProblem, locked, pe
       <div className="flex flex-none flex-col gap-1 border-b border-secondary px-4 py-3 md:px-6 md:py-3.5">
         {back}
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-          <h1 className="text-name font-bold">{words.titleOf(typeName, shown.amountCents === null ? null : formatKes(shown.amountCents))}</h1>
+          <h1 className="text-name font-bold">{(type === "stock_adjustment" ? words.stockTitle : words.titleOf)(typeName, requestAmount(shown))}</h1>
           <span className="text-lg text-secondary-foreground">{[requestFor(shown), shown.patient?.opNumber].filter(Boolean).join(" · ")}</span>
         </div>
       </div>
@@ -226,7 +265,7 @@ export function ApprovalPanel({ id, approval, listsRead, readProblem, locked, pe
         {readProblem && <div className="flex flex-col md:hidden">{readProblem}</div>}
         {result && (
           <Alert variant="done">
-            <AlertTitle>{result === "reviewed" ? words.reviewedDone : result === "rejected" ? words.rejectedDone(words.types[type]) : words.approvedDone(words.types[type])}</AlertTitle>
+            <AlertTitle>{result === "reviewed" ? words.reviewedDone : result === "rejected" ? words.rejectedDone(typeName) : words.approvedDone(typeName)}</AlertTitle>
             <AlertDescription>{result === "rejected" ? words.rejectedHelp(asker) : words.doneHelp[type]}</AlertDescription>
           </Alert>
         )}
@@ -239,7 +278,9 @@ export function ApprovalPanel({ id, approval, listsRead, readProblem, locked, pe
         <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
           <Fact label={isReview ? words.openedBy : words.askedBy}>{words.askedAt(asker, printedSince(new Date(shown.requestedAt), today))}</Fact>
           <Fact label={words.why}>{shown.reason}</Fact>
-          {shown.reference && <Fact label={onWhat}>{shown.reference}</Fact>}
+          {shown.reference && changes === null && <Fact label={onWhat}>{shown.reference}</Fact>}
+          {prices.data && <Fact label={words.prices.from}>{printedDateThisYear(prices.data.effectiveFrom, today)}</Fact>}
+          {stock.data?.witnessName && <Fact label={en.writeOffs.witnessLabel}>{stock.data.witnessName}</Fact>}
           {isReview && person && <Fact label={words.byPerson}>{words.byPersonLine(person.unreviewed, person.locked)}</Fact>}
           {!pending && shown.status !== "pending" && (
             <Fact label={words.decision}>
@@ -250,6 +291,22 @@ export function ApprovalPanel({ id, approval, listsRead, readProblem, locked, pe
             <Fact label={words.rejectedWhy}>{[words.rejections[shown.rejectionReason], shown.rejectionNote].filter(Boolean).join(": ")}</Fact>
           )}
         </dl>
+        {pending && prices.data && prices.data.effectiveFrom < today && (
+          <Alert variant="caution">
+            <AlertTitle>{words.prices.dayPassed}</AlertTitle>
+            <AlertDescription>{words.prices.dayPassedHelp}</AlertDescription>
+          </Alert>
+        )}
+        {stock.data && <StockLines lines={stock.data.lines} />}
+        {prices.data && <PriceLines lines={prices.data.lines} waits={pending} />}
+        {unread && (changes.isError
+          ? (
+              <Alert variant="problem">
+                <AlertDescription>{[words.changesFailed(failureText(changes.error)), pending ? words.approveOnceRead : ""].filter(Boolean).join(" ")}</AlertDescription>
+                <Button variant="link" className="self-start" onClick={() => void changes.refetch()}>{en.errors.tryAgain}</Button>
+              </Alert>
+            )
+          : <p role="status" className="text-muted-foreground">{words.changesReading}</p>)}
         {(pending || waiting) && (isReview
           ? (
               <TextField
@@ -296,7 +353,7 @@ export function ApprovalPanel({ id, approval, listsRead, readProblem, locked, pe
           ? (
               <>
                 <div className="flex flex-wrap gap-3">
-                  <Button ref={main} disabled={state.kind === "sending"} onClick={approve} className="flex-[999_1_280px]">
+                  <Button ref={main} disabled={state.kind === "sending" || (unread && !waiting)} onClick={approve} className="flex-[999_1_280px]">
                     {state.kind === "sending" ? words.deciding : state.kind === "no_answer" ? words.tryAgain : isReview ? words.review : words.approve[type as Exclude<ShownType, "break_glass">]}
                   </Button>
                   {/* While the decision waits for its answer, the only way on is Try again. */}
@@ -306,7 +363,7 @@ export function ApprovalPanel({ id, approval, listsRead, readProblem, locked, pe
                     </Button>
                   )}
                 </div>
-                <p className="text-sm text-muted-foreground">{`${after} ${words.notYours}`}</p>
+                <p className="text-sm text-muted-foreground">{`${after} ${type === "stock_adjustment" ? words.notYoursStock : words.notYours}`}</p>
               </>
             )
           : next && <Button ref={main} onClick={() => onChoose(next.id)}>{words.next(requestFor(next))}</Button>}
