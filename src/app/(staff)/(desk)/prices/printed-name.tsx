@@ -12,7 +12,7 @@ import { priceListKey } from "@/hooks/use-desk";
 import { useOnceDone, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER, putAnswer, waitingIn } from "@/lib/api/repeat-safe";
+import { IDEMPOTENCY_HEADER, putAnswer, sentIn, waitingIn } from "@/lib/api/repeat-safe";
 import { printedTaken } from "@/lib/prices";
 import { en } from "@/strings/en";
 
@@ -34,8 +34,9 @@ export function PrintedName({ item, held: pricesHeld }: { item: PricedItem; held
   });
   const { state } = name;
   const waiting = waitingIn(state);
-  const [open, setOpen] = useState(waiting !== null);
-  const [typed, setTyped] = useState(waiting?.body.typed ?? item.printedName ?? "");
+  // As sent, while it waits or after a refusal not shown yet: the editor shows it again.
+  const [open, setOpen] = useState(() => sentIn(state) !== null);
+  const [typed, setTyped] = useState(() => sentIn(state)?.body.typed ?? item.printedName ?? "");
   const [problem, setProblem] = useState(false);
   const held = pricesHeld || waiting !== null;
 

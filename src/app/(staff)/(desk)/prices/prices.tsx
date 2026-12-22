@@ -15,7 +15,7 @@ import { useBusinessDate } from "@/hooks/use-business-date";
 import { usePriceList } from "@/hooks/use-desk";
 import { useKeptDraft } from "@/hooks/use-kept-draft";
 import { usePriceChanges } from "@/hooks/use-prices";
-import { sentBody } from "@/hooks/use-repeat-safe";
+import { sentBody, useAwaitedAmong } from "@/hooks/use-repeat-safe";
 import { failureText } from "@/lib/api/refusal";
 import { printedSince } from "@/lib/dates";
 import { formatKes } from "@/lib/money";
@@ -27,6 +27,8 @@ import { ASK_PRICES, type AskingPrices, PriceForm } from "./price-form";
 import { PriceRequest } from "./price-request";
 
 const words = en.prices;
+
+const ASKING = [ASK_PRICES];
 
 /** What the desk has on the right: new prices, or a request opened, as it was read or as its asking answered. */
 type Chosen = { kind: "new" } | { kind: "request"; request: PriceChange };
@@ -50,6 +52,9 @@ export function PricesDesk() {
   const [find, setFind] = useState("");
   // As sent, while it waits for its answer or after it was refused, for the form to show again.
   const { draft, change, clear } = useKeptDraft<PricesDraft>(ASK_PRICES, () => sentBody<AskingPrices>(ASK_PRICES)?.draft ?? emptyPrices(today));
+  // While the new prices wait for their answer, they are shown as sent: nothing is put into them.
+  // Watched as a list does, so their Done is not kept for the form opened again.
+  const asking = useAwaitedAmong(ASKING).length > 0;
 
   if (!keeps) {
     return (
@@ -89,7 +94,7 @@ export function PricesDesk() {
               ? <p className="text-secondary-foreground">{words.noneFound}</p>
               : (
                   <ul aria-label={words.priceList} className="flex flex-col gap-2">
-                    {found.shown.map(item => <ItemRow key={item.id} item={item} chosen={inForm.has(item.id)} onChoose={() => choose(item)} />)}
+                    {found.shown.map(item => <ItemRow key={item.id} item={item} chosen={inForm.has(item.id)} held={asking} onChoose={() => choose(item)} />)}
                   </ul>
                 )}
             {found.total > found.shown.length && <p className="text-sm text-muted-foreground">{words.more(found.total - found.shown.length)}</p>}
@@ -118,6 +123,7 @@ export function PricesDesk() {
               key={opened.id}
               request={opened}
               today={today}
+              held={asking}
               onAgain={() => {
                 change(known => askedAgain(known, opened));
                 setChosen({ kind: "new" });
@@ -187,15 +193,16 @@ function Requests({ waiting, decided, openedId, onOpen }: { waiting: PriceChange
 }
 
 /** An item of the price list, with today's price: pressed, it goes into the new prices, or comes out. */
-function ItemRow({ item, chosen, onChoose }: { item: PricedItem; chosen: boolean; onChoose: () => void }) {
+function ItemRow({ item, chosen, held, onChoose }: { item: PricedItem; chosen: boolean; held: boolean; onChoose: () => void }) {
   return (
     <li>
       <button
         type="button"
         aria-pressed={chosen}
+        disabled={held}
         onClick={onChoose}
         className={cn(
-          "flex min-h-[60px] w-full items-center justify-between gap-3 rounded-lg px-3.5 py-2.5 text-left",
+          "flex min-h-[60px] w-full items-center justify-between gap-3 rounded-lg px-3.5 py-2.5 text-left disabled:cursor-not-allowed disabled:opacity-60",
           chosen ? "border-2 border-selected bg-selected-tint" : "border border-border hover:bg-muted",
         )}
       >

@@ -106,6 +106,18 @@ describe("the actions a tab keeps", () => {
     expect(store.get("start:p-1")).toEqual({ kind: "ready" });
   });
 
+  it("forget one that has ended once its screen is left, though a list still watches it, so a screen shown again starts afresh", () => {
+    const store = new ActionStore();
+    const stopListing = store.watch("add-item", () => {}, { shows: false });
+    const leave = store.watch("add-item", () => {});
+    store.set("add-item", { kind: "done", result: { id: "i-1" } });
+
+    leave();
+
+    expect(store.get("add-item")).toEqual({ kind: "ready" });
+    stopListing();
+  });
+
   it("keep an answer that comes after the screen was left until a screen has shown it, then forget it", () => {
     const store = new ActionStore();
     store.set("tests:p-1", { kind: "sending", action: sent });

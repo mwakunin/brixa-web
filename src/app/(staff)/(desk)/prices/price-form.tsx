@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { WriteProblem } from "@/components/write-problem";
 import { useBusinessDate } from "@/hooks/use-business-date";
 import { priceChangesKey } from "@/hooks/use-prices";
-import { useRepeatSafe } from "@/hooks/use-repeat-safe";
+import { useAwaitedAmong, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, putAnswer, waitingIn } from "@/lib/api/repeat-safe";
@@ -22,10 +22,12 @@ import { askedPrices, fromDay, pricesChecked, REASON_NOTE_MAX, REASONS } from "@
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
-import { NewItemForm } from "./new-item-form";
+import { ADD_ITEM, NewItemForm } from "./new-item-form";
 import { PrintedName } from "./printed-name";
 
 const words = en.prices;
+
+const ADDING = [ADD_ITEM];
 
 /** The one request for new prices a tab asks for at a time. */
 export const ASK_PRICES = "ask-prices";
@@ -71,6 +73,9 @@ export function PriceForm({ draft, setDraft, items, changes, onAsked, onStartAga
   const { state } = ask;
   const waiting = waitingIn(state);
   const held = waiting !== null;
+  // An item being added goes into the new prices once it is: they are not sent before. Watched as a
+  // list does, so the item's Done is not kept for a form opened again.
+  const adding = useAwaitedAmong(ADDING).length > 0;
   const shown = waiting?.body.draft ?? draft;
   const asked = changes ? askedPrices(changes, today) : new Map<string, AskedPrice[]>();
   const byId = new Map((items ?? []).map(item => [item.id, item]));
@@ -188,10 +193,11 @@ export function PriceForm({ draft, setDraft, items, changes, onAsked, onStartAga
       <Foot>
         <WriteProblem state={state} say={failureText} />
         <div className="flex flex-wrap gap-3">
-          <Button className="flex-[1_1_300px]" disabled={state.kind === "sending"} onClick={press}>
+          <Button className="flex-[1_1_300px]" disabled={state.kind === "sending" || adding} onClick={press}>
             {state.kind === "sending" ? words.asking : state.kind === "no_answer" ? words.tryAgain : words.ask(count)}
           </Button>
-          {!held && (
+          {/* An item being added is not dropped unanswered: it waits for its Try again. */}
+          {!held && !adding && (
             <Button
               variant="second"
               className="flex-[0_1_260px]"

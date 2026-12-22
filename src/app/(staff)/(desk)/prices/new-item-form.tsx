@@ -20,7 +20,7 @@ import { en } from "@/strings/en";
 const words = en.prices.newItem;
 
 /** The one item a tab adds at a time. */
-const ADD_ITEM = "add-billable-item";
+export const ADD_ITEM = "add-billable-item";
 
 interface Adding { draft: NewItemDraft; body: NewItemBody }
 

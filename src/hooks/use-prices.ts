@@ -33,7 +33,8 @@ export function usePriceChanges(enabled = true) {
 /**
  * The records marked as the same person as another, oldest first, a page
  * at a time, each read only when asked for: every read is audited, so none
- * is made again by itself, only once a mark is undone.
+ * is made again by itself, only when the page is opened and once a mark is
+ * undone.
  */
 export function useSamePersonMarks(enabled: boolean) {
   return useInfiniteQuery({
@@ -43,6 +44,7 @@ export function useSamePersonMarks(enabled: boolean) {
     getNextPageParam: (last, pages) => (last.length === MARKS_PAGE ? pages.length * MARKS_PAGE : undefined),
     enabled,
     staleTime: Infinity,
+    refetchOnMount: "always",
     refetchOnWindowFocus: false,
   });
 }

@@ -27,7 +27,7 @@ const words = en.prices;
  * and what is left to do: withdraw it while it waits, if it is yours, or ask
  * for its prices again once it was rejected or withdrawn.
  */
-export function PriceRequest({ request, today, onAgain }: { request: PriceChange; today: string; onAgain: () => void }) {
+export function PriceRequest({ request, today, held, onAgain }: { request: PriceChange; today: string; held: boolean; onAgain: () => void }) {
   const { facility } = useWorking();
   const head = useRef<HTMLHeadingElement>(null);
   useEffect(() => head.current?.focus(), []);
@@ -67,7 +67,7 @@ export function PriceRequest({ request, today, onAgain }: { request: PriceChange
       {(request.status === "rejected" || request.status === "withdrawn") && (
         <Foot>
           <div className="flex flex-wrap gap-3">
-            <Button variant="second" className="flex-[0_1_340px]" onClick={onAgain}>{words.askAgain}</Button>
+            <Button variant="second" className="flex-[0_1_340px]" disabled={held} onClick={onAgain}>{words.askAgain}</Button>
           </div>
           <p className="text-sm text-muted-foreground">{words.askAgainHelp}</p>
         </Foot>

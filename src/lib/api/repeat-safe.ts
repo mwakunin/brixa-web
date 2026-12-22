@@ -224,9 +224,11 @@ export class ActionStore {
     this.watchers.set(name, watching);
     return () => {
       watching.delete(watcher);
-      if (watching.size > 0)
+      // A list still watching keeps only what no screen has shown, or what still waits.
+      if ([...watching].some(one => one.shows))
         return;
-      this.watchers.delete(name);
+      if (watching.size === 0)
+        this.watchers.delete(name);
       const left = this.states.get(name);
       if (left && left.seen && waitingIn(left.state) === null)
         this.states.delete(name);

@@ -9727,7 +9727,7 @@ const pricesFlow: Flow = {
     interface Change { id: string; status: string; reason: string; effectiveFrom: string; rejectionReason: string | null; lines: { billableItemId: string; unitPriceCents: number }[] }
     interface Item { id: string; name: string; code: string; category: string; isActive: boolean; cashPriceCents: number | null; printedName: string | null }
     const NOTE = `Flows ${RUN}`;
-    const CODE = `FLOWS-${RUN.toUpperCase()}`;
+    const CODE = `FLOWS-P-${RUN.toUpperCase()}`;
     const ITEM = `Flows dressing ${RUN}`;
     const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
     const read = async (path: string) => {
