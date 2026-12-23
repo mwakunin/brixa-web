@@ -17,7 +17,7 @@ import { NO_REASON, reasonLine, reasonProblem } from "@/lib/reasons";
 import { asTyped } from "@/lib/typed-number";
 import { en } from "@/strings/en";
 
-/** An item of the catalogue, with today's cash price (`GET /billable-items`). */
+/** An item of the catalogue, with today's cash price and the next one approved (`GET /billable-items`). */
 export type PricedItem = paths["/billable-items"]["get"]["responses"][200]["content"]["application/json"]["items"][number];
 export type ItemKind = PricedItem["category"];
 export type { PriceChange };
@@ -186,27 +186,26 @@ export function newItemChecked(draft: NewItemDraft): { problems: NewItemProblems
   return { body: { name: name!, code, category: draft.kind!, ...(printed ? { printedName: printed } : {}) } };
 }
 
-/** A price asked for an item already: waiting for approval, or approved from a day still to come. */
+/** A price asked for an item already, waiting for approval. */
 export interface AskedPrice {
   changeId: string;
-  status: "pending" | "approved";
   cents: number;
   from: string;
 }
 
 /**
- * The prices asked for each item that today's price does not show yet: those
- * waiting, and those approved from a later day. Read from the requests the
- * API lists (its latest 100), soonest first.
+ * The prices waiting for approval for each item, read from the requests the
+ * API lists (its latest 100), soonest first. One approved from a later day
+ * comes with the item itself (`nextCashPriceCents`).
  */
-export function askedPrices(changes: readonly PriceChange[], today: string): Map<string, AskedPrice[]> {
+export function askedPrices(changes: readonly PriceChange[]): Map<string, AskedPrice[]> {
   const asked = new Map<string, AskedPrice[]>();
   for (const change of changes) {
-    if (change.status !== "pending" && !(change.status === "approved" && change.effectiveFrom > today))
+    if (change.status !== "pending")
       continue;
     for (const line of change.lines) {
       const known = asked.get(line.billableItemId) ?? [];
-      known.push({ changeId: change.id, status: change.status, cents: line.unitPriceCents, from: change.effectiveFrom });
+      known.push({ changeId: change.id, cents: line.unitPriceCents, from: change.effectiveFrom });
       asked.set(line.billableItemId, known);
     }
   }

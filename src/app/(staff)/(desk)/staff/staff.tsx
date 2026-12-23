@@ -225,6 +225,9 @@ function EndedPanel({ ended }: { ended: Ended }) {
       {ended.openShift && (
         <Alert variant="caution">
           <AlertDescription>{words.ended.openShift(ended.name)}</AlertDescription>
+          <Button asChild variant="link" className="self-start">
+            <Link href="/money">{words.ended.openMoney}</Link>
+          </Button>
         </Alert>
       )}
     </section>

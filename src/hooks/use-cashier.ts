@@ -50,6 +50,29 @@ export function useCurrentShift() {
   });
 }
 
+export const leftOpenKey = ["cashier-shifts", "left-open"] as const;
+export const leftShiftKey = (id: string) => ["cashier-shifts", id] as const;
+
+/**
+ * Every shift still open whose cashier has left, oldest first
+ * (`GET /cashier-shifts?leftOpen=true`): drawers for finance or the
+ * administrator to count and close, on the Money desk.
+ */
+export function useLeftOpenShifts() {
+  return useQuery({
+    queryKey: leftOpenKey,
+    queryFn: async () => (await unwrap(api.GET("/cashier-shifts", { params: { query: { leftOpen: "true" } } }))).shifts,
+  });
+}
+
+/** One shift and its takings (`GET /cashier-shifts/{id}`), open or closed. */
+export function useShift(id: string) {
+  return useQuery({
+    queryKey: leftShiftKey(id),
+    queryFn: async () => unwrap(api.GET("/cashier-shifts/{id}", { params: { path: { id } } })),
+  });
+}
+
 /**
  * A visit's charges (`GET /encounters/{id}/charges`). What was done for a
  * patient is part of their record, so each read is audited: it is read when

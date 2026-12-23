@@ -217,7 +217,7 @@ describe("the tests and procedures the doctor can pick", () => {
   type Test = Parameters<typeof orderables>[0][number];
   type Item = Parameters<typeof orderables>[1][number];
   const test = (id: string, name: string, billableItemId: string, isActive = true) => ({ id, name, billableItemId, isActive }) as Test;
-  const item = (id: string, name: string, category: Item["category"], cashPriceCents: number | null, isActive = true): Item => ({ id, code: id.toUpperCase(), name, category, isActive, printedName: null, cashPriceCents });
+  const item = (id: string, name: string, category: Item["category"], cashPriceCents: number | null, isActive = true): Item => ({ id, code: id.toUpperCase(), name, category, isActive, printedName: null, cashPriceCents, nextCashPriceCents: null, nextCashPriceFrom: null });
 
   it("are the lab's tests and the procedures, found in one search by name, each with its price", () => {
     const items = [item("i-mrdt", "Malaria rapid test", "lab", 30_000), item("i-dress", "Wound dressing", "procedure", 30_000), item("i-suture", "Suturing, minor wound", "procedure", null)];

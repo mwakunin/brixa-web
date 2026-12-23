@@ -1875,6 +1875,25 @@ export const en = {
   /** Finding a payment and putting it right (board 13): the Money desk's, and the cashier's who asks. */
   money: {
     pageTitle: "Money",
+    /** The shifts left open by a cashier who has left (gap 56): counted and closed here. */
+    leftOpen: {
+      title: "Shifts left open",
+      whose: (name: string) => `${name}'s shift`,
+      aCashier: "A cashier",
+      someone: "someone here",
+      line: (when: string, drawer: string) => `Opened ${when} · ${drawer} should be in the drawer`,
+      count: "Count",
+      countLabel: (name: string) => `Count and close ${name}'s shift`,
+      readFailed: (why: string) => `The shifts left open could not be read: ${why}`,
+      panel: "A shift left open",
+      checking: "Reading the shift…",
+      shiftReadFailed: (why: string) => `The shift could not be read: ${why}`,
+      help: (name: string) => `${name} no longer takes money here, so the drawer is counted and the shift closed here. You are recorded as closing it.`,
+      closeNow: "Close the shift",
+      tryAgainClose: "Try again: close the shift",
+      closed: "The shift is closed",
+      closedBy: (who: string, when: string) => `Closed by ${who}, ${when}.`,
+    },
     find: "Find a payment",
     findLabel: "Receipt number, M-Pesa code, or the patient's number or name",
     paidOn: "Paid on",
@@ -2877,7 +2896,8 @@ export const en = {
     ended: {
       title: (name: string) => `${name}'s access has ended`,
       help: "Invited again, they come back with the roles the invitation gives, and no private records.",
-      openShift: (name: string) => `${name}'s cashier shift is still open, and only ${name} could close it. Tell finance.`,
+      openShift: (name: string) => `${name}'s cashier shift is still open. Finance or an administrator counts the drawer and closes it on the Money desk, under Shifts left open.`,
+      openMoney: "Open the Money desk",
     },
     invite: {
       title: "Invite someone new",
