@@ -29,8 +29,8 @@ const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /**
  * The roles the administrator gives, in the board's order: those with a desk
- * today. The auditor, the ward nurse, the billing clerk and the claims
- * officer wait for their screens; one already held is kept as it is.
+ * today. The ward nurse, the billing clerk and the claims officer wait for
+ * their screens; one already held is kept as it is.
  */
 export const OFFERED_ROLES = [
   "records_clerk",
@@ -44,6 +44,7 @@ export const OFFERED_ROLES = [
   "pharm_tech",
   "storekeeper",
   "finance_manager",
+  "auditor",
   "facility_admin",
 ] as const satisfies readonly MembershipRole[];
 

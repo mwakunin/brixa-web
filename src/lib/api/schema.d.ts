@@ -45027,7 +45027,7 @@ export interface paths {
         };
         /**
          * The takings for a day, or a range of days
-         * @description The money taken by way of paying and by what it paid for, less what was given back; payments since reversed; the paybill's own count; waivers, credit notes and write-offs; and each cashier's shift, its cash expected against its cash counted. Each record counts on its Kenyan day: a payment the day it was received (M-Pesa, the day Safaricom took it), a refund the day it was paid out, an adjustment the day it was approved. At most 31 days. Names no patient. For finance, the facility admin and the auditor. Audited.
+         * @description The money taken by way of paying and by what it paid for, less what was given back; payments since reversed; the paybill's own count, with what to check before it is placed; waivers, credit notes and write-offs; and each cashier's shift, its cash expected against its cash counted. Each record counts on its Kenyan day: a payment the day it was received (M-Pesa, the day Safaricom took it), a refund the day it was paid out, an adjustment the day it was approved. At most 31 days. Names no patient. For finance, the facility admin and the auditor. Audited.
          */
         get: {
             parameters: {
@@ -45126,6 +45126,10 @@ export interface paths {
                                     amountCents: number;
                                 };
                                 waiting: {
+                                    count: number;
+                                    amountCents: number;
+                                };
+                                toCheck: {
                                     count: number;
                                     amountCents: number;
                                 };
