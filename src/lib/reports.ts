@@ -136,6 +136,9 @@ export function takingsFile(takings: Takings, facilityName: string, today: strin
     add(f.byService, words.services[line.category], line);
   if (takings.notOnABillCents !== 0)
     add(f.byService, words.notOnABill, { amountCents: takings.notOnABillCents });
+  if (takings.givenBack.amountCents !== 0)
+    add(f.byService, words.givenBack, { amountCents: -takings.givenBack.amountCents });
+  add(f.byService, words.inAll, { amountCents: takings.netCents });
   for (const line of takings.letGo)
     add(f.letGo, words.letGoKinds[line.kind], line);
   add(f.reversed, words.reversedRow, takings.reversed);

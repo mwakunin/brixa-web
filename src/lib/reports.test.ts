@@ -129,6 +129,8 @@ describe("the takings as a file", () => {
     expect(lines).toContain("By way of paying,In all,,3400.00");
     expect(lines).toContain("By service,Pharmacy,,1000.00");
     expect(lines).toContain("By service,\"Paid, on no bill yet\",,200.00");
+    expect(lines).toContain("By service,Given back,,-800.00");
+    expect(lines).toContain("By service,In all,,3400.00");
     expect(lines).toContain("Let go,Waived,1,500.00");
     expect(lines).toContain("The paybill's own count,To check before it is placed,1,300.00");
     expect(lines.at(-1)).toBe("");

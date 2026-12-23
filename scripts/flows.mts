@@ -9908,7 +9908,7 @@ const reportsFlow: Flow = {
     const today = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10);
     const dayBefore = (date: string, days = 1) => new Date(Date.parse(date) - days * 86_400_000).toISOString().slice(0, 10);
     const said = (date: string) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" }).format(new Date(date));
-    const kes = (cents: number) => `KES ${Math.trunc(cents / 100).toLocaleString("en-GB")}${cents % 100 === 0 ? "" : `.${String(Math.abs(cents % 100)).padStart(2, "0")}`}`;
+    const kes = (cents: number) => `${cents < 0 ? "-" : ""}KES ${Math.trunc(Math.abs(cents) / 100).toLocaleString("en-GB")}${cents % 100 === 0 ? "" : `.${String(Math.abs(cents % 100)).padStart(2, "0")}`}`;
     const report = () => page.getByRole("region", { name: "Takings", exact: true });
     const sheet = page.locator(".print-sheet");
     const reads: { from: string | null; to: string | null }[] = [];
@@ -9983,7 +9983,7 @@ const reportsFlow: Flow = {
       expect("the file's name", download.suggestedFilename(), `takings-${today}.csv`);
       const file = await readFile(await download.path(), "utf8");
       const { netCents } = await takings(today, today);
-      expect("in all, in the file", file.includes(`By way of paying,In all,,${Math.trunc(netCents / 100)}.${String(netCents % 100).padStart(2, "0")}`), true);
+      expect("in all, in the file", ["By way of paying", "By service"].map(part => file.includes(`${part},In all,,${(netCents / 100).toFixed(2)}`)), [true, true]);
     });
 
     await step("printed, the takings are alone on the paper, under the facility's name", async () => {
