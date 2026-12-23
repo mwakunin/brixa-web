@@ -117,7 +117,7 @@ export function StorePanel({ store, stores }: { store: Store; stores: readonly S
                   <Button
                     variant="quiet"
                     className="min-h-12 self-start text-base"
-                    disabled={use.state.kind === "sending"}
+                    disabled={use.state.kind === "sending" || held}
                     onClick={() => void use.press(useWaiting?.body ?? { storeId: store.id, isActive: false })}
                   >
                     {use.state.kind === "sending" ? en.setup.saving : use.state.kind === "no_answer" ? en.setup.tryAgain : words.stop(store.name)}

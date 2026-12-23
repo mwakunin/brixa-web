@@ -132,7 +132,7 @@ function InUse({ point, points, items, itemsFailed, onOpen, use, usedAgain }: { 
   }
 
   const clinic = point.kind === "consultation";
-  const fees = items ? feeChoices(items, shown.feeItemId) : null;
+  const fees = items ? feeChoices(items, point.consultationItemId, shown.feeItemId) : null;
   const other = otherEmergencyArea(points, point.id);
   const saved = state.kind === "done" && Object.keys(edits).length === 0;
 
@@ -189,7 +189,7 @@ function InUse({ point, points, items, itemsFailed, onOpen, use, usedAgain }: { 
             </fieldset>
           </>
         )}
-        <StopUsing point={point} points={points} use={use} />
+        <StopUsing point={point} points={points} use={use} saving={held} />
         <HowItWorks lines={clinic ? words.howItWorksClinic : words.howItWorksTriage} />
       </Work>
       <Foot>
@@ -214,8 +214,13 @@ function InUse({ point, points, items, itemsFailed, onOpen, use, usedAgain }: { 
   );
 }
 
-/** Stopping a point's use: patients are no longer sent there, and it stays in the records. */
-function StopUsing({ point, points, use }: { point: ServicePoint; points: readonly ServicePoint[]; use: Use }) {
+/**
+ * Stopping a point's use: patients are no longer sent there, and it stays in
+ * the records. Not while a save of its details is unanswered: that save's Try
+ * again would be hidden, and an emergency mark it carries could land on a
+ * point no longer in use, where nothing can take it off.
+ */
+function StopUsing({ point, points, use, saving }: { point: ServicePoint; points: readonly ServicePoint[]; use: Use; saving: boolean }) {
   const { state } = use;
   const waiting = waitingIn(state);
   const lastTriage = point.kind === "triage" && !triageInUse(points, point.id);
@@ -232,7 +237,7 @@ function StopUsing({ point, points, use }: { point: ServicePoint; points: readon
       <Button
         variant="quiet"
         className="min-h-12 self-start text-base"
-        disabled={state.kind === "sending"}
+        disabled={state.kind === "sending" || saving}
         onClick={() => void use.press(waiting?.body ?? { pointId: point.id, isActive: false, ...(point.emergencyArea ? { emergencyArea: false as const } : {}) })}
       >
         {state.kind === "sending" ? en.setup.saving : state.kind === "no_answer" ? en.setup.tryAgain : words.stop(point.name)}

@@ -130,6 +130,16 @@ describe("a clinic's fee", () => {
     expect(feeChoices(items, "old").map(one => one.id)).toEqual(["a", "old", "b"]);
     expect(feeChoices(items, null).map(one => one.id)).toEqual(["a", "b"]);
   });
+
+  it("keeps offering the retired fee charged now while another is chosen, so it can be chosen back", () => {
+    const items = [
+      item({ id: "a", name: "General consultation" }),
+      item({ id: "old", name: "Old consultation", isActive: false }),
+      item({ id: "gone", name: "Retired consultation", isActive: false }),
+    ];
+    expect(feeChoices(items, "old", "a").map(one => one.id)).toEqual(["a", "old"]);
+    expect(feeChoices(items, "a", "old").map(one => one.id)).toEqual(["a", "old"]);
+  });
 });
 
 function store(fields: Partial<Store> = {}): Store {

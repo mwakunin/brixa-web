@@ -166,10 +166,11 @@ export function otherEmergencyArea<Point extends Pick<ServicePoint, "id" | "emer
 
 /**
  * The fees a clinic may charge: the consultation items in use, by name, and
- * the one it charges now, though it be retired, so it is still shown.
+ * those `kept` (the one it charges now and the one chosen), though they be
+ * retired: the one charged now is still shown, and can be chosen back.
  */
-export function feeChoices(items: readonly PricedItem[], current: string | null): PricedItem[] {
-  const offered = items.filter(item => item.category === "consultation" && (item.isActive || item.id === current));
+export function feeChoices(items: readonly PricedItem[], ...kept: (string | null)[]): PricedItem[] {
+  const offered = items.filter(item => item.category === "consultation" && (item.isActive || kept.includes(item.id)));
   return offered.sort((a, b) => a.name.localeCompare(b.name));
 }
 

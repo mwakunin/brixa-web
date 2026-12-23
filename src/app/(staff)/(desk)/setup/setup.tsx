@@ -11,7 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Part, Row } from "@/components/work-list";
 import { usePriceList, useServicePoints } from "@/hooks/use-desk";
-import { hasAction } from "@/hooks/use-repeat-safe";
+import { sentBody } from "@/hooks/use-repeat-safe";
 import { useAllStores, useFacilityDetails } from "@/hooks/use-setup";
 import { failureText } from "@/lib/api/refusal";
 import { printedPhone } from "@/lib/phone";
@@ -47,7 +47,8 @@ export function SetupDesk() {
   const stores = useAllStores();
   const prices = usePriceList();
   // A form left waiting for its answer, or refused with no screen showing it, is shown again for its Try again.
-  const [chosen, setChosen] = useState<Chosen>(() => (hasAction(ADD_POINT) ? { kind: "newPoint" } : hasAction(ADD_STORE) ? { kind: "newStore" } : null));
+  // One added while away is not: its form would offer to add another, and the list shows the one added.
+  const [chosen, setChosen] = useState<Chosen>(() => (sentBody(ADD_POINT) !== null ? { kind: "newPoint" } : sentBody(ADD_STORE) !== null ? { kind: "newStore" } : null));
 
   const failed = facility.error ?? points.error ?? stores.error ?? prices.error;
   const reading = (facility.isPending || points.isPending || stores.isPending) && failed === null;
@@ -57,6 +58,8 @@ export function SetupDesk() {
   const storeList = storesListed(allStores);
   const items = prices.data ?? null;
   const triageTaken = triageInUse(allPoints);
+  // Each list's retired rows show once that list is read, whether or not the other one is.
+  const retired = pointList.retired.length + storeList.retired.length;
 
   const openedPoint = chosen?.kind === "point" ? allPoints.find(point => point.id === chosen.id) : undefined;
   const openedStore = chosen?.kind === "store" ? allStores.find(store => store.id === chosen.id) : undefined;
@@ -128,8 +131,8 @@ export function SetupDesk() {
             )}
           </>
         )}
-        {points.data && stores.data && pointList.retired.length + storeList.retired.length > 0 && (
-          <Part title={words.retired} count={pointList.retired.length + storeList.retired.length}>
+        {retired > 0 && (
+          <Part title={words.retired} count={retired}>
             {pointList.retired.map(pointRow)}
             {storeList.retired.map(storeRow)}
           </Part>
