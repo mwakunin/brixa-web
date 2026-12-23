@@ -50,7 +50,8 @@ export function FacilityPanel({ facility }: { facility: FacilityDetails }) {
   useOnceDone(state, () => setTyped({}));
 
   function edit(patch: FacilityEdits) {
-    setTyped({ ...edits, ...patch });
+    // A field typed back to what the record holds is dropped, so it follows the record again.
+    setTyped(facilityEditsLeft(facility, { ...edits, ...patch }));
     setNothing(false);
   }
 

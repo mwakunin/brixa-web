@@ -34,6 +34,9 @@ export const pointUseAction = (id: string) => `setup:point-use:${id.toLowerCase(
 
 interface Saving { pointId: string; edits: PointEdits; body: PointBody }
 
+/** In use or not; a clinic marked as the emergency area loses the mark when its use stops. */
+interface UseBody { pointId: string; isActive: boolean; emergencyArea?: false }
+
 type Point = Omit<ServicePoint, "waiting">;
 
 /** Hooks a point as answered into the list read, in its place, keeping its count of who waits. */
@@ -46,19 +49,20 @@ function placed(saved: Point) {
  * whether emergencies go straight there, saved by one press, sending only
  * what was changed; and stopping its use, or starting it again.
  */
-export function PointPanel({ point, points, items, onOpen }: {
+export function PointPanel({ point, points, items, itemsFailed, onOpen }: {
   point: ServicePoint;
   points: readonly ServicePoint[];
-  /** The price list, for a clinic's fee; null while it is read. */
+  /** The price list, for a clinic's fee; null while it is read, or when its read failed. */
   items: readonly PricedItem[] | null;
+  itemsFailed: boolean;
   onOpen: (id: string) => void;
 }) {
   const queryClient = useQueryClient();
   const head = useRef<HTMLHeadingElement>(null);
   useEffect(() => head.current?.focus(), [point.isActive]);
 
-  const use = useRepeatSafe<{ pointId: string; isActive: boolean }, Point>(pointUseAction(point.id), async ({ key, body }, signal) => {
-    const saved = await unwrap(api.PATCH("/service-points/{id}", { params: { path: { id: body.pointId } }, body: { isActive: body.isActive }, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
+  const use = useRepeatSafe<UseBody, Point>(pointUseAction(point.id), async ({ key, body }, signal) => {
+    const saved = await unwrap(api.PATCH("/service-points/{id}", { params: { path: { id: body.pointId } }, body: { isActive: body.isActive, ...(body.emergencyArea === false ? { emergencyArea: false } : {}) }, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
     await putAnswer<ServicePoint[]>(queryClient, key, servicePointsKey, placed(saved));
     void queryClient.invalidateQueries({ queryKey: servicePointsKey });
     return saved;
@@ -73,16 +77,16 @@ export function PointPanel({ point, points, items, onOpen }: {
         <span className="text-lg text-secondary-foreground">{point.isActive ? [kind, en.setup.waiting(point.waiting)].join(" · ") : [kind, en.setup.notInUse].join(" · ")}</span>
       </div>
       {point.isActive
-        ? <InUse point={point} points={points} items={items} onOpen={onOpen} use={use} usedAgain={usedNow === true} />
+        ? <InUse point={point} points={points} items={items} itemsFailed={itemsFailed} onOpen={onOpen} use={use} usedAgain={usedNow === true} />
         : <Retired point={point} points={points} use={use} stopped={usedNow === false} />}
     </section>
   );
 }
 
-type Use = ReturnType<typeof useRepeatSafe<{ pointId: string; isActive: boolean }, Point>>;
+type Use = ReturnType<typeof useRepeatSafe<UseBody, Point>>;
 
 /** A point in use: what may be changed, and stopping its use. */
-function InUse({ point, points, items, onOpen, use, usedAgain }: { point: ServicePoint; points: readonly ServicePoint[]; items: readonly PricedItem[] | null; onOpen: (id: string) => void; use: Use; usedAgain: boolean }) {
+function InUse({ point, points, items, itemsFailed, onOpen, use, usedAgain }: { point: ServicePoint; points: readonly ServicePoint[]; items: readonly PricedItem[] | null; itemsFailed: boolean; onOpen: (id: string) => void; use: Use; usedAgain: boolean }) {
   const queryClient = useQueryClient();
   const id = useId();
   const [typed, setTyped] = useState<PointEdits>(() => sentBody<Saving>(savePointAction(point.id))?.edits ?? {});
@@ -103,7 +107,8 @@ function InUse({ point, points, items, onOpen, use, usedAgain }: { point: Servic
   useOnceDone(state, () => setTyped({}));
 
   function edit(patch: PointEdits) {
-    setTyped({ ...edits, ...patch });
+    // A change made back to what the record holds is dropped, so it follows the record again.
+    setTyped(pointEditsLeft(point, { ...edits, ...patch }));
     setNothing(false);
     if (patch.name !== undefined)
       setProblem(false);
@@ -140,7 +145,7 @@ function InUse({ point, points, items, onOpen, use, usedAgain }: { point: Servic
             <fieldset className="flex min-w-0 flex-col gap-2.5">
               <legend className="pb-2.5 text-lg font-semibold">{words.fee}</legend>
               {fees === null
-                ? <p role="status" className="text-muted-foreground">{words.feesReading}</p>
+                ? <p role="status" className={itemsFailed ? "font-semibold" : "text-muted-foreground"}>{itemsFailed ? words.feesFailed : words.feesReading}</p>
                 : (
                     <div className="flex flex-wrap gap-2">
                       <Pressed pressed={shown.feeItemId === null} disabled={held} onClick={() => edit({ feeItemId: null })}>{words.noFee}</Pressed>
@@ -222,12 +227,13 @@ function StopUsing({ point, points, use }: { point: ServicePoint; points: readon
           <AlertDescription>{words.lastTriage(point.name)}</AlertDescription>
         </Alert>
       )}
+      {point.emergencyArea && <p className="font-semibold">{words.stopEmergency(point.name)}</p>}
       <WriteProblem state={state} say={setupRefusal} />
       <Button
         variant="quiet"
         className="min-h-12 self-start text-base"
         disabled={state.kind === "sending"}
-        onClick={() => void use.press(waiting?.body ?? { pointId: point.id, isActive: false })}
+        onClick={() => void use.press(waiting?.body ?? { pointId: point.id, isActive: false, ...(point.emergencyArea ? { emergencyArea: false as const } : {}) })}
       >
         {state.kind === "sending" ? en.setup.saving : state.kind === "no_answer" ? en.setup.tryAgain : words.stop(point.name)}
       </Button>

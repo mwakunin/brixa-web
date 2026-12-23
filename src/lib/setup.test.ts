@@ -50,6 +50,12 @@ describe("the hospital's details", () => {
     expect(facilityEditsLeft(facility, { phone: "0712 345 678", address: "Elsewhere" })).toEqual({ address: "Elsewhere" });
     expect(facilityEditsLeft({ phone: null, address: null }, { phone: "", address: "" })).toEqual({});
   });
+
+  it("keeps a space typed at the end, so more can be typed after it, and sends nothing for it alone", () => {
+    const typed = { address: "Off the main road, Sample town " };
+    expect(facilityEditsLeft(facility, typed)).toEqual(typed);
+    expect(facilityChange(facility, typed)).toEqual({ kind: "nothing" });
+  });
 });
 
 function point(fields: Partial<ServicePoint> = {}): ServicePoint {
@@ -65,6 +71,12 @@ describe("a triage point or clinic", () => {
 
   it("sends a fee and a private mark taken away as null", () => {
     expect(pointChange(point({ sensitiveCategory: "hiv" }), { feeItemId: null, sensitive: null })).toEqual({ kind: "change", body: { consultationItemId: null, sensitiveCategory: null } });
+  });
+
+  it("keeps a space typed at the end of a name, and sends nothing for it alone", () => {
+    expect(pointEditsLeft(point(), { name: "General OPD " })).toEqual({ name: "General OPD " });
+    expect(pointChange(point(), { name: "General OPD ", emergency: true })).toEqual({ kind: "change", body: { emergencyArea: true } });
+    expect(pointChange(point(), { name: "General OPD " })).toEqual({ kind: "nothing" });
   });
 
   it("asks for a name when it is left empty", () => {

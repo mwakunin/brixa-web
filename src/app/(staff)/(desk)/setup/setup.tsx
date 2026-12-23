@@ -49,7 +49,7 @@ export function SetupDesk() {
   // A form left waiting for its answer, or refused with no screen showing it, is shown again for its Try again.
   const [chosen, setChosen] = useState<Chosen>(() => (hasAction(ADD_POINT) ? { kind: "newPoint" } : hasAction(ADD_STORE) ? { kind: "newStore" } : null));
 
-  const failed = facility.error ?? points.error ?? stores.error;
+  const failed = facility.error ?? points.error ?? stores.error ?? prices.error;
   const reading = (facility.isPending || points.isPending || stores.isPending) && failed === null;
   const allPoints = points.data ?? [];
   const allStores = stores.data ?? [];
@@ -145,6 +145,7 @@ export function SetupDesk() {
                 void facility.refetch();
                 void points.refetch();
                 void stores.refetch();
+                void prices.refetch();
               }}
             >
               {en.errors.tryAgain}
@@ -159,7 +160,7 @@ export function SetupDesk() {
           : chosen?.kind === "facility" && facility.data
             ? <FacilityPanel facility={facility.data} />
             : openedPoint
-              ? <PointPanel key={openedPoint.id} point={openedPoint} points={allPoints} items={items} onOpen={id => setChosen({ kind: "point", id })} />
+              ? <PointPanel key={openedPoint.id} point={openedPoint} points={allPoints} items={items} itemsFailed={prices.error !== null} onOpen={id => setChosen({ kind: "point", id })} />
               : openedStore
                 ? <StorePanel key={openedStore.id} store={openedStore} stores={allStores} />
                 : <Empty />}

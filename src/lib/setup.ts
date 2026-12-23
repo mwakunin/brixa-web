@@ -44,30 +44,34 @@ export function phoneShown(facility: Pick<FacilityDetails, "phone">): string {
   return facility.phone ? printedPhone(facility.phone) : "";
 }
 
-/** The edits that still differ from the record: one typed back to what it is follows the record again. */
+/**
+ * The edits that still differ from the record, as typed: one typed back to
+ * just what it is follows the record again. A space typed at the end is kept,
+ * so more can be typed after it.
+ */
 export function facilityEditsLeft(facility: Pick<FacilityDetails, "phone" | "address">, edits: FacilityEdits): FacilityEdits {
   const left: FacilityEdits = {};
-  if (edits.phone !== undefined && edits.phone.trim() !== phoneShown(facility))
+  if (edits.phone !== undefined && edits.phone !== phoneShown(facility))
     left.phone = edits.phone;
-  if (edits.address !== undefined && edits.address.trim() !== (facility.address ?? ""))
+  if (edits.address !== undefined && edits.address !== (facility.address ?? ""))
     left.address = edits.address;
   return left;
 }
 
 /**
- * The change to send: each field typed in, an empty one cleared. The API
- * decides whether a phone number is one it recognises.
+ * The change to send: each field typed in, an empty one cleared, and one
+ * that differs only by spaces at its ends left out. The API decides whether
+ * a phone number is one it recognises.
  */
 export function facilityChange(facility: Pick<FacilityDetails, "phone" | "address">, edits: FacilityEdits): Change<FacilityBody, never> {
-  const left = facilityEditsLeft(facility, edits);
-  if (left.phone === undefined && left.address === undefined)
-    return { kind: "nothing" };
+  const phone = edits.phone?.trim();
+  const address = edits.address?.trim();
   const body: FacilityBody = {};
-  if (left.phone !== undefined)
-    body.phone = left.phone.trim() || null;
-  if (left.address !== undefined)
-    body.address = left.address.trim() || null;
-  return { kind: "change", body };
+  if (phone !== undefined && phone !== phoneShown(facility))
+    body.phone = phone || null;
+  if (address !== undefined && address !== (facility.address ?? ""))
+    body.address = address || null;
+  return Object.keys(body).length === 0 ? { kind: "nothing" } : { kind: "change", body };
 }
 
 // ---------------------------------------------------------------------------
@@ -84,10 +88,10 @@ export interface PointEdits {
 
 type PointFields = Pick<ServicePoint, "name" | "kind" | "consultationItemId" | "sensitiveCategory" | "emergencyArea">;
 
-/** The edits that still differ from the record. */
+/** The edits that still differ from the record, a name as typed, as for the hospital's details. */
 export function pointEditsLeft(point: PointFields, edits: PointEdits): PointEdits {
   const left: PointEdits = {};
-  if (edits.name !== undefined && edits.name.trim() !== point.name)
+  if (edits.name !== undefined && edits.name !== point.name)
     left.name = edits.name;
   if (edits.feeItemId !== undefined && edits.feeItemId !== point.consultationItemId)
     left.feeItemId = edits.feeItemId;
@@ -111,13 +115,16 @@ export function pointShown(point: PointFields, edits: PointEdits): { name: strin
 /** The change to send: only what differs from the record. A name left empty must be put right. */
 export function pointChange(point: PointFields, edits: PointEdits): Change<PointBody, { name: true }> {
   const left = pointEditsLeft(point, edits);
+  const name = left.name?.trim();
+  if (name === point.name)
+    delete left.name;
   if (Object.keys(left).length === 0)
     return { kind: "nothing" };
-  if (left.name !== undefined && left.name.trim() === "")
+  if (name === "")
     return { kind: "problems", problems: { name: true } };
   const body: PointBody = {};
   if (left.name !== undefined)
-    body.name = left.name.trim();
+    body.name = name;
   if (left.feeItemId !== undefined)
     body.consultationItemId = left.feeItemId;
   if (left.sensitive !== undefined)

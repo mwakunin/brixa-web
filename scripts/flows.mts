@@ -10236,7 +10236,7 @@ const leftShiftFlow: Flow = {
 
 const setupFlow: Flow = {
   name: "setup",
-  about: "the administrator opens Setup and the hospital's details: told nothing has changed, refused a phone number the API does not recognise, then saves a new one alone through a lost answer under one key; adds a clinic, told what is missing first and offered no second triage point, through a lost answer; gives it a fee and makes it the emergency area, which the other clinics then name; takes the mark off and stops using it, and uses it again; the triage point warns it is the only one; the pharmacy store, holding stock, is refused when stopped",
+  about: "the administrator opens Setup and the hospital's details: told nothing has changed, refused a phone number the API does not recognise, then saves a new one alone through a lost answer under one key; adds a clinic, told what is missing first and offered no second triage point, through a lost answer; gives it a fee and makes it the emergency area, which the other clinics then name; stops using it, which takes the mark off, and uses it again; the triage point warns it is the only one; the pharmacy store, holding stock, is refused when stopped",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -10353,17 +10353,18 @@ const setupFlow: Flow = {
       await general.getByRole("button", { name: `Open ${CLINIC}` }).click();
     });
 
-    await step("the mark taken off, it stops being used, waits under Not in use, and is used again", async () => {
-      await panel.getByRole("group", { name: "Emergency area" }).getByRole("button", { name: "No" }).click();
-      await panel.getByRole("button", { name: `Save ${CLINIC}` }).click();
-      await panel.getByText(`${CLINIC} is saved.`).waitFor();
+    await step("stopped while it is the emergency area, it says the mark goes too: it waits under Not in use unmarked, General OPD may be marked, and it is used again unmarked", async () => {
+      await panel.getByText(`${CLINIC} is the emergency area. Stopping its use takes the mark off too, so another clinic can be marked.`).waitFor();
       await panel.getByRole("button", { name: `Stop using ${CLINIC}` }).click();
       await panel.getByText(`${CLINIC} is no longer in use.`).waitFor();
       await list("Not in use").getByRole("listitem").filter({ hasText: CLINIC }).waitFor();
       expect("retired, unmarked", (await ours()).map(one => [one.isActive, one.emergencyArea]), [[false, false]]);
+      await page.getByRole("button", { name: "Open General OPD" }).click();
+      expect("General OPD, free to be marked", await region("General OPD").getByRole("group", { name: "Emergency area" }).getByRole("button", { name: "Yes" }).isEnabled(), true);
+      await page.getByRole("button", { name: `Open ${CLINIC}` }).click();
       await panel.getByRole("button", { name: `Use ${CLINIC} again` }).click();
       await panel.getByText(`${CLINIC} is in use again.`).waitFor();
-      expect("in use again", (await ours()).map(one => one.isActive), [true]);
+      expect("in use again, unmarked", (await ours()).map(one => [one.isActive, one.emergencyArea]), [[true, false]]);
     });
 
     await step("the triage point warns it is the only one; the pharmacy store, holding stock, is refused when stopped, in the API's words", async () => {
