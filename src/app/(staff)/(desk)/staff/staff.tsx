@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Part, Row } from "@/components/work-list";
 import { useBusinessDate } from "@/hooks/use-business-date";
+import { leftOpenKey } from "@/hooks/use-cashier";
 import { hasAction } from "@/hooks/use-repeat-safe";
 import { membersKey, staffNamesKey, useInvitations, useMembers, useStandIns } from "@/hooks/use-staff";
 import { failureText } from "@/lib/api/refusal";
@@ -188,6 +189,8 @@ export function StaffDesk() {
                     void queryClient.invalidateQueries({ queryKey: membersKey });
                     // Someone gone is no longer offered as a witness or a delivery's checker either.
                     void queryClient.invalidateQueries({ queryKey: staffNamesKey });
+                    // A cashier gone may have left a shift open, for the Money desk to close.
+                    void queryClient.invalidateQueries({ queryKey: leftOpenKey });
                   }} />
               : openedInvitation
                 ? <InvitationPanel key={openedInvitation.id} invitation={openedInvitation} onWithdrawn={withdrawn => invite(inviteAgain(withdrawn), true)} onAgain={again => invite(inviteAgain(again), false)} />

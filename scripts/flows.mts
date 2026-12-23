@@ -10100,6 +10100,9 @@ const leftShiftFlow: Flow = {
           if (members.some(one => one.id === memberId))
             expect("ending their access", (await admin.post(`${API_URL}/staff/members/${memberId}/end-access`, { headers: as() })).status(), 200);
         }
+        // A shift opened whose answer was lost is found by its cashier.
+        if (facilityId !== "" && shiftId === "" && memberId !== "")
+          shiftId = (await leftOpen()).find(one => one.cashierId === memberId)?.id ?? "";
         if (facilityId !== "" && shiftId !== "" && (await shiftNow()).closedAt === null)
           expect("closing the shift", (await reader().post(`${API_URL}/cashier-shifts/${shiftId}/close`, { headers: { ...as(), "idempotency-key": `flows-${RUN}-left-close` }, data: { declaredCashCents: 150_000 } })).status(), 200);
       }

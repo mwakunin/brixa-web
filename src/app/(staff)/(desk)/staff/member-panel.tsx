@@ -13,6 +13,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { WriteProblem } from "@/components/write-problem";
 import { useBusinessDate } from "@/hooks/use-business-date";
+import { leftOpenKey } from "@/hooks/use-cashier";
 import { sentBody, useOnceDone, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { membersKey } from "@/hooks/use-staff";
 import { api } from "@/lib/api/client";
@@ -85,6 +86,8 @@ export function MemberPanel({ member, self, onEnded }: { member: Member; self: b
         // One's own roles decide the desks the header offers.
         if (self)
           void queryClient.invalidateQueries({ queryKey: ["me", "facilities"] });
+        // A cashier no longer handling money may have left a shift open, for the Money desk to close.
+        void queryClient.invalidateQueries({ queryKey: leftOpenKey });
       }
       else if (licence)
         now = await step(api.PUT("/staff/members/{id}/licence", { params: { path: { id } }, body: licence, headers: headers("licence"), signal: signal() }));
