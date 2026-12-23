@@ -214,6 +214,18 @@ export function askedPrices(changes: readonly PriceChange[]): Map<string, AskedP
   return asked;
 }
 
+/**
+ * Whether a read of the requests shows one approved that was not at the
+ * last read, by whoever approved it: the price list then has a new price,
+ * now or from a later day, to be read again. Not on the first read.
+ */
+export function approvedSince(before: readonly PriceChange[] | undefined, now: readonly PriceChange[]): boolean {
+  if (before === undefined)
+    return false;
+  const approved = new Set(before.filter(change => change.status === "approved").map(change => change.id));
+  return now.some(change => change.status === "approved" && !approved.has(change.id));
+}
+
 /** How many decided requests the desk shows: the latest few, as the rest are history. */
 export const DECIDED_SHOWN = 3;
 

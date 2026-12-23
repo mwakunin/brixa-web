@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { PriceChange, PricedItem, PricesDraft } from "./prices";
 
-import { askedAgain, askedPrices, DECIDED_SHOWN, emptyPrices, fromDay, ITEMS_SHOWN, itemsFound, mayKeepPrices, newItemChecked, priceCents, pricesChecked, printedTaken, REASON_NOTE_MAX, requestsListed, toggled, typedPrice } from "./prices";
+import { approvedSince, askedAgain, askedPrices, DECIDED_SHOWN, emptyPrices, fromDay, ITEMS_SHOWN, itemsFound, mayKeepPrices, newItemChecked, priceCents, pricesChecked, printedTaken, REASON_NOTE_MAX, requestsListed, toggled, typedPrice } from "./prices";
 
 const TODAY = "2026-12-22";
 
@@ -160,5 +160,22 @@ describe("the price list found", () => {
 describe("the day new prices start", () => {
   it("is said as today, tomorrow, or the date", () => {
     expect([fromDay(TODAY, TODAY), fromDay("2026-12-23", TODAY), fromDay("2027-01-01", TODAY), fromDay("2026-12-30", TODAY)]).toEqual(["today", "tomorrow", "1 January 2027", "30 December"]);
+  });
+});
+
+describe("approvedSince", () => {
+  it("says when a request waiting at the last read is approved now, by anyone", () => {
+    expect(approvedSince([change({})], [change({ status: "approved" })])).toBe(true);
+  });
+
+  it("says when an approved request is new to the list", () => {
+    expect(approvedSince([], [change({ status: "approved" })])).toBe(true);
+  });
+
+  it("is quiet on the first read, when nothing changed, and when a request is rejected or withdrawn", () => {
+    expect(approvedSince(undefined, [change({ status: "approved" })])).toBe(false);
+    expect(approvedSince([change({ status: "approved" })], [change({ status: "approved" })])).toBe(false);
+    expect(approvedSince([change({})], [change({ status: "rejected" })])).toBe(false);
+    expect(approvedSince([change({})], [])).toBe(false);
   });
 });
