@@ -20,6 +20,8 @@ export const DESKS = [
   { id: "approvals", path: "/approvals", roles: ["finance_manager", "facility_admin"], standIn: true },
   // The staff here: their roles, licences and private records, invitations and stand-ins. The administrator's alone.
   { id: "staff", path: "/staff", roles: ["facility_admin"] },
+  // The hospital's details, its triage points and clinics, and its stores: set up by the administrator alone.
+  { id: "setup", path: "/setup", roles: ["facility_admin"] },
   // Putting a payment right: finance and the administrator, never a stand-in, who decides requests only.
   { id: "money", path: "/money", roles: ["finance_manager", "facility_admin"] },
   // New prices, asked for by finance or the administrator and approved by the other (rule 24): never a stand-in, who decides requests only.

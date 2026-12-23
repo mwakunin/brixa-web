@@ -10234,7 +10234,163 @@ const leftShiftFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, staffFlow, pricesFlow, reportsFlow, samePersonFlow, leftFlow, leftShiftFlow];
+const setupFlow: Flow = {
+  name: "setup",
+  about: "the administrator opens Setup and the hospital's details: told nothing has changed, refused a phone number the API does not recognise, then saves a new one alone through a lost answer under one key; adds a clinic, told what is missing first and offered no second triage point, through a lost answer; gives it a fee and makes it the emergency area, which the other clinics then name; takes the mark off and stops using it, and uses it again; the triage point warns it is the only one; the pharmacy store, holding stock, is refused when stopped",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    let admin: APIRequestContext | null = null;
+    let facilityId = "";
+    let before = { phone: null as string | null, address: null as string | null };
+    interface Point { id: string; name: string; kind: string; consultationItemId: string | null; emergencyArea: boolean; isActive: boolean }
+    interface Item { id: string; name: string; category: string; isActive: boolean }
+    const CLINIC = `Flows clinic ${RUN}`;
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    const read = async (path: string) => {
+      const answered = await admin!.get(`${API_URL}${path}`, { headers: as() });
+      expect(`reading ${path}`, answered.status(), 200);
+      return answered.json();
+    };
+    const points = async () => (await read("/service-points")).servicePoints as Point[];
+    const ours = async () => (await points()).filter(one => one.name === CLINIC);
+    const region = (name: string) => page.getByRole("region", { name, exact: true });
+    const list = (title: string) => page.getByRole("list", { name: new RegExp(`^${title} \\d+$`) });
+    const panel = region(CLINIC);
+    /** The next write to an address `call` matches is done by the API and its answer lost; the keys and bodies of every such write. */
+    const loseAnswer = async (call: (url: URL) => boolean, method: string): Promise<{ keys: (string | undefined)[]; bodies: unknown[]; stop: () => Promise<void> }> => {
+      const keys: (string | undefined)[] = [];
+      const bodies: unknown[] = [];
+      let lost = false;
+      await page.route(call, async (route) => {
+        if (route.request().method() !== method)
+          return route.fallback();
+        keys.push(route.request().headers()["idempotency-key"]);
+        bodies.push(route.request().postDataJSON());
+        if (lost)
+          return route.continue();
+        lost = true;
+        await route.fetch();
+        await route.abort("connectionreset");
+      });
+      return { keys, bodies, stop: () => page.unroute(call) };
+    };
+
+    await step("the administrator opens Setup from Approvals: the hospital, its triage point and clinics, and its pharmacy store, with nothing to set up", async () => {
+      await authRoom(1);
+      await signInAs(page, seeded("admin"), SEED_PASSWORD);
+      await page.waitForURL("**/approvals");
+      sessions.set(seeded("admin"), await context.storageState());
+      admin = await elsewhereAs("admin");
+      facilityId = ((await (await admin.get(`${API_URL}/me/facilities`)).json()).facilities as { id: string; name: string }[]).find(one => one.name === "Sample Hospital")!.id;
+      before = await read("/facility");
+      await page.locator("header").getByRole("link", { name: "Setup", exact: true }).click();
+      await page.waitForURL("**/setup");
+      await region("Nothing open").waitFor();
+      await list("Triage and clinics").getByRole("listitem").filter({ hasText: "General OPD" }).waitFor();
+      await list("Stores").getByRole("listitem").filter({ hasText: "Pharmacy" }).waitFor();
+      expect("nothing said to be missing", await page.getByText(/^No (triage point|clinic|pharmacy store) /).count(), 0);
+      expect("no second pharmacy store offered", await page.getByRole("button", { name: "Set up the pharmacy store" }).count(), 0);
+      expect("only a clinic offered", await page.getByRole("button", { name: "Add a clinic", exact: true }).count(), 1);
+    });
+
+    await step("the hospital's details: nothing changed says so; a phone the API does not recognise is refused; a new one is saved alone through a lost answer under one key", async () => {
+      await page.getByRole("button", { name: "Open Sample Hospital" }).click();
+      const hospital = region("Sample Hospital");
+      await hospital.getByText("Set when the hospital was added").waitFor();
+      const save = hospital.getByRole("button", { name: "Save the hospital's details" });
+      await save.click();
+      await hospital.getByText("Nothing has changed.").waitFor();
+      const phone = hospital.getByLabel("Phone number");
+      await phone.fill("12");
+      await save.click();
+      await alert(page, "That is not a phone number the system recognises").waitFor();
+      await phone.fill("0712 000 999");
+      const { keys, bodies, stop } = await loseAnswer(url => url.href === `${API_URL}/facility`, "PATCH");
+      await save.click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("the phone, held", await phone.isEnabled(), false);
+      await hospital.getByRole("button", { name: "Try again" }).click();
+      await hospital.getByText("The hospital's details are saved.").waitFor();
+      await stop();
+      expect("sent twice under one key, the phone alone", [keys.length, new Set(keys).size, keys[0] !== undefined, bodies[0]], [2, 1, true, { phone: "0712 000 999" }]);
+      const now = await read("/facility");
+      expect("the phone saved, the address as it was", [now.phone, now.address], ["+254712000999", before.address]);
+      expect("the phone, as dialled", await phone.inputValue(), "0712 000 999");
+    });
+
+    await step("a clinic added empty says what is missing; added through a lost answer under one key, it is added once and opened", async () => {
+      await page.getByRole("button", { name: "Add a clinic", exact: true }).click();
+      const form = region("A new triage point or clinic");
+      expect("no triage point offered", await form.getByRole("button", { name: "Triage", exact: true }).count(), 0);
+      await form.getByRole("button", { name: "Add it" }).click();
+      await form.getByText("Type its name on one line, up to 80 characters.").waitFor();
+      await form.getByLabel("Name", { exact: true }).fill(CLINIC);
+      const { keys, stop } = await loseAnswer(url => url.href === `${API_URL}/service-points`, "POST");
+      await form.getByRole("button", { name: `Add ${CLINIC}` }).click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      await form.getByRole("button", { name: "Try again" }).click();
+      await panel.getByText("0 waiting").waitFor();
+      await stop();
+      expect("sent twice under one key", [keys.length, new Set(keys).size], [2, 1]);
+      expect("added once, a clinic in use", (await ours()).map(one => [one.kind, one.isActive, one.consultationItemId, one.emergencyArea]), [["consultation", true, null, false]]);
+    });
+
+    await step("given a fee and made the emergency area in one press, the list says so, and General OPD names it and cannot be marked", async () => {
+      const fee = ((await read("/billable-items")).items as Item[]).filter(one => one.category === "consultation" && one.isActive).sort((a, b) => a.name.localeCompare(b.name))[0];
+      await panel.getByRole("group", { name: "Consultation fee" }).getByRole("button", { name: new RegExp(`^${fee.name} · `) }).click();
+      await panel.getByRole("group", { name: "Emergency area" }).getByRole("button", { name: "Yes" }).click();
+      await panel.getByRole("button", { name: `Save ${CLINIC}` }).click();
+      await panel.getByText(`${CLINIC} is saved.`).waitFor();
+      expect("the fee and the mark, saved", (await ours()).map(one => [one.consultationItemId, one.emergencyArea]), [[fee.id, true]]);
+      const row = list("Triage and clinics").getByRole("listitem").filter({ hasText: CLINIC });
+      await row.getByText("Emergency area").waitFor();
+      await row.getByText(fee.name).waitFor();
+      await page.getByRole("button", { name: "Open General OPD" }).click();
+      const general = region("General OPD");
+      await general.getByText(`${CLINIC} is the emergency area. Take the mark off ${CLINIC} first.`).waitFor();
+      expect("General OPD, not to be marked", await general.getByRole("group", { name: "Emergency area" }).getByRole("button", { name: "Yes" }).isEnabled(), false);
+      await general.getByRole("button", { name: `Open ${CLINIC}` }).click();
+    });
+
+    await step("the mark taken off, it stops being used, waits under Not in use, and is used again", async () => {
+      await panel.getByRole("group", { name: "Emergency area" }).getByRole("button", { name: "No" }).click();
+      await panel.getByRole("button", { name: `Save ${CLINIC}` }).click();
+      await panel.getByText(`${CLINIC} is saved.`).waitFor();
+      await panel.getByRole("button", { name: `Stop using ${CLINIC}` }).click();
+      await panel.getByText(`${CLINIC} is no longer in use.`).waitFor();
+      await list("Not in use").getByRole("listitem").filter({ hasText: CLINIC }).waitFor();
+      expect("retired, unmarked", (await ours()).map(one => [one.isActive, one.emergencyArea]), [[false, false]]);
+      await panel.getByRole("button", { name: `Use ${CLINIC} again` }).click();
+      await panel.getByText(`${CLINIC} is in use again.`).waitFor();
+      expect("in use again", (await ours()).map(one => one.isActive), [true]);
+    });
+
+    await step("the triage point warns it is the only one; the pharmacy store, holding stock, is refused when stopped, in the API's words", async () => {
+      await page.getByRole("button", { name: "Open Triage" }).click();
+      await region("Triage").getByText("Triage is the only triage point in use: until another is, new visits join no queue.").waitFor();
+      await page.getByRole("button", { name: "Open Pharmacy" }).click();
+      const store = region("Pharmacy");
+      await store.getByRole("button", { name: "Stop using Pharmacy" }).click();
+      await alert(page, "This store still holds stock").waitFor();
+      expect("the pharmacy, still in use", ((await read("/stores")).stores as { name: string; isActive: boolean }[]).filter(one => one.name === "Pharmacy").map(one => one.isActive), [true]);
+    });
+
+    await step("the hospital's phone and address are put back, and the clinic added is unmarked and stops being used; it stays until a re-seed", async () => {
+      if (admin && facilityId !== "") {
+        const now = await read("/facility");
+        if (now.phone !== before.phone || now.address !== before.address)
+          expect("putting the details back", (await admin.patch(`${API_URL}/facility`, { headers: as(), data: { phone: before.phone, address: before.address } })).status(), 200);
+        for (const one of (await ours()).filter(point => point.isActive || point.emergencyArea))
+          expect("retiring the clinic", (await admin.patch(`${API_URL}/service-points/${one.id}`, { headers: as(), data: { isActive: false, emergencyArea: false } })).status(), 200);
+      }
+      await admin?.dispose();
+      await context.close();
+    }, { always: true });
+  },
+};
+
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, staffFlow, setupFlow, pricesFlow, reportsFlow, samePersonFlow, leftFlow, leftShiftFlow];
 
 // ---------------------------------------------------------------------------
 // The run
