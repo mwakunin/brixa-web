@@ -9903,8 +9903,6 @@ const reportsFlow: Flow = {
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
-    let finance: APIRequestContext | null = null;
-    let facilityId = "";
     const today = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10);
     const dayBefore = (date: string, days = 1) => new Date(Date.parse(date) - days * 86_400_000).toISOString().slice(0, 10);
     const said = (date: string) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" }).format(new Date(date));
@@ -9917,12 +9915,14 @@ const reportsFlow: Flow = {
       if (made.method() === "GET" && url.pathname === "/reports/takings")
         reads.push({ from: url.searchParams.get("from"), to: url.searchParams.get("to") });
     });
-    /** The takings the API works out for these days, read at another computer. */
-    const takings = async (from: string, to: string) => {
-      const answered = await finance!.get(`${API_URL}/reports/takings?from=${from}&to=${to}`, { headers: { "x-facility-id": facilityId, "origin": APP_URL } });
-      expect("reading the takings", answered.status(), 200);
-      return answered.json() as Promise<{ netCents: number }>;
-    };
+    /** The takings the API answered the screen's next read with. */
+    const answer = () => page.waitForResponse(got => got.request().method() === "GET" && new URL(got.url()).pathname === "/reports/takings")
+      .then(async (got) => {
+        expect("reading the takings", got.status(), 200);
+        return got.json() as Promise<{ netCents: number }>;
+      });
+    /** What each In all row shows, in its last cell. */
+    const inAllShown = async () => Promise.all((await report().getByRole("row", { name: /^In all/ }).all()).map(async row => (await row.getByRole("cell").last().innerText()).trim()));
     /** Waits for the read under way to be answered. */
     const shown = () => report().getByText("Working out the takings…").waitFor({ state: "detached" });
 
@@ -9931,27 +9931,26 @@ const reportsFlow: Flow = {
       await signInAs(page, seeded("finance"), SEED_PASSWORD);
       await page.waitForURL("**/approvals");
       sessions.set(seeded("finance"), await context.storageState());
-      finance = await elsewhereAs("finance");
-      facilityId = ((await (await finance.get(`${API_URL}/me/facilities`)).json()).facilities as { id: string; name: string }[]).find(one => one.name === "Sample Hospital")!.id;
+      const answered = answer();
       await page.locator("header").getByRole("link", { name: "Reports", exact: true }).click();
       await page.waitForURL("**/reports");
       await report().getByText(`Today, ${said(today)}`, { exact: true }).waitFor();
       await shown();
       await report().getByRole("row", { name: /^In all/ }).first().waitFor();
       expect("reads", reads, [{ from: today, to: today }]);
-      const { netCents } = await takings(today, today);
-      const inAll = report().getByRole("row", { name: /^In all/ });
-      expect("in all, in both tables", (await inAll.allInnerTexts()).map(text => text.includes(kes(netCents))), [true, true]);
+      const { netCents } = await answered;
+      expect("in all, in both tables", await inAllShown(), [kes(netCents), kes(netCents)]);
       await report().getByRole("rowheader", { name: "To check before it is placed" }).waitFor();
     });
 
     await step("yesterday is read once when pressed, and shows what the API worked out, and today again when pressed again", async () => {
       reads.length = 0;
+      const answered = answer();
       await report().getByRole("button", { name: "Yesterday", exact: true }).click();
       await report().getByText(`Yesterday, ${said(dayBefore(today))}`, { exact: true }).waitFor();
+      const { netCents } = await answered;
       await shown();
-      const { netCents } = await takings(dayBefore(today), dayBefore(today));
-      expect("yesterday in all, in both tables", (await report().getByRole("row", { name: /^In all/ }).allInnerTexts()).map(text => text.includes(kes(netCents))), [true, true]);
+      expect("yesterday in all, in both tables", await inAllShown(), [kes(netCents), kes(netCents)]);
       await report().getByRole("button", { name: "Today", exact: true }).click();
       await shown();
       await report().getByRole("button", { name: "Today", exact: true }).click();
@@ -9977,12 +9976,13 @@ const reportsFlow: Flow = {
     });
 
     await step("saved as a file, the takings are named for their days and hold what is shown", async () => {
+      const answered = answer();
       await report().getByRole("button", { name: "Today", exact: true }).click();
+      const { netCents } = await answered;
       await shown();
       const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save as a file" }).click()]);
       expect("the file's name", download.suggestedFilename(), `takings-${today}.csv`);
       const file = await readFile(await download.path(), "utf8");
-      const { netCents } = await takings(today, today);
       expect("in all, in the file", ["By way of paying", "By service"].map(part => file.includes(`${part},In all,,${(netCents / 100).toFixed(2)}`)), [true, true]);
     });
 
@@ -10011,7 +10011,6 @@ const reportsFlow: Flow = {
     });
 
     await step("the browsers are closed", async () => {
-      await finance?.dispose();
       await context.close();
     }, { always: true });
   },

@@ -138,7 +138,15 @@ describe("the takings as a file", () => {
 
   it("never let a name be read as a formula, and quote what holds a comma or a quote", () => {
     const lines = takingsFile(takings, "Sample Hospital", TODAY).split("\r\n");
-    expect(lines).toContain("Cashiers' shifts,\"'=Joyce, \"\"JJ\"\", expected in the drawer\",,2400.00");
+    expect(lines).toContain("Cashiers' shifts,\"'=Joyce, \"\"JJ\"\" (Opened 2 December, 08:00), expected in the drawer\",,2400.00");
+    const named = (name: string) => takingsFile({ ...takings, shifts: [{ ...takings.shifts[0], cashierName: name }] }, "Sample Hospital", TODAY);
+    expect(named("-1+2 (x)")).toContain("Cashiers' shifts,\"'-1+2 (x) (Opened");
+  });
+
+  it("say each shift's times, and who closed it when it was not the cashier", () => {
+    const closed = { ...takings.shifts[0], cashierName: "Joyce", closedAt: "2026-12-02T14:40:00Z", declaredCashCents: 230_000, varianceCents: -10_000, closedBy: "f", closedByName: "Ann" };
+    const lines = takingsFile({ ...takings, shifts: [closed] }, "Sample Hospital", TODAY).split("\r\n");
+    expect(lines).toContain("Cashiers' shifts,\"Joyce (2 December, 08:00 to 17:40; closed by Ann), difference\",,-100.00");
   });
 
   it("are named for their days", () => {

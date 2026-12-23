@@ -1,11 +1,10 @@
 "use client";
 
-import type { Shift, Takings } from "@/lib/reports";
+import type { Takings } from "@/lib/reports";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { businessDate, clockTime, printedDateThisYear } from "@/lib/dates";
 import { formatKes } from "@/lib/money";
-import { closedByAnother, countSaid, differenceSaid, lessSaid, PAYBILL_ROWS } from "@/lib/reports";
+import { closedByAnother, countSaid, differenceSaid, lessSaid, PAYBILL_ROWS, shiftTimes } from "@/lib/reports";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
@@ -45,19 +44,6 @@ function Figures({ head, lines }: { head: string[]; lines: Line[] }) {
       </table>
     </div>
   );
-}
-
-/** When a shift ran: "Opened 1 December, 08:02", or "1 December, 08:02 to 17:40". */
-function shiftTimes(shift: Shift, today: string): string {
-  const at = (instant: string) => {
-    const when = new Date(instant);
-    return en.dates.dayAndTime(printedDateThisYear(businessDate(when), today), clockTime(when));
-  };
-  if (shift.closedAt === null)
-    return words.opened(at(shift.openedAt));
-  const closed = new Date(shift.closedAt);
-  const sameDay = businessDate(closed) === businessDate(new Date(shift.openedAt));
-  return words.openedAndClosed(at(shift.openedAt), sameDay ? clockTime(closed) : at(shift.closedAt));
 }
 
 /**

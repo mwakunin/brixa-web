@@ -13,7 +13,8 @@ import { unwrap } from "@/lib/api/refusal";
  * facility's money: read when days are chosen, or chosen again, and never
  * because the window was looked at or the connection came back. A read with
  * no answer is not sent again by itself either: the API may have read and
- * audited it, so asking again is the member of staff's Try again.
+ * audited it, so asking again is the member of staff's Try again. Nor does
+ * one wait offline to be sent on reconnect: it fails at once, and says so.
  */
 export function useTakings({ from, to }: Days) {
   return useQuery({
@@ -24,5 +25,6 @@ export function useTakings({ from, to }: Days) {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     retry: false,
+    networkMode: "always",
   });
 }

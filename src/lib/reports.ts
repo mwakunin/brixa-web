@@ -7,7 +7,7 @@ import type { paths } from "@/lib/api/schema";
 import type { DayProblem, Days } from "@/lib/controlled-drugs";
 
 import { rangeChecked } from "@/lib/controlled-drugs";
-import { addDays, daysFrom, printedDate } from "@/lib/dates";
+import { addDays, businessDate, clockTime, daysFrom, printedDate, printedDateThisYear } from "@/lib/dates";
 import { formatKes } from "@/lib/money";
 import { en } from "@/strings/en";
 
@@ -94,6 +94,19 @@ export function closedByAnother(shift: Pick<Shift, "cashierId" | "closedBy" | "c
   return shift.closedBy !== null && shift.closedBy !== shift.cashierId ? shift.closedByName : null;
 }
 
+/** When a shift ran: "Opened 1 December, 08:02", or "1 December, 08:02 to 17:40". */
+export function shiftTimes(shift: Pick<Shift, "openedAt" | "closedAt">, today: string): string {
+  const at = (instant: string) => {
+    const when = new Date(instant);
+    return en.dates.dayAndTime(printedDateThisYear(businessDate(when), today), clockTime(when));
+  };
+  if (shift.closedAt === null)
+    return words.opened(at(shift.openedAt));
+  const closed = new Date(shift.closedAt);
+  const sameDay = businessDate(closed) === businessDate(new Date(shift.openedAt));
+  return words.openedAndClosed(at(shift.openedAt), sameDay ? clockTime(closed) : at(shift.closedAt));
+}
+
 /** So many, of what: "1 payment", "3 payments". */
 export function countSaid(count: number, one: string, many: string): string {
   return `${count.toLocaleString("en-GB")} ${count === 1 ? one : many}`;
@@ -108,7 +121,7 @@ export function amountForFile(cents: number): string {
 
 /** One cell of a comma-separated file: quoted when it holds a comma, a quote or a line break, and never read as a formula. */
 function cell(value: string): string {
-  const safe = /^[=+\-@\t\r]/.test(value) && !/^-\d/.test(value) ? `'${value}` : value;
+  const safe = /^[=+\-@\t\r]/.test(value) && !/^-\d+(?:\.\d+)?$/.test(value) ? `'${value}` : value;
   return /[",\r\n]/.test(safe) ? `"${safe.replaceAll("\"", "\"\"")}"` : safe;
 }
 
@@ -145,7 +158,8 @@ export function takingsFile(takings: Takings, facilityName: string, today: strin
   for (const key of PAYBILL_ROWS)
     add(f.paybill, words.paybill[key], takings.mpesa[key]);
   for (const shift of takings.shifts) {
-    const name = shift.cashierName ?? words.someone;
+    const closer = closedByAnother(shift);
+    const name = f.shift(shift.cashierName ?? words.someone, shiftTimes(shift, today), closer);
     add(f.shifts, f.expected(name), { amountCents: shift.expectedCashCents });
     if (shift.declaredCashCents !== null)
       add(f.shifts, f.counted(name), { amountCents: shift.declaredCashCents });

@@ -3225,6 +3225,7 @@ export const en = {
       reversed: "Reversed",
       paybill: "The paybill's own count",
       shifts: "Cashiers' shifts",
+      shift: (name: string, when: string, closer: string | null) => `${name} (${when}${closer ? `; closed by ${closer}` : ""})`,
       expected: (name: string) => `${name}, expected in the drawer`,
       counted: (name: string) => `${name}, counted`,
       difference: (name: string) => `${name}, difference`,

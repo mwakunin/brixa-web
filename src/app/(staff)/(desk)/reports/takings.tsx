@@ -39,6 +39,8 @@ export function TakingsReport() {
   const [problems, setProblems] = useState<Partial<Record<keyof Days, DaysProblem>>>({});
   const [printed, setPrinted] = useState<{ takings: Takings; at: Date } | null>(null);
   const takings = useTakings(shown);
+  // After a read that failed, the takings read before are not shown, printed or saved as if just read.
+  const current = takings.isError ? undefined : takings.data;
   useEffect(() => head.current?.focus(), []);
 
   /** Reads these days: again, when they are the days shown. */
@@ -69,22 +71,29 @@ export function TakingsReport() {
   }
 
   function print() {
-    if (!takings.data)
+    if (!current)
       return;
-    const data = takings.data;
-    flushSync(() => setPrinted({ takings: data, at: new Date() }));
+    flushSync(() => setPrinted({ takings: current, at: new Date() }));
     window.print();
   }
 
   function save() {
-    if (!takings.data)
+    if (!current)
       return;
-    const file = new Blob([takingsFile(takings.data, facility.name, today)], { type: "text/csv;charset=utf-8" });
+    const file = new Blob([takingsFile(current, facility.name, today)], { type: "text/csv;charset=utf-8" });
     const link = document.createElement("a");
     link.href = URL.createObjectURL(file);
-    link.download = takingsFileName(takings.data);
+    link.download = takingsFileName(current);
     link.click();
     URL.revokeObjectURL(link.href);
+  }
+
+  /** The choice pressed, while it still means the days shown: after midnight, Today no longer does. */
+  function pressed(one: Choice) {
+    if (one !== choice || one === "other")
+      return one === choice;
+    const days = daysOf(one, today);
+    return days.from === shown.from && days.to === shown.to;
   }
 
   function day(which: keyof Days, label: string) {
@@ -105,7 +114,7 @@ export function TakingsReport() {
     );
   }
 
-  const ready = takings.data !== undefined && !takings.isFetching;
+  const ready = current !== undefined && !takings.isFetching;
 
   return (
     <section aria-label={words.takings} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
@@ -118,7 +127,7 @@ export function TakingsReport() {
           <legend className="pb-2.5 text-lg font-semibold">{words.whichDays}</legend>
           <div className="flex flex-wrap gap-2">
             {CHOICES.map(one => (
-              <Pressed key={one} pressed={choice === one} disabled={takings.isFetching} onClick={() => choose(one)}>
+              <Pressed key={one} pressed={pressed(one)} disabled={takings.isFetching} onClick={() => choose(one)}>
                 {words.choices[one]}
               </Pressed>
             ))}
@@ -138,9 +147,9 @@ export function TakingsReport() {
             <Button variant="link" className="self-start" onClick={() => void takings.refetch()}>{en.errors.tryAgain}</Button>
           </Alert>
         )}
-        {takings.data && (
+        {current && (
           <>
-            <TakingsFigures takings={takings.data} today={today} />
+            <TakingsFigures takings={current} today={today} />
             <p className="text-secondary-foreground">{words.workedOut(clockTime(new Date(takings.dataUpdatedAt)))}</p>
           </>
         )}
