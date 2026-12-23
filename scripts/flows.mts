@@ -10092,17 +10092,22 @@ const leftShiftFlow: Flow = {
       await page.getByRole("region", { name: "Shifts left open" }).getByText("Flows Newcomer's shift").waitFor({ state: "detached" });
     });
 
-    await step("what the flow left is put away: the shift closed and the made-up cashier's access ended", async () => {
-      if (facilityId !== "" && shiftId !== "" && (await shiftNow()).closedAt === null)
-        expect("closing the shift", (await reader().post(`${API_URL}/cashier-shifts/${shiftId}/close`, { headers: { ...as(), "idempotency-key": `flows-${RUN}-left-close` }, data: { declaredCashCents: 150_000 } })).status(), 200);
-      if (admin && facilityId !== "" && memberId !== "") {
-        const members = (await (await admin.get(`${API_URL}/staff/members`, { headers: as() })).json()).members as { id: string }[];
-        if (members.some(one => one.id === memberId))
-          expect("ending their access", (await admin.post(`${API_URL}/staff/members/${memberId}/end-access`, { headers: as() })).status(), 200);
+    // Access is ended first: until then the API refuses anyone but the cashier the close.
+    await step("what the flow left is put away: the made-up cashier's access ended and the shift closed", async () => {
+      try {
+        if (admin && facilityId !== "" && memberId !== "") {
+          const members = (await (await admin.get(`${API_URL}/staff/members`, { headers: as() })).json()).members as { id: string }[];
+          if (members.some(one => one.id === memberId))
+            expect("ending their access", (await admin.post(`${API_URL}/staff/members/${memberId}/end-access`, { headers: as() })).status(), 200);
+        }
+        if (facilityId !== "" && shiftId !== "" && (await shiftNow()).closedAt === null)
+          expect("closing the shift", (await reader().post(`${API_URL}/cashier-shifts/${shiftId}/close`, { headers: { ...as(), "idempotency-key": `flows-${RUN}-left-close` }, data: { declaredCashCents: 150_000 } })).status(), 200);
       }
-      await finance?.dispose();
-      await admin?.dispose();
-      await context.close();
+      finally {
+        await finance?.dispose();
+        await admin?.dispose();
+        await context.close();
+      }
     }, { always: true });
   },
 };
