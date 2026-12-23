@@ -102,6 +102,8 @@ function InUse({ point, points, items, itemsFailed, onOpen, use, usedAgain }: { 
   const { state } = save;
   const waiting = waitingIn(state);
   const held = waiting !== null || state.kind === "sending";
+  // A new save waits for an unanswered Stop using: its answer would hide this save's Try again.
+  const stopping = waiting === null && waitingIn(use.state) !== null;
   const edits = waiting ? waiting.body.edits : pointEditsLeft(point, typed);
   const shown = pointShown(point, edits);
   useOnceDone(state, () => setTyped({}));
@@ -205,7 +207,7 @@ function InUse({ point, points, items, itemsFailed, onOpen, use, usedAgain }: { 
           </Alert>
         )}
         {nothing && <p role="status" className="font-semibold">{en.setup.nothingChanged}</p>}
-        <Button className="w-full" disabled={state.kind === "sending"} onClick={press}>
+        <Button className="w-full" disabled={state.kind === "sending" || stopping} onClick={press}>
           {state.kind === "sending" ? en.setup.saving : state.kind === "no_answer" ? en.setup.tryAgain : words.save(point.name)}
         </Button>
         <p className="text-sm text-muted-foreground">{en.setup.keptLine}</p>

@@ -64,6 +64,8 @@ export function StorePanel({ store, stores }: { store: Store; stores: readonly S
   const { state } = save;
   const waiting = waitingIn(state);
   const held = waiting !== null || state.kind === "sending";
+  // A new save waits for an unanswered Stop using: its answer would hide this save's Try again.
+  const stopping = waiting === null && useWaiting !== null;
   const name = waiting ? waiting.body.typed : typed ?? store.name;
   useOnceDone(state, () => setTyped(undefined));
 
@@ -138,7 +140,7 @@ export function StorePanel({ store, stores }: { store: Store; stores: readonly S
                   </Alert>
                 )}
                 {nothing && <p role="status" className="font-semibold">{en.setup.nothingChanged}</p>}
-                <Button className="w-full" disabled={state.kind === "sending"} onClick={press}>
+                <Button className="w-full" disabled={state.kind === "sending" || stopping} onClick={press}>
                   {state.kind === "sending" ? en.setup.saving : state.kind === "no_answer" ? en.setup.tryAgain : words.save(store.name)}
                 </Button>
                 <p className="text-sm text-muted-foreground">{en.setup.keptLine}</p>
