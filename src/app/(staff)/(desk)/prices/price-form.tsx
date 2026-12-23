@@ -77,7 +77,7 @@ export function PriceForm({ draft, setDraft, items, changes, onAsked, onStartAga
   // list does, so the item's Done is not kept for a form opened again.
   const adding = useAwaitedAmong(ADDING).length > 0;
   const shown = waiting?.body.draft ?? draft;
-  const asked = changes ? askedPrices(changes, today) : new Map<string, AskedPrice[]>();
+  const asked = changes ? askedPrices(changes) : new Map<string, AskedPrice[]>();
   const byId = new Map((items ?? []).map(item => [item.id, item]));
 
   // Asked for, here or while the desk showed something else: the desk shows it.
@@ -216,7 +216,7 @@ export function PriceForm({ draft, setDraft, items, changes, onAsked, onStartAga
   );
 }
 
-/** Each item chosen: today's price, and the new one to type, with what is asked for it already. */
+/** Each item chosen: today's price, and the new one to type, with the next price approved and what waits for approval. */
 function PriceTable({ draft, byId, asked, today, held, problems, onType, onRemove }: {
   draft: PricesDraft;
   byId: Map<string, PricedItem>;
@@ -252,10 +252,11 @@ function PriceTable({ draft, byId, asked, today, held, problems, onType, onRemov
                 <td className="py-2.5 pr-3">
                   <span className="block font-semibold">{name}</span>
                   {item && <span className="block text-sm text-muted-foreground">{words.itemLine(words.kinds[item.category], item.code)}</span>}
+                  {item && item.nextCashPriceCents !== null && item.nextCashPriceFrom !== null && item.nextCashPriceFrom > today && (
+                    <span className="block text-sm text-secondary-foreground">{words.alreadyApproved(formatKes(item.nextCashPriceCents), fromDay(item.nextCashPriceFrom, today))}</span>
+                  )}
                   {already.map(one => (
-                    <span key={one.changeId} className="block text-sm text-secondary-foreground">
-                      {one.status === "pending" ? words.alreadyWaiting(formatKes(one.cents), fromDay(one.from, today)) : words.alreadyApproved(formatKes(one.cents), fromDay(one.from, today))}
-                    </span>
+                    <span key={one.changeId} className="block text-sm text-secondary-foreground">{words.alreadyWaiting(formatKes(one.cents), fromDay(one.from, today))}</span>
                   ))}
                   {item && <PrintedName item={item} held={held} />}
                 </td>

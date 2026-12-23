@@ -5,7 +5,7 @@ import { emptyWalkIn, offeredTests, testsMatching, walkInBody, walkInFieldProble
 const malaria = { id: "t-1", billableItemId: "i-1", code: "MRDT", name: "Malaria rapid test", specimenType: "blood" as const, isActive: true, sensitiveCategory: null, analytes: [] };
 const count = { ...malaria, id: "t-2", billableItemId: "i-2", code: "FBC", name: "Full blood count" };
 const retired = { ...malaria, id: "t-3", billableItemId: "i-3", code: "ESR", name: "ESR", isActive: false };
-const item = (id: string, cashPriceCents: number | null) => ({ id, code: id, name: id, category: "lab" as const, isActive: true, printedName: null, cashPriceCents });
+const item = (id: string, cashPriceCents: number | null) => ({ id, code: id, name: id, category: "lab" as const, isActive: true, printedName: null, cashPriceCents, nextCashPriceCents: null, nextCashPriceFrom: null });
 
 describe("the body sent for an outside request", () => {
   it("names the requester as the form does, with the tests chosen", () => {

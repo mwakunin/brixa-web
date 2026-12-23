@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import type { PriceChange, PricedItem, PricesDraft } from "./prices";
 
-import { askedAgain, askedPrices, DECIDED_SHOWN, emptyPrices, fromDay, ITEMS_SHOWN, itemsFound, mayKeepPrices, newItemChecked, priceCents, pricesChecked, printedTaken, REASON_NOTE_MAX, requestsListed, toggled, typedPrice } from "./prices";
+import { approvedSince, askedAgain, askedPrices, DECIDED_SHOWN, emptyPrices, fromDay, ITEMS_SHOWN, itemsFound, mayKeepPrices, newItemChecked, priceCents, pricesChecked, printedTaken, REASON_NOTE_MAX, requestsListed, toggled, typedPrice } from "./prices";
 
 const TODAY = "2026-12-22";
 
-const item = (over: Partial<PricedItem>): PricedItem => ({ id: "i-1", code: "LAB-FBC", name: "Full blood count", category: "lab", isActive: true, printedName: null, cashPriceCents: 80_000, ...over });
+const item = (over: Partial<PricedItem>): PricedItem => ({ id: "i-1", code: "LAB-FBC", name: "Full blood count", category: "lab", isActive: true, printedName: null, cashPriceCents: 80_000, nextCashPriceCents: null, nextCashPriceFrom: null, ...over });
 const change = (over: Partial<PriceChange>): PriceChange => ({
   id: "c-1",
   status: "pending",
@@ -109,15 +109,15 @@ describe("an item not on the list", () => {
 });
 
 describe("what is asked for an item already", () => {
-  it("is what waits, and what is approved from a later day, soonest first", () => {
+  it("is what waits for approval, soonest first: one approved comes with the item", () => {
     const asked = askedPrices([
       change({ id: "c-3", effectiveFrom: "2027-01-01" }),
+      change({ id: "c-1", effectiveFrom: "2026-12-30" }),
       change({ id: "c-2", status: "approved", effectiveFrom: "2026-12-24" }),
-      change({ id: "c-4", status: "approved", effectiveFrom: TODAY }),
       change({ id: "c-5", status: "rejected" }),
       change({ id: "c-6", status: "withdrawn" }),
-    ], TODAY);
-    expect(asked.get("i-1")?.map(one => [one.changeId, one.status, one.from])).toEqual([["c-2", "approved", "2026-12-24"], ["c-3", "pending", "2027-01-01"]]);
+    ]);
+    expect(asked.get("i-1")?.map(one => [one.changeId, one.from])).toEqual([["c-1", "2026-12-30"], ["c-3", "2027-01-01"]]);
     expect(asked.has("i-2")).toBe(false);
   });
 });
@@ -160,5 +160,22 @@ describe("the price list found", () => {
 describe("the day new prices start", () => {
   it("is said as today, tomorrow, or the date", () => {
     expect([fromDay(TODAY, TODAY), fromDay("2026-12-23", TODAY), fromDay("2027-01-01", TODAY), fromDay("2026-12-30", TODAY)]).toEqual(["today", "tomorrow", "1 January 2027", "30 December"]);
+  });
+});
+
+describe("approvedSince", () => {
+  it("says when a request waiting at the last read is approved now, by anyone", () => {
+    expect(approvedSince([change({})], [change({ status: "approved" })])).toBe(true);
+  });
+
+  it("says when an approved request is new to the list", () => {
+    expect(approvedSince([], [change({ status: "approved" })])).toBe(true);
+  });
+
+  it("is quiet on the first read, when nothing changed, and when a request is rejected or withdrawn", () => {
+    expect(approvedSince(undefined, [change({ status: "approved" })])).toBe(false);
+    expect(approvedSince([change({ status: "approved" })], [change({ status: "approved" })])).toBe(false);
+    expect(approvedSince([change({})], [change({ status: "rejected" })])).toBe(false);
+    expect(approvedSince([change({})], [])).toBe(false);
   });
 });

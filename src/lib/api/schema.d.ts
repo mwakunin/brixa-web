@@ -2645,7 +2645,7 @@ export interface paths {
         put?: never;
         /**
          * End a member's access
-         * @description When they leave. Their next request here is answered as a stranger's, whatever sign-in it carries; their work elsewhere is not touched. What they recorded stays, under their name. Invited again, they come back with what the invitation offers, and no private records. Not one's own (`your_own_access`). A cashier's open shift stays open, and the answer says so.
+         * @description When they leave. Their next request here is answered as a stranger's, whatever sign-in it carries; their work elsewhere is not touched. What they recorded stays, under their name. Invited again, they come back with what the invitation offers, and no private records. Not one's own (`your_own_access`). A cashier's open shift stays open, and the answer says so: finance or the facility admin counts it and closes it (`GET /cashier-shifts?leftOpen=true`).
          */
         post: {
             parameters: {
@@ -33317,7 +33317,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The item catalogue, with today's cash prices */
+        /** The item catalogue, with today's cash prices and the next ones approved */
         get: {
             parameters: {
                 query?: never;
@@ -33349,6 +33349,8 @@ export interface paths {
                                 isActive: boolean;
                                 printedName: string | null;
                                 cashPriceCents: number | null;
+                                nextCashPriceCents: number | null;
+                                nextCashPriceFrom: string | null;
                             }[];
                         };
                     };
@@ -33460,6 +33462,8 @@ export interface paths {
                             isActive: boolean;
                             printedName: string | null;
                             cashPriceCents: number | null;
+                            nextCashPriceCents: number | null;
+                            nextCashPriceFrom: string | null;
                         };
                     };
                 };
@@ -38238,11 +38242,13 @@ export interface paths {
         };
         /**
          * Recent shifts, newest first
-         * @description At most 50, for finance to review.
+         * @description At most 50, for finance to review. With `leftOpen=true`, every shift still open whose cashier's access has ended, or who no longer holds a role that takes money: a drawer for finance or the facility admin to count and close.
          */
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    leftOpen?: "true";
+                };
                 header: {
                     /** @description The facility this request acts in */
                     "x-facility-id": string;
@@ -38271,6 +38277,9 @@ export interface paths {
                                 openingFloatCents: number;
                                 closedAt: string | null;
                                 declaredCashCents: number | null;
+                                /** Format: uuid */
+                                closedBy: string | null;
+                                closedByName: string | null;
                                 cashCents: number;
                                 cardCents: number;
                                 paymentCount: number;
@@ -38324,6 +38333,40 @@ export interface paths {
                     content: {
                         "application/json": {
                             message: string;
+                        };
+                    };
+                };
+                /** @description Unknown filter */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "fieldName"
+                             *           ],
+                             *           "message": "Expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
                         };
                     };
                 };
@@ -38383,6 +38426,9 @@ export interface paths {
                             openingFloatCents: number;
                             closedAt: string | null;
                             declaredCashCents: number | null;
+                            /** Format: uuid */
+                            closedBy: string | null;
+                            closedByName: string | null;
                             cashCents: number;
                             cardCents: number;
                             paymentCount: number;
@@ -38546,6 +38592,9 @@ export interface paths {
                                 openingFloatCents: number;
                                 closedAt: string | null;
                                 declaredCashCents: number | null;
+                                /** Format: uuid */
+                                closedBy: string | null;
+                                closedByName: string | null;
                                 cashCents: number;
                                 cardCents: number;
                                 paymentCount: number;
@@ -38670,6 +38719,9 @@ export interface paths {
                             openingFloatCents: number;
                             closedAt: string | null;
                             declaredCashCents: number | null;
+                            /** Format: uuid */
+                            closedBy: string | null;
+                            closedByName: string | null;
                             cashCents: number;
                             cardCents: number;
                             paymentCount: number;
@@ -38794,8 +38846,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Close my shift
-         * @description With the cash counted in the drawer. Answers with what was expected and the variance.
+         * Close a shift
+         * @description With the cash counted in the drawer. Answers with what was expected and the variance. A cashier closes their own (`not_your_shift`). Once its cashier's access has ended, or they no longer hold a role that takes money, the finance manager or the facility admin counts the drawer and closes it, and is recorded as closing it; until then it is theirs (`cashier_still_here`). Refunds the cashier started paying out are finished or released first (`payout_held`, `cashier_payout_held`).
          */
         post: {
             parameters: {
@@ -38836,6 +38888,9 @@ export interface paths {
                             openingFloatCents: number;
                             closedAt: string | null;
                             declaredCashCents: number | null;
+                            /** Format: uuid */
+                            closedBy: string | null;
+                            closedByName: string | null;
                             cashCents: number;
                             cardCents: number;
                             paymentCount: number;
@@ -45049,6 +45104,9 @@ export interface paths {
                                 openingFloatCents: number;
                                 closedAt: string | null;
                                 declaredCashCents: number | null;
+                                /** Format: uuid */
+                                closedBy: string | null;
+                                closedByName: string | null;
                                 cashCents: number;
                                 cardCents: number;
                                 paymentCount: number;

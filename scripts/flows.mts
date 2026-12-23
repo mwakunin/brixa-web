@@ -9715,7 +9715,7 @@ const staffFlow: Flow = {
 
 const pricesFlow: Flow = {
   name: "prices",
-  about: "finance opens Prices, chooses an item from the list beside today's price and is told what is missing; asks for its new price through a lost answer under one key; sees it waiting and said beside the item, withdraws it and asks again with it; the administrator rejects it, and finance reads why and puts its price back in New prices; adds a new item, told what is missing first, with what bills print, then has it print its own name; the item stays, and every request left waiting is withdrawn",
+  about: "finance opens Prices, chooses an item from the list beside today's price and is told what is missing; asks for its new price through a lost answer under one key; sees it waiting and said beside the item, withdraws it and asks again with it; the administrator rejects it, and finance reads why and puts its price back in New prices; adds a new item, told what is missing first, with what bills print, then has it print its own name; asks for its price from tomorrow, which the administrator approves, and reads it beside the item from the price list; the item stays, and every request left waiting is withdrawn",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -9862,6 +9862,26 @@ const pricesFlow: Flow = {
       await line.getByText("Saved: bills from now on print it.").waitFor();
       expect("what bills print, said", await line.getByText(/^Bills print “/).count(), 0);
       expect("its own name, printed", (await itemsNow()).filter(one => one.code === CODE).map(one => one.printedName), [null]);
+    });
+
+    await step("the new item's price, asked from tomorrow and approved by the administrator, is said beside it from the price list, not from the request", async () => {
+      await form.getByLabel(`${ITEM}, new price in shillings`).fill("50");
+      await form.getByRole("button", { name: "Supplier's price" }).click();
+      await form.getByLabel("Anything to add (needed for Other)").fill(NOTE);
+      await askOne.click();
+      await opened.getByText("Asked: waiting for approval").waitFor();
+      const made = (await itemsNow()).find(one => one.code === CODE)!;
+      const { id } = (await ours()).find(one => one.status === "pending" && one.lines.some(line => line.billableItemId === made.id))!;
+      expect("approving it", (await admin!.post(`${API_URL}/price-changes/${id}/approve`, { headers: as() })).status(), 200);
+      // The request alone would no longer say it: the desk reads the price list without the requests.
+      await page.route(`${API_URL}/price-changes`, route => (route.request().method() === "GET" ? route.fulfill({ json: { changes: [] } }) : route.fallback()));
+      await page.reload();
+      await page.getByLabel("Find an item").fill(CODE.toLowerCase());
+      await page.getByRole("list", { name: "The price list" }).getByRole("button").filter({ hasText: ITEM }).first().click();
+      await form.getByText("Approved already: KES 50 from tomorrow").waitFor().catch(() => {
+        throw new Error("the price approved from tomorrow: not said beside the item");
+      });
+      await page.unroute(`${API_URL}/price-changes`);
       await form.getByRole("button", { name: "Start again" }).click();
     });
 
@@ -9973,7 +9993,129 @@ const samePersonFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, staffFlow, pricesFlow, samePersonFlow, leftFlow];
+const leftShiftFlow: Flow = {
+  name: "left-shift",
+  about: "a made-up cashier opens a shift and their access is ended with it open; finance, on the Money desk, finds it under Shifts left open, is told the count is missing, and closes it with the drawer counted through a lost answer under one key; the shift says how the drawer came out and who closed it, and leaves the list",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    let admin: APIRequestContext | null = null;
+    let finance: APIRequestContext | null = null;
+    let facilityId = "";
+    let memberId = "";
+    let shiftId = "";
+    interface Shift { id: string; cashierId: string; closedAt: string | null; declaredCashCents: number | null; closedBy: string | null; closedByName: string | null }
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    // The administrator reads until finance has signed in, in the browser: one sign-in each a run.
+    const reader = () => (finance ?? admin)!;
+    const leftOpen = async () => {
+      const answered = await reader().get(`${API_URL}/cashier-shifts?leftOpen=true`, { headers: as() });
+      expect("reading the shifts left open", answered.status(), 200);
+      return (await answered.json()).shifts as Shift[];
+    };
+    const shiftNow = async () => {
+      const answered = await reader().get(`${API_URL}/cashier-shifts/${shiftId}`, { headers: as() });
+      expect("reading the shift", answered.status(), 200);
+      return answered.json() as Promise<Shift>;
+    };
+
+    await step("a made-up cashier opens a shift with KES 1,500 in the drawer, and their access is ended with it open", async () => {
+      const who = await newcomer("left-shift");
+      admin = await elsewhereAs("admin");
+      facilityId = ((await (await admin.get(`${API_URL}/me/facilities`)).json()).facilities as { id: string; name: string }[]).find(one => one.name === "Sample Hospital")!.id;
+      const members = (await (await admin.get(`${API_URL}/staff/members`, { headers: as() })).json()).members as { id: string; email: string }[];
+      memberId = members.find(one => one.email === who.email)!.id;
+      expect("making them a cashier", (await admin.put(`${API_URL}/staff/members/${memberId}/roles`, { headers: as(), data: { roles: ["cashier"] } })).status(), 200);
+      const cashier = await request.newContext();
+      try {
+        await apiSignIn(cashier, who.email, who.password, who.secret);
+        const opened = await cashier.post(`${API_URL}/cashier-shifts`, { headers: { ...as(), "idempotency-key": `flows-${RUN}-left-shift` }, data: { openingFloatCents: 150_000 } });
+        expect("opening the shift", opened.status(), 201);
+        shiftId = ((await opened.json()) as Shift).id;
+      }
+      finally {
+        await cashier.dispose();
+      }
+      const ended = await admin.post(`${API_URL}/staff/members/${memberId}/end-access`, { headers: as() });
+      expect("ending their access, the shift said open", [ended.status(), ((await ended.json()) as { openShift: boolean }).openShift], [200, true]);
+      expect("the shift, left open", (await leftOpen()).some(one => one.id === shiftId), true);
+    });
+
+    await step("finance finds it on the Money desk under Shifts left open, with what should be in the drawer; Close with nothing typed says the count is missing", async () => {
+      await authRoom(1);
+      await signInAs(page, seeded("finance"), SEED_PASSWORD);
+      await page.waitForURL("**/approvals");
+      sessions.set(seeded("finance"), await context.storageState());
+      finance = await elsewhereAs("finance");
+      await page.locator("header").getByRole("link", { name: "Money" }).click();
+      await page.waitForURL("**/money");
+      const listed = page.getByRole("region", { name: "Shifts left open" }).getByRole("listitem").filter({ hasText: "Flows Newcomer's shift" });
+      await listed.first().waitFor();
+      expect("one shift of the made-up cashier", await listed.count(), 1);
+      await listed.getByText("KES 1,500 should be in the drawer").waitFor();
+      await listed.getByRole("button", { name: "Count and close Flows Newcomer's shift" }).click();
+      expect("the shift, in the address", new URL(page.url()).searchParams.get("shift"), shiftId);
+      await heading(page).filter({ hasText: "Flows Newcomer's shift" }).waitFor();
+      await page.getByText("Should be in the drawer", { exact: true }).waitFor();
+      await page.getByRole("button", { name: "Close the shift" }).click();
+      await page.getByText("Give the cash counted in whole shillings").waitFor();
+      expect("still open", (await shiftNow()).closedAt, null);
+    });
+
+    await step("counted at KES 1,400 and closed through a lost answer, it is closed once, under one key: KES 100 short, closed by finance, and gone from the list", async () => {
+      await page.getByLabel("Cash counted in the drawer, in shillings").fill("1400");
+      const keys: (string | undefined)[] = [];
+      let lost = false;
+      const call = `${API_URL}/cashier-shifts/${shiftId}/close`;
+      await page.route(call, async (route) => {
+        keys.push(route.request().headers()["idempotency-key"]);
+        if (lost)
+          return route.continue();
+        lost = true;
+        await route.fetch();
+        await route.abort("connectionreset");
+      });
+      await page.getByRole("button", { name: "Close the shift" }).click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("the count, held", await page.getByLabel("Cash counted in the drawer, in shillings").isEnabled(), false);
+      await page.getByRole("button", { name: "Try again: close the shift" }).click();
+      const closed = page.getByRole("status").filter({ hasText: "The shift is closed" });
+      await closed.waitFor();
+      await page.unroute(call);
+      expect("sent twice under one key", [keys.length, new Set(keys).size, keys[0] !== undefined], [2, 1, true]);
+      const shift = await shiftNow();
+      expect("closed at the count, by someone other than its cashier", [shift.declaredCashCents, shift.closedBy !== null && shift.closedBy !== shift.cashierId], [140_000, true]);
+      const said = await closed.innerText();
+      if (!said.includes("Counted KES 1,400; KES 1,500 was expected. KES 100 short.") || !said.includes(`Closed by ${shift.closedByName},`))
+        throw new Error(`the closed shift reads ${JSON.stringify(said)}`);
+      expect("gone from the list", (await leftOpen()).some(one => one.id === shiftId), false);
+      await page.getByRole("region", { name: "Shifts left open" }).getByText("Flows Newcomer's shift").waitFor({ state: "detached" });
+    });
+
+    // Access is ended first: until then the API refuses anyone but the cashier the close.
+    await step("what the flow left is put away: the made-up cashier's access ended and the shift closed", async () => {
+      try {
+        if (admin && facilityId !== "" && memberId !== "") {
+          const members = (await (await admin.get(`${API_URL}/staff/members`, { headers: as() })).json()).members as { id: string }[];
+          if (members.some(one => one.id === memberId))
+            expect("ending their access", (await admin.post(`${API_URL}/staff/members/${memberId}/end-access`, { headers: as() })).status(), 200);
+        }
+        // A shift opened whose answer was lost is found by its cashier.
+        if (facilityId !== "" && shiftId === "" && memberId !== "")
+          shiftId = (await leftOpen()).find(one => one.cashierId === memberId)?.id ?? "";
+        if (facilityId !== "" && shiftId !== "" && (await shiftNow()).closedAt === null)
+          expect("closing the shift", (await reader().post(`${API_URL}/cashier-shifts/${shiftId}/close`, { headers: { ...as(), "idempotency-key": `flows-${RUN}-left-close` }, data: { declaredCashCents: 150_000 } })).status(), 200);
+      }
+      finally {
+        await finance?.dispose();
+        await admin?.dispose();
+        await context.close();
+      }
+    }, { always: true });
+  },
+};
+
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, staffFlow, pricesFlow, samePersonFlow, leftFlow, leftShiftFlow];
 
 // ---------------------------------------------------------------------------
 // The run
