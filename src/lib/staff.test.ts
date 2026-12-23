@@ -66,7 +66,7 @@ describe("the professions roles need a licence in", () => {
   });
 
   it("keeps roles the desk does not offer", () => {
-    expect(keptRoles(["auditor", "cashier", "ward_nurse"])).toEqual(["auditor", "ward_nurse"]);
+    expect(keptRoles(["claims_officer", "cashier", "ward_nurse"])).toEqual(["claims_officer", "ward_nurse"]);
   });
 });
 

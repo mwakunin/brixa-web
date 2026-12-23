@@ -9897,6 +9897,125 @@ const pricesFlow: Flow = {
   },
 };
 
+const reportsFlow: Flow = {
+  name: "reports",
+  about: "finance opens Reports and sees today's takings as the API worked them out; each day chosen is read once, days typed only once shown, and too many are refused unread; the takings are saved as a file and printed, alone on the paper",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    const today = new Date(Date.now() + 3 * 3_600_000).toISOString().slice(0, 10);
+    const dayBefore = (date: string, days = 1) => new Date(Date.parse(date) - days * 86_400_000).toISOString().slice(0, 10);
+    const said = (date: string) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "long", year: "numeric" }).format(new Date(date));
+    const kes = (cents: number) => `${cents < 0 ? "-" : ""}KES ${Math.trunc(Math.abs(cents) / 100).toLocaleString("en-GB")}${cents % 100 === 0 ? "" : `.${String(Math.abs(cents % 100)).padStart(2, "0")}`}`;
+    const report = () => page.getByRole("region", { name: "Takings", exact: true });
+    const sheet = page.locator(".print-sheet");
+    const reads: { from: string | null; to: string | null }[] = [];
+    page.on("request", (made) => {
+      const url = new URL(made.url());
+      if (made.method() === "GET" && url.pathname === "/reports/takings")
+        reads.push({ from: url.searchParams.get("from"), to: url.searchParams.get("to") });
+    });
+    /** The takings the API answered the screen's next read with. */
+    const answer = () => page.waitForResponse(got => got.request().method() === "GET" && new URL(got.url()).pathname === "/reports/takings")
+      .then(async (got) => {
+        expect("reading the takings", got.status(), 200);
+        return got.json() as Promise<{ netCents: number }>;
+      });
+    /** What each In all row shows, in its last cell. */
+    const inAllShown = async () => Promise.all((await report().getByRole("row", { name: /^In all/ }).all()).map(async row => (await row.getByRole("cell").last().innerText()).trim()));
+    /** Waits for the read under way to be answered. */
+    const shown = () => report().getByText("Working out the takings…").waitFor({ state: "detached" });
+
+    await step("finance opens Reports from the header, and today's takings are read once, and show what the API worked out", async () => {
+      await authRoom(1);
+      await signInAs(page, seeded("finance"), SEED_PASSWORD);
+      await page.waitForURL("**/approvals");
+      sessions.set(seeded("finance"), await context.storageState());
+      const answered = answer();
+      await page.locator("header").getByRole("link", { name: "Reports", exact: true }).click();
+      await page.waitForURL("**/reports");
+      await report().getByText(`Today, ${said(today)}`, { exact: true }).waitFor();
+      await shown();
+      await report().getByRole("row", { name: /^In all/ }).first().waitFor();
+      expect("reads", reads, [{ from: today, to: today }]);
+      const { netCents } = await answered;
+      expect("in all, in both tables", await inAllShown(), [kes(netCents), kes(netCents)]);
+      await report().getByRole("rowheader", { name: "To check before it is placed" }).waitFor();
+    });
+
+    await step("yesterday is read once when pressed, and shows what the API worked out, and today again when pressed again", async () => {
+      reads.length = 0;
+      const answered = answer();
+      await report().getByRole("button", { name: "Yesterday", exact: true }).click();
+      await report().getByText(`Yesterday, ${said(dayBefore(today))}`, { exact: true }).waitFor();
+      const { netCents } = await answered;
+      await shown();
+      expect("yesterday in all, in both tables", await inAllShown(), [kes(netCents), kes(netCents)]);
+      await report().getByRole("button", { name: "Today", exact: true }).click();
+      await shown();
+      await report().getByRole("button", { name: "Today", exact: true }).click();
+      await shown();
+      await report().getByText(`Today, ${said(today)}`, { exact: true }).waitFor();
+      expect("reads", reads, [{ from: dayBefore(today), to: dayBefore(today) }, { from: today, to: today }, { from: today, to: today }]);
+    });
+
+    await step("other days are read only once shown, and more than a month is refused without a read", async () => {
+      reads.length = 0;
+      await report().getByRole("button", { name: "Other days", exact: true }).click();
+      const first = report().getByLabel("First day");
+      await first.fill(dayBefore(today, 40));
+      await report().getByLabel("Last day").fill(today);
+      await report().getByRole("button", { name: "Show these days" }).click();
+      await report().getByText("Choose at most 31 days: a month.").waitFor();
+      expect("reads", reads, []);
+      const from = `${today.slice(0, 8)}01`;
+      await first.fill(from);
+      await report().getByRole("button", { name: "Show these days" }).click();
+      await shown();
+      expect("reads", reads, [{ from, to: today }]);
+    });
+
+    await step("saved as a file, the takings are named for their days and hold what is shown", async () => {
+      const answered = answer();
+      await report().getByRole("button", { name: "Today", exact: true }).click();
+      const { netCents } = await answered;
+      await shown();
+      const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save as a file" }).click()]);
+      expect("the file's name", download.suggestedFilename(), `takings-${today}.csv`);
+      const file = await readFile(await download.path(), "utf8");
+      expect("in all, in the file", ["By way of paying", "By service"].map(part => file.includes(`${part},In all,,${(netCents / 100).toFixed(2)}`)), [true, true]);
+    });
+
+    await step("printed, the takings are alone on the paper, under the facility's name", async () => {
+      await page.evaluate(() => {
+        const seen = globalThis as unknown as { printed: number; print: () => void };
+        seen.printed = 0;
+        seen.print = () => {
+          seen.printed += 1;
+        };
+      });
+      await page.getByRole("button", { name: "Print", exact: true }).click();
+      await sheet.waitFor({ state: "attached" });
+      expect("times printed", await page.evaluate(() => (globalThis as unknown as { printed: number }).printed), 1);
+      expect("on the screen", await sheet.isVisible(), false);
+      await page.emulateMedia({ media: "print" });
+      try {
+        expect("on the paper", await sheet.isVisible(), true);
+        expect("the desk, on the paper", await page.locator("main").isVisible(), false);
+        await sheet.getByText("Takings, Sample Hospital", { exact: true }).waitFor();
+        await sheet.getByText(`Today, ${said(today)}`, { exact: true }).waitFor();
+      }
+      finally {
+        await page.emulateMedia({ media: null });
+      }
+    });
+
+    await step("the browsers are closed", async () => {
+      await context.close();
+    }, { always: true });
+  },
+};
+
 const samePersonFlow: Flow = {
   name: "same-person",
   about: "the administrator opens the records registered twice from Staff, finds a made-up mark, showing the more if asked, and opens it without opening either record; is told why is missing, then undoes it with why, and the list no longer has it",
@@ -10115,7 +10234,7 @@ const leftShiftFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, staffFlow, pricesFlow, samePersonFlow, leftFlow, leftShiftFlow];
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, staffFlow, pricesFlow, reportsFlow, samePersonFlow, leftFlow, leftShiftFlow];
 
 // ---------------------------------------------------------------------------
 // The run

@@ -12,9 +12,13 @@ describe("the desks a person has", () => {
     expect(desksFor(["nurse"]).map(desk => desk.id)).toEqual(["triage"]);
   });
 
-  it("are Approvals, Money and Prices for a finance manager, and Staff after Approvals for the facility admin", () => {
-    expect(desksFor(["finance_manager"]).map(desk => desk.id)).toEqual(["approvals", "money", "prices"]);
-    expect(desksFor(["facility_admin"]).map(desk => desk.id)).toEqual(["approvals", "staff", "money", "prices", "stock", "deliveries", "counts", "write-offs", "controlled-drugs"]);
+  it("are Approvals, Money, Prices and Reports for a finance manager, and Staff after Approvals for the facility admin", () => {
+    expect(desksFor(["finance_manager"]).map(desk => desk.id)).toEqual(["approvals", "money", "prices", "reports"]);
+    expect(desksFor(["facility_admin"]).map(desk => desk.id)).toEqual(["approvals", "staff", "money", "prices", "reports", "stock", "deliveries", "counts", "write-offs", "controlled-drugs"]);
+  });
+
+  it("are Reports alone for the auditor", () => {
+    expect(desksFor(["auditor"]).map(desk => desk.id)).toEqual(["reports"]);
   });
 
   it("add Approvals for someone standing in for one who decides, after their own desks, and nothing else of the role", () => {
@@ -28,7 +32,7 @@ describe("the desks a person has", () => {
   });
 
   it("are none while no desk for their roles is built", () => {
-    expect(desksFor(["auditor"])).toEqual([]);
+    expect(desksFor(["claims_officer"])).toEqual([]);
     expect(desksFor([])).toEqual([]);
   });
 

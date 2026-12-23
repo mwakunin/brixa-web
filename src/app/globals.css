@@ -220,4 +220,16 @@
       font: 9pt sans-serif;
     }
   }
+  /* A report's figures, which read down a page. */
+  .print-sheet[data-page="portrait"] {
+    page: portrait-sheet;
+  }
+  @page portrait-sheet {
+    size: A4 portrait;
+    margin: 14mm 14mm 16mm;
+    @bottom-right {
+      content: "Page " counter(page) " of " counter(pages);
+      font: 9pt sans-serif;
+    }
+  }
 }
