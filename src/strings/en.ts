@@ -3285,7 +3285,7 @@ export const en = {
     addClinic: "Add a clinic",
     addPharmacy: "Set up the pharmacy store",
     noTriage: "No triage point in use: new visits join no queue.",
-    twoTriage: "More than one triage point is in use: new visits join no queue. Stop using all but one.",
+    twoTriage: "More than one triage point is in use: new visits join no triage queue. Stop using all but one.",
     noClinic: "No clinic in use: triage has nowhere to send patients.",
     noPharmacy: "No pharmacy store yet: stock, deliveries, counts and the opening stock wait for it.",
     waiting: (count: number) => `${count} waiting`,
