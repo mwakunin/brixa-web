@@ -163,9 +163,9 @@ export function RefundPanel({ id, listed, listRead }: {
   }
 
   const stage = payoutStage(refund, facility.membershipId);
-  // Cash and card come out of the shift: not started, nor paid, with none open. The API refuses paying; starting it
-  // would only hold it.
-  const needsShift = (shown.method === "cash" || shown.method === "card") && shift.data === null;
+  // Cash and card come out of the shift: not started, nor paid, with none open, nor before the shift is read. The API
+  // refuses paying; starting it would only hold it.
+  const needsShift = (shown.method === "cash" || shown.method === "card") && shift.data == null;
   const startedAt = refund.payoutStartedAt ? printedSince(new Date(refund.payoutStartedAt), today) : "";
 
   function send(sending: Paying) {
@@ -299,7 +299,9 @@ export function RefundPanel({ id, listed, listRead }: {
           ? paid.documentId && <Button ref={main} variant="second" onClick={() => printAgain(paid.documentId!)}>{words.printAgain}</Button>
           : (stage !== "theirs" || waiting) && (
               <>
-                {needsShift && !waiting && <p className="font-semibold text-caution-foreground">{words.noShift}</p>}
+                {needsShift && !waiting && (
+                  <p className="font-semibold text-caution-foreground">{shift.data === null ? words.noShift : words.shiftUnread}</p>
+                )}
                 <div className="flex flex-wrap gap-3">
                   <Button ref={main} className="flex-[1_1_300px]" disabled={state.kind === "sending" || (needsShift && !waiting)} onClick={press}>
                     {mainLabel({ sending: state.kind === "sending", step, starts: stage === "open", amount })}
