@@ -93,7 +93,7 @@ In Chrome or Edge, make one profile per desk (the profile menu, then **Add**) an
 
 **Before each task:** hand the person the card and let them read it. Say "start when you are ready". Start the stopwatch at their first click or keypress.
 
-**Stop the stopwatch** when the screen shows the task done: the patient sent on and gone from the list, the receipt or slip shown, the booking made, or the shift closed. At the lab and the pharmacy it stops when the screen says **Collected**, **Saved for a second person to check**, **Verified**, **Prepared** or **Handed over to** the patient.
+**Stop the stopwatch** when the screen confirms the task is done, whatever the desk: a message saying what was done (the patient in the next queue, **Collected**, **Saved for a second person to check**, **Verified**, **Prepared**, **Handed over to** the patient, the booking, the shift closed), or the receipt or slip shown. Where no message shows, the patient leaving the list is the stop.
 
 **While they work:**
 - Say nothing, and don't point. Watch the screen and their face.
