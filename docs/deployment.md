@@ -67,6 +67,7 @@ brixa-api's `docs/deployment.md` §6 runs the app beside the API on one VM, from
   ```
 
   The build stops if `NEXT_PUBLIC_API_URL` is missing. The address is built into the app's code (§2), so staging and production each need a build of their own.
+- **Built on a release:** the **Image** workflow (`.github/workflows/image.yml`) builds it when a release is tagged (`git tag v1.2.3 && git push origin v1.2.3`, the same number as brixa-api's) and pushes it to GitHub's container registry as `ghcr.io/<owner>/brixa-web:1.2.3`. It builds for the address in the repository variable `NEXT_PUBLIC_API_URL` (Settings, Secrets and variables, Actions, Variables), and is skipped until that is set. After the first push, check in the package's settings that it is **private**. Another domain, such as staging, is built by hand as above.
 - **It runs** `node server.js` as the `node` user, on `PORT` and `HOSTNAME`: 3000 on every interface by default. `compose.yaml` sets 127.0.0.1, so it cannot be reached from outside the VM. Programs on the VM itself can still reach it, and the internet reaches it only through Caddy.
 - **It holds nothing**, and needs no secret. It serves the screens, and the browser calls the API itself (§1).
 - **`NEXT_OUTPUT=standalone`** makes the standalone build, and only the `Dockerfile` sets it. Elsewhere, `pnpm build` and `pnpm start` work as before, as in §3.
