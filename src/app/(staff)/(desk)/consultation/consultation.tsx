@@ -8,7 +8,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { QueueEntry } from "@/lib/triage";
 
 import { CallIn, CallInNext } from "@/components/call-in";
-import { DeskLayout } from "@/components/desk-layout";
+import { DeskLayout, useChosenAgain } from "@/components/desk-layout";
 import { useWorking } from "@/components/facility-gate";
 import { type Gone, goneAction } from "@/components/patient-gone";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -262,6 +262,7 @@ function QueueList({ clinic, onChangeClinic, mine, others, waiting, withYouId, r
 }) {
   const id = useId();
   const now = useNow();
+  const again = useChosenAgain();
   return (
     <section aria-label={words.queue(clinic)} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
@@ -280,7 +281,11 @@ function QueueList({ clinic, onChangeClinic, mine, others, waiting, withYouId, r
                     <button
                       type="button"
                       aria-pressed={pressed}
-                      onClick={() => onChoose(entry.entryId)}
+                      onClick={() => {
+                        onChoose(entry.entryId);
+                        if (pressed)
+                          again();
+                      }}
                       className={cn(
                         "flex min-h-[60px] w-full flex-col items-start justify-center gap-1 rounded-lg border px-3.5 py-2.5 text-left",
                         pressed ? "border-selected bg-selected-tint shadow-[inset_0_0_0_1px_var(--selected)]" : "border-border bg-card hover:border-border-strong",

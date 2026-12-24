@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { PageFailed, PageLoading } from "@/components/page-states";
 import { useSigningOut } from "@/hooks/use-sign-out";
@@ -23,6 +23,10 @@ import { en } from "@/strings/en";
  * yet, and the API answers them nothing else: they are sent to set it up,
  * and brought back here afterwards.
  *
+ * Another person signed in meanwhile, in another tab, is not shown this
+ * page: it starts afresh at their own desk, so nothing read, typed or held
+ * for the first stays in memory for the next.
+ *
  * Hiding a page is a convenience: the API still checks every call.
  */
 export function SessionGate({ children }: { children: React.ReactNode }) {
@@ -30,19 +34,25 @@ export function SessionGate({ children }: { children: React.ReactNode }) {
   const signedOut = !isPending && !error && !data;
   const notSetUp = data !== null && data !== undefined && data.user.twoFactorEnabled !== true;
   const leaving = useSigningOut();
+  const [firstUser, setFirstUser] = useState<string | null>(null);
+  if (data && firstUser === null)
+    setFirstUser(data.user.id);
+  const someoneElse = data !== null && data !== undefined && firstUser !== null && data.user.id !== firstUser;
 
   useEffect(() => {
     const here = window.location.pathname + window.location.search;
     // Signing out goes to the sign-in page by itself, remembering nothing; if it fails, this looks again.
     if (signedOut && !leaving)
       window.location.replace(signInHref(here));
+    else if (someoneElse)
+      window.location.replace("/");
     else if (notSetUp)
       window.location.replace(setUpSignInHref(here));
-  }, [signedOut, notSetUp, leaving]);
+  }, [signedOut, someoneElse, notSetUp, leaving]);
 
   if (error && !data)
     return <PageFailed message={en.errors.offline} onRetry={() => void refetch()} />;
-  if (!data || notSetUp)
+  if (!data || notSetUp || someoneElse)
     return <PageLoading message={en.session.checking} />;
   return children;
 }

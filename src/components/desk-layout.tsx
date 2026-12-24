@@ -1,18 +1,29 @@
 "use client";
 
 import { List, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { createContext, use, useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
+
+const ChosenAgain = createContext<() => void>(() => {});
+
+/**
+ * For an item of the list that is already open: choosing it again closes the
+ * list too, and takes the keyboard to the panel, as choosing another does.
+ */
+export function useChosenAgain(): () => void {
+  return use(ChosenAgain);
+}
 
 /**
  * A desk's two parts: its list on the left and what is open on the right.
  * On an upright tablet, narrower than 1024 px (board 4b), the list fills the
  * screen while nothing is open; once something is, it moves behind a button
  * in a bar above the panel, and opens over it from the left. Choosing from it
- * closes it, and the keyboard goes to the panel's heading.
+ * closes it, and the keyboard goes to the panel's heading; an item already
+ * open says so with `useChosenAgain`.
  */
 export function DeskLayout({ list, title, listName, count = null, open, openKey, who = null, whoLead = en.desk.withYouNow, listWidth = "lg:w-[320px] xl:w-[360px] 2xl:w-[400px]", children }: {
   /** The list, which takes the height and width given here. */
@@ -49,6 +60,10 @@ export function DeskLayout({ list, title, listName, count = null, open, openKey,
     setShown(false);
     setChosen(chosen + 1);
   }
+  const again = useCallback(() => {
+    setShown(false);
+    setChosen(known => known + 1);
+  }, []);
   useEffect(() => {
     if (chosen === 0 || !window.matchMedia("(max-width: 1023.98px)").matches)
       return;
@@ -130,7 +145,7 @@ export function DeskLayout({ list, title, listName, count = null, open, openKey,
           </Button>
         )}
         {!open && <h1 className="text-title font-bold lg:hidden">{title}</h1>}
-        {list}
+        <ChosenAgain value={again}>{list}</ChosenAgain>
       </div>
       <div ref={panelRef} className={cn("flex min-h-0 min-w-0 flex-1", !open && "max-lg:hidden")}>
         {children}

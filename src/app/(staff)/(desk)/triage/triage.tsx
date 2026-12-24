@@ -8,7 +8,7 @@ import type { QueueEntry, TriageDraft } from "@/lib/triage";
 
 import { useWorking } from "@/components/facility-gate";
 import { CallIn, CallInNext } from "@/components/call-in";
-import { DeskLayout } from "@/components/desk-layout";
+import { DeskLayout, useChosenAgain } from "@/components/desk-layout";
 import { type Gone, goneAction } from "@/components/patient-gone";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -183,6 +183,7 @@ function QueueList({ mine, others, waiting, withYouId, read, failure, onRetry, o
 }) {
   const id = useId();
   const now = useNow();
+  const again = useChosenAgain();
   return (
     <section aria-label={words.queue} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-5">
       <h2 className="text-lg font-semibold">{words.withYou}</h2>
@@ -197,7 +198,11 @@ function QueueList({ mine, others, waiting, withYouId, read, failure, onRetry, o
                     <button
                       type="button"
                       aria-pressed={pressed}
-                      onClick={() => onChoose(entry.entryId)}
+                      onClick={() => {
+                        onChoose(entry.entryId);
+                        if (pressed)
+                          again();
+                      }}
                       className={cn(
                         "flex min-h-[60px] w-full flex-col justify-center rounded-lg border px-3.5 py-2.5 text-left",
                         pressed ? "border-selected bg-selected-tint shadow-[inset_0_0_0_1px_var(--selected)]" : "border-border bg-card hover:border-border-strong",

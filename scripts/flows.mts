@@ -3139,7 +3139,7 @@ const triageFlow: Flow = {
       await page.getByRole("group", { name: /^Allergies/ }).getByText("not asked before").waitFor();
     });
 
-    await step("on an upright tablet the queue is behind Waiting: it opens over the form with the keyboard at Close, and Escape puts it away, the keyboard back at Waiting", async () => {
+    await step("on an upright tablet the queue is behind Waiting: it opens over the form with the keyboard at Close, and Escape puts it away, the keyboard back at Waiting; choosing the patient already open puts it away too, the keyboard at their form", async () => {
       await page.setViewportSize({ width: 768, height: 1024 });
       const queue = page.getByRole("region", { name: "Waiting for triage" });
       const waiting = page.getByRole("button", { name: /^Waiting/ });
@@ -3155,6 +3155,10 @@ const triageFlow: Flow = {
       await waiting.click();
       await page.getByRole("button", { name: "Close", exact: true }).click();
       await queue.waitFor({ state: "hidden" });
+      await waiting.click();
+      await queue.getByRole("button", { name: new RegExp(`^${name}`) }).click();
+      await queue.waitFor({ state: "hidden" });
+      expect("the keyboard, at the patient's heading", await focused(heading(page).filter({ hasText: name })), true);
       await page.setViewportSize({ width: 1366, height: 768 });
       await queue.waitFor();
       expect("no Waiting button at a desk's size", await waiting.isVisible(), false);

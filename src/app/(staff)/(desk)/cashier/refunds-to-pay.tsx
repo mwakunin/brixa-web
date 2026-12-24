@@ -4,6 +4,7 @@ import { useId } from "react";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { useWorking } from "@/components/facility-gate";
+import { useChosenAgain } from "@/components/desk-layout";
 import { Button } from "@/components/ui/button";
 import { useBusinessDate } from "@/hooks/use-business-date";
 import { useRefundsToPay } from "@/hooks/use-payments";
@@ -26,6 +27,7 @@ export function RefundsToPay({ chosenId, onChoose }: { chosenId: string | null; 
   const today = useBusinessDate();
   const { facility } = useWorking();
   const toPay = useRefundsToPay();
+  const again = useChosenAgain();
   const refunds = toPay.data;
   if (!toPay.isError && (!refunds || refunds.length === 0))
     return null;
@@ -51,7 +53,11 @@ export function RefundsToPay({ chosenId, onChoose }: { chosenId: string | null; 
                 <button
                   type="button"
                   aria-pressed={pressed}
-                  onClick={() => onChoose(refund.id)}
+                  onClick={() => {
+                    onChoose(refund.id);
+                    if (pressed)
+                      again();
+                  }}
                   className={cn(
                     "flex min-h-[60px] w-full items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-left",
                     pressed ? "border-selected bg-selected-tint shadow-[inset_0_0_0_1px_var(--selected)]" : "border-border bg-card hover:border-border-strong",

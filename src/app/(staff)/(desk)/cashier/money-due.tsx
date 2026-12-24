@@ -5,6 +5,7 @@ import { useId } from "react";
 import type { DueVisit } from "@/lib/cashier";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { useChosenAgain } from "@/components/desk-layout";
 import { Button } from "@/components/ui/button";
 import { useMoneyDue } from "@/hooks/use-cashier";
 import { failureText } from "@/lib/api/refusal";
@@ -19,6 +20,7 @@ import { en } from "@/strings/en";
 export function MoneyDue({ chosenId, onChoose }: { chosenId: string | null; onChoose: (visit: DueVisit) => void }) {
   const id = useId();
   const due = useMoneyDue();
+  const again = useChosenAgain();
   const visits = due.data;
   return (
     <section aria-labelledby={id} className="flex flex-col gap-2.5 rounded-xl border border-border bg-card p-5">
@@ -38,7 +40,11 @@ export function MoneyDue({ chosenId, onChoose }: { chosenId: string | null; onCh
                       <button
                         type="button"
                         aria-pressed={pressed}
-                        onClick={() => onChoose(visit)}
+                        onClick={() => {
+                          onChoose(visit);
+                          if (pressed)
+                            again();
+                        }}
                         className={cn(
                           "flex min-h-[60px] w-full items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-left",
                           pressed ? "border-selected bg-selected-tint shadow-[inset_0_0_0_1px_var(--selected)]" : "border-border bg-card hover:border-border-strong",
