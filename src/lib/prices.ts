@@ -30,11 +30,12 @@ export function mayKeepPrices(roles: readonly MembershipRole[]): boolean {
 }
 
 /**
- * The kinds of item added here: those any desk can charge once priced. A
- * lab test needs the lab's setup, a medicine its stock item from the item
- * sheet, and a consultation fee its clinic.
+ * The kinds of item added here: those any desk can charge once priced, and
+ * a consultation fee, charged once it is chosen for its clinic on Setup. A
+ * lab test needs the lab's setup, and a medicine its stock item from the
+ * item sheet.
  */
-export const NEW_ITEM_KINDS = ["procedure", "service", "other"] as const satisfies readonly ItemKind[];
+export const NEW_ITEM_KINDS = ["consultation", "procedure", "service", "other"] as const satisfies readonly ItemKind[];
 export type NewItemKind = (typeof NEW_ITEM_KINDS)[number];
 
 /** The most the API takes as one price: KES 10,000,000. */
