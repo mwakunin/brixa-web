@@ -11,7 +11,7 @@ Decided on 2026-12-24: the test runs on the owner's laptop, one person at a time
 - **One laptop, one person at a time.** A browser profile for each desk is signed in before anyone arrives. Between people, you switch windows; nobody signs in during the test.
 - **Each role, in turn:** a short training session (at most 10 minutes) on the first patient in that desk's list, then the tasks on that role's cards, timed. The training session shows the desk once and names its main button, nothing more.
 - **Every desk starts with its own work waiting.** The seed puts patients at each step of a visit, so nobody waits for another desk. Each step holds enough for the training session and **three people timed** in each role. Where a card names a patient, the three people have a card each, marked **A**, **B** and **C**, so nobody repeats what the one before already did. For a fourth person in a role, seed again between groups (section 3, "Starting again").
-- **Order:** front desk, triage, doctor, lab, lab supervisor, pharmacy, cashier. The order does not matter to the data: every desk has its own patients.
+- **Order:** front desk, triage, doctor, lab, lab supervisor, pharmacy, cashier. Every desk has its own patients, with one exception: the lab supervisor needs the results the lab's people save, so the lab goes before the lab supervisor (section 5).
 - **Made-up data only.** People type only what is on their cards. Nobody types a real patient's details, even to try something.
 - **What the laptop cannot show:** M-Pesa (the laptop is not connected to Safaricom), the upright tablet layout, the hospital's own computers and network, and two people working at once. Those are tried on the production server before real patients go in.
 
@@ -40,6 +40,7 @@ The seeded visits are that day's, so seed on the morning itself.
 ### Start afresh, in `brixa-api`
 
 ```sh
+docker compose up -d --wait    # PostgreSQL and Redis, ready before going on
 docker exec hospital-postgres-dev dropdb -U hospital --maintenance-db=postgres --force hospital_dev
 docker exec hospital-postgres-dev createdb -U hospital hospital_dev
 pnpm db:migrate
@@ -92,7 +93,7 @@ In Chrome or Edge, make one profile per desk (the profile menu, then **Add**) an
 
 **Before each task:** hand the person the card and let them read it. Say "start when you are ready". Start the stopwatch at their first click or keypress.
 
-**Stop the stopwatch** when the screen shows the task done: the patient sent on and gone from the list, the receipt or slip shown, the booking made, or the shift closed.
+**Stop the stopwatch** when the screen shows the task done: the patient sent on and gone from the list, the receipt or slip shown, the booking made, or the shift closed. At the lab and the pharmacy it stops when the screen says **Collected**, **Saved for a second person to check**, **Verified** or **Prepared, and waiting to be handed over**.
 
 **While they work:**
 - Say nothing, and don't point. Watch the screen and their face.
