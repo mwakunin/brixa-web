@@ -10,7 +10,7 @@ Decided on 2026-12-24: the test runs on the owner's laptop, one person at a time
 
 - **One laptop, one person at a time.** A browser profile for each desk is signed in before anyone arrives. Between people, you switch windows; nobody signs in during the test.
 - **Each role, in turn:** a short training session (at most 10 minutes) on the first patient in that desk's list, then the tasks on that role's cards, timed. The training session shows the desk once and names its main button, nothing more.
-- **Every desk starts with its own work waiting.** The seed puts patients at each step of a visit, so nobody waits for another desk. Each step holds enough for the training session and **three people timed**. For more people, seed again between groups (section 3, "Starting again").
+- **Every desk starts with its own work waiting.** The seed puts patients at each step of a visit, so nobody waits for another desk. Each step holds enough for the training session and **three people timed** in each role. Where a card names a patient, the three people have a card each, marked **A**, **B** and **C**, so nobody repeats what the one before already did. For a fourth person in a role, seed again between groups (section 3, "Starting again").
 - **Order:** front desk, triage, doctor, lab, lab supervisor, pharmacy, cashier. The order does not matter to the data: every desk has its own patients.
 - **Made-up data only.** People type only what is on their cards. Nobody types a real patient's details, even to try something.
 - **What the laptop cannot show:** M-Pesa (the laptop is not connected to Safaricom), the upright tablet layout, the hospital's own computers and network, and two people working at once. Those are tried on the production server before real patients go in.
@@ -92,7 +92,7 @@ In Chrome or Edge, make one profile per desk (the profile menu, then **Add**) an
 
 **Before each task:** hand the person the card and let them read it. Say "start when you are ready". Start the stopwatch at their first click or keypress.
 
-**Stop the stopwatch** when the task is done: the patient has left their list, or the receipt or slip is printed or shown.
+**Stop the stopwatch** when the screen shows the task done: the patient sent on and gone from the list, the receipt or slip shown, the booking made, or the shift closed.
 
 **While they work:**
 - Say nothing, and don't point. Watch the screen and their face.
@@ -118,15 +118,12 @@ The first patient in each desk's list is from the plain seed: use them for the t
 
 **Training:** Wanjiru Gathoni, phone 0700 000 201, has been here before. Start her visit.
 
-| Task | Card |
-|---|---|
-| 1. A returning patient | "I have been here before. My name is Kevin Ochieng." Start his visit today. |
-| 2. A returning patient, by phone | "I came last year. My number is 0700 000 203." She is Purity Wangari. Start her visit today. |
-| 3. A new patient | Brenda Achola, female, born 12 March 1995, phone 0700 000 301. She has no ID card with her. Register her and start her visit. |
-| 4. A new patient, a child | Zawadi Mutheu, a girl, born 2 May 2023, with her mother, whose phone is 0700 000 302. Register her and start her visit. |
-| 5. A booking | Aminah Hassan's mother asks to book her at the Dental clinic next Monday. Book it. |
-
-Spare cards, for a fourth person: Hassan Abdi, phone 0700 000 204, has been here before (start his visit); Kelvin Mutai, male, born 2 August 1979, phone 0700 000 303, no ID card with him (register him and start his visit).
+| Task | Person A | Person B | Person C |
+|---|---|---|---|
+| 1. A returning patient | "I have been here before. My name is Kevin Ochieng." Start his visit today. | "I came last year. My number is 0700 000 203." She is Purity Wangari. Start her visit today. | "I have been here before. My name is Hassan Abdi." Start his visit today. |
+| 2. A new patient | Brenda Achola, female, born 12 March 1995, phone 0700 000 301, no ID card with her. Register her and start her visit. | Kelvin Mutai, male, born 2 August 1979, phone 0700 000 303, no ID card with him. Register him and start his visit. | Lydia Wairegi, female, born 7 November 1988, phone 0700 000 305, no ID card with her. Register her and start her visit. |
+| 3. A new patient, a child | Zawadi Mutheu, a girl, born 2 May 2023, with her mother, whose phone is 0700 000 302. Register her and start her visit. | Baraka Odera, a boy, born 19 September 2021, with his father, whose phone is 0700 000 304. Register him and start his visit. | Neema Jelimo, a girl, born 30 January 2024, with her mother, whose phone is 0700 000 306. Register her and start her visit. |
+| 4. A booking | Aminah Hassan's mother asks to book her at the Dental clinic next Monday. Book it. | Amina Wambui Karanja asks to be booked at the General OPD next Wednesday. Book it. | Peter Otieno asks to come back to the General OPD in two weeks. Book it. |
 
 ### Triage
 
@@ -140,6 +137,14 @@ Each card is the patient's readings. Give the one for whoever is called in. Send
 | Collins Barasa | Cough and fever | 38.4 | 96 | 22 | 122/78 | 71 kg |
 | Beatrice Moraa | Painful knees | 37.1 | 72 | 16 | 152/92 | 58 kg |
 | Victor Kipchumba (6) | Fever since yesterday | 38.6 | 110 | 26 | | 20 kg |
+| Fatuma Halake | Headache and fever | 38.0 | 90 | 20 | 128/82 | 76 kg |
+| Kennedy Otiende | Chest pain on and off | 36.8 | 84 | 18 | 158/96 | 88 kg |
+| Gladys Chepkemoi | Pain in the stomach | 37.3 | 82 | 18 | 110/70 | 60 kg |
+| Samson Langat (9) | Cough for a week | 37.8 | 104 | 24 | | 27 kg |
+| Anyone else, 12 or older | Fever for two days | 37.9 | 88 | 18 | 120/80 | 65 kg |
+| Anyone else, under 12 | Fever and cough | 38.2 | 112 | 26 | | 18 kg |
+
+The ten named patients are enough for the training session and three tasks each for three people. The last two cards are for patients the front desk sent on during the test.
 
 | Task | Card |
 |---|---|
@@ -151,7 +156,7 @@ Each card is the patient's readings. Give the one for whoever is called in. Send
 
 | Patient | Card |
 |---|---|
-| Lilian Adhiambo, Joseph Nyaga, Sharon Chepngetich, Felix Wafula | Fever, headache and joint pains for two days. You suspect malaria. Write the complaint, record malaria as the diagnosis, not confirmed yet, and order a malaria test. |
+| Lilian Adhiambo, Joseph Nyaga, Sharon Chepngetich, Felix Wafula, and anyone else sent on from triage | Fever, headache and joint pains for two days. You suspect malaria. Write the complaint, record malaria as the diagnosis, not confirmed yet, and order a malaria test. |
 
 **A patient back with results** (Mary Chebet is the training patient):
 
@@ -188,6 +193,8 @@ Results cards:
 |---|---|
 | 1, 2 | Check the next results waiting and verify them. (John Kariuki's are the training.) |
 
+Six results wait at the start. Run the lab before the lab supervisor: the results the lab's three people save for checking make up the rest.
+
 ### Pharmacy
 
 | Task | Card |
@@ -201,13 +208,14 @@ Ruth Akinyi's medicine is prepared but **not paid for**. Use her only as a last,
 
 The cashier's shift is already open, with 2,000 shillings in the drawer.
 
-| Task | Card |
-|---|---|
-| Training | Felix Wafula pays everything he owes, in cash, with the exact amount. |
-| 1. Cash | Lilian Adhiambo pays everything she owes, in cash. She gives you 1,000 shillings. Give her the receipt. |
-| 2. Card | Joseph Nyaga pays everything he owes by card. The card slip number is 448812. |
-| 3. Part payment | Sharon Chepngetich can pay only 200 shillings now, in cash. She will pay the rest later. |
-| 4. Closing (last person only) | It is the end of your shift. Count the drawer and close the shift. The observer tells you what the drawer holds. |
+**Training:** Felix Wafula pays everything he owes, in cash, with the exact amount.
+
+| Task | Person A | Person B | Person C |
+|---|---|---|---|
+| 1. Cash | Lilian Adhiambo pays everything she owes, in cash. She gives you 1,000 shillings. Give her the receipt. | Caroline Muthoni pays everything she owes, in cash. She gives you 1,000 shillings. Give her the receipt. | Irene Kemunto pays everything she owes, in cash. She gives you 2,000 shillings. Give her the receipt. |
+| 2. Card | Joseph Nyaga pays everything he owes by card. The card slip number is 448812. | Erick Owino pays everything he owes by card. The card slip number is 448813. | George Maina pays everything he owes by card. The card slip number is 448814. |
+| 3. Part payment | Sharon Chepngetich can pay only 200 shillings now, in cash. She will pay the rest later. | Diana Jeptoo can pay only 200 shillings now, in cash. She will pay the rest later. | Winnie Awuor can pay only 200 shillings now, in cash. She will pay the rest later. |
+| 4. Closing (person C only) | | | It is the end of your shift. Count the drawer and close the shift. The observer tells you what the drawer holds. |
 
 For task 4, tell them the 2,000 float plus the cash taken that day, from the day's cash receipts. A difference is fine: the screen records it. Closing ends the shift, so after task 4 nobody can take money until a shift is opened again.
 
