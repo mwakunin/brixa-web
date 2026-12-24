@@ -8,6 +8,7 @@ import type { QueueEntry, TriageDraft } from "@/lib/triage";
 
 import { useWorking } from "@/components/facility-gate";
 import { CallIn, CallInNext } from "@/components/call-in";
+import { DeskLayout, useChosenAgain } from "@/components/desk-layout";
 import { type Gone, goneAction } from "@/components/patient-gone";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -116,22 +117,31 @@ export function Triage() {
 
   const showSent = sent !== null;
   return (
-    <main className="flex min-h-0 w-full flex-1 gap-5 px-6 py-4">
-      <QueueList
-        mine={mine}
-        others={others}
-        waiting={waiting}
-        withYouId={withYou?.entryId ?? null}
-        read={queue.data !== undefined}
-        failure={queue.error ?? points.error}
-        onRetry={() => {
-          void points.refetch();
-          void queue.refetch();
-        }}
-        onChoose={choose}
-        onCalled={called}
-        nextId={showSent ? (waiting[0]?.entryId ?? null) : null}
-      />
+    <DeskLayout
+      list={(
+        <QueueList
+          mine={mine}
+          others={others}
+          waiting={waiting}
+          withYouId={withYou?.entryId ?? null}
+          read={queue.data !== undefined}
+          failure={queue.error ?? points.error}
+          onRetry={() => {
+            void points.refetch();
+            void queue.refetch();
+          }}
+          onChoose={choose}
+          onCalled={called}
+          nextId={showSent ? (waiting[0]?.entryId ?? null) : null}
+        />
+      )}
+      title={words.queue}
+      listName={words.waiting}
+      count={queue.data ? waiting.length : null}
+      open={showSent || withYou !== null}
+      openKey={showSent ? "sent" : (withYou?.entryId ?? null)}
+      who={showSent ? null : (withYou?.patient.name ?? null)}
+    >
       {showSent
         ? <SentPanel sent={sent} next={waiting[0] ?? null} onCalled={called} />
         : withYou
@@ -153,7 +163,7 @@ export function Triage() {
                 <p className="max-w-[420px] text-secondary-foreground">{words.nobodyWithYouHelp}</p>
               </section>
             )}
-    </main>
+    </DeskLayout>
   );
 }
 
@@ -173,8 +183,9 @@ function QueueList({ mine, others, waiting, withYouId, read, failure, onRetry, o
 }) {
   const id = useId();
   const now = useNow();
+  const again = useChosenAgain();
   return (
-    <section aria-label={words.queue} className="flex min-h-0 w-[300px] shrink-0 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-5 lg:w-[320px] xl:w-[360px] 2xl:w-[400px]">
+    <section aria-label={words.queue} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-5">
       <h2 className="text-lg font-semibold">{words.withYou}</h2>
       {mine.length === 0
         ? <p className="text-muted-foreground">{words.nobody}</p>
@@ -187,7 +198,11 @@ function QueueList({ mine, others, waiting, withYouId, read, failure, onRetry, o
                     <button
                       type="button"
                       aria-pressed={pressed}
-                      onClick={() => onChoose(entry.entryId)}
+                      onClick={() => {
+                        onChoose(entry.entryId);
+                        if (pressed)
+                          again();
+                      }}
                       className={cn(
                         "flex min-h-[60px] w-full flex-col justify-center rounded-lg border px-3.5 py-2.5 text-left",
                         pressed ? "border-selected bg-selected-tint shadow-[inset_0_0_0_1px_var(--selected)]" : "border-border bg-card hover:border-border-strong",

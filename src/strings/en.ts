@@ -1124,6 +1124,11 @@ export const en = {
     patient: "The patient",
     nothing: "Nothing",
     howItWorks: "How this works",
+    /** The bar above the panel on an upright tablet, whose button shows the desk's list (board 4b). */
+    withYouNow: "With you now: ",
+    openNow: "Open: ",
+    workList: "Work list",
+    close: "Close",
   },
   /** The lab: specimens to collect, results to enter and release, and results to check. */
   lab: {
@@ -1619,6 +1624,7 @@ export const en = {
   },
   /** The cashier: who has money due, their bill, and the cashier's own shift. */
   cashier: {
+    work: "The cashier's work",
     pageTitle: "Cashier",
     findPayment: "Find a payment",
     findHelp: "To put a payment right: reverse one recorded by mistake, or give money back.",
@@ -3279,6 +3285,7 @@ export const en = {
     addClinic: "Add a clinic",
     addPharmacy: "Set up the pharmacy store",
     noTriage: "No triage point in use: new visits join no queue.",
+    twoTriage: "More than one triage point is in use: new visits join no triage queue. Stop using all but one.",
     noClinic: "No clinic in use: triage has nowhere to send patients.",
     noPharmacy: "No pharmacy store yet: stock, deliveries, counts and the opening stock wait for it.",
     waiting: (count: number) => `${count} waiting`,

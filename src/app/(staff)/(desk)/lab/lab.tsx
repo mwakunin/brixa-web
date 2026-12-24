@@ -9,6 +9,7 @@ import type { CheckGroup, Rejection, Specimen, ToCollect, Worklist } from "@/lib
 import type { CheckDraft, LabDone, ResultDraft } from "@/lib/lab-press";
 import type { ReasonPick } from "@/lib/reasons";
 
+import { DeskLayout } from "@/components/desk-layout";
 import { Shell } from "@/components/desk-panel";
 import { useWorking } from "@/components/facility-gate";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -16,6 +17,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Part, Row } from "@/components/work-list";
 import { useDebounced } from "@/hooks/use-debounced";
+import { useKept } from "@/hooks/use-kept";
 import { FIND_MAX_LENGTH, FIND_MIN_LENGTH, FOUND_MOST, labWorklistKey, useFoundSpecimens, useLabWorklist } from "@/hooks/use-lab";
 import { hasAction, useAwaitedAmong } from "@/hooks/use-repeat-safe";
 import { apiNow } from "@/lib/api/clock";
@@ -93,7 +95,8 @@ function actionsOf(work: Chosen): string[] {
  * button that does the work (`../api/SPEC.md` §7.9).
  *
  * What is typed for each specimen is kept here, so turning to another and
- * coming back loses nothing. What is chosen is held while the worklist's
+ * coming back loses nothing; with what was pressed and finished, it is kept
+ * while another desk is open too (`hooks/use-kept.ts`). What is chosen is held while the worklist's
  * next read no longer lists it, so a press that stopped short can go on.
  */
 export function LabDesk() {
@@ -105,22 +108,26 @@ export function LabDesk() {
   const [chosen, setChosen] = useState<Chosen | null>(null);
   // What was last done for each piece of work, shown with it whenever it is open: a slip released while the lab was
   // with another patient is still there to print.
-  const [dones, setDones] = useState<Record<string, LabDone[]>>({});
+  const [dones, setDones] = useKept<Record<string, LabDone[]>>("lab:dones", () => ({}));
   // The work finished here, newest first: once it leaves the worklist, it is opened again from here, its slip with it.
-  const [finishedWork, setFinishedWork] = useState<{ key: string; work: Results }[]>([]);
+  const [finishedWork, setFinishedWork] = useKept<{ key: string; work: Results }[]>("lab:finished", () => []);
   // The work pressed here, within reach until what came of it was seen, though the worklist may no longer list it
   // (`lib/pressed-work.ts`).
-  const [pressedWork, setPressedWork] = useState<PressedWork<Chosen>>({});
+  const [pressedWork, setPressedWork] = useKept<PressedWork<Chosen>>("lab:pressed", () => ({}));
   const awaited = useAwaitedAmong(Object.values(pressedWork).flatMap(({ work }) => actionsOf(work)));
-  const [results, setResults] = useState<Record<string, ResultDraft>>({});
-  const [checks, setChecks] = useState<Record<string, CheckDraft>>({});
-  const [whys, setWhys] = useState<Record<string, ReasonPick<Rejection>>>({});
-  const [corrections, setCorrections] = useState<Record<string, CorrectDraft>>({});
+  const [results, setResults] = useKept<Record<string, ResultDraft>>("lab:results", () => ({}));
+  const [checks, setChecks] = useKept<Record<string, CheckDraft>>("lab:checks", () => ({}));
+  const [whys, setWhys] = useKept<Record<string, ReasonPick<Rejection>>>("lab:whys", () => ({}));
+  const [corrections, setCorrections] = useKept<Record<string, CorrectDraft>>("lab:corrections", () => ({}));
   // What is chosen now, for an answer that comes after the lab turned to another.
   const chosenNow = useRef<string | null>(null);
   const key = chosen ? keyOf(chosen) : null;
   useEffect(() => {
     chosenNow.current = key;
+    // Once the desk is left, nothing is looked at: an answer that comes meanwhile is kept for when it is opened again.
+    return () => {
+      chosenNow.current = null;
+    };
   }, [key]);
 
   // A specimen chosen is kept as the worklist last listed it. One chosen for its results that the list has to take
@@ -217,19 +224,26 @@ export function LabDesk() {
     .map(({ key, work }) => ({ key, work, acted: actedHere((work.kind === "specimen" ? results[work.specimen.id]?.results : checks[key]?.acted) ?? {}) }));
 
   return (
-    <main className="flex min-h-0 w-full flex-1 gap-5 px-6 py-4">
-      <WorkList
-        list={list}
-        toCheck={groups.toCheck}
-        waiting={groups.waiting}
-        chosenKey={key}
-        failure={worklist.error}
-        onRetry={() => void worklist.refetch()}
-        onChoose={choose}
-        unanswered={unanswered}
-        notDone={notDone}
-        finished={finishedShown}
-      />
+    <DeskLayout
+      list={(
+        <WorkList
+          list={list}
+          toCheck={groups.toCheck}
+          waiting={groups.waiting}
+          chosenKey={key}
+          failure={worklist.error}
+          onRetry={() => void worklist.refetch()}
+          onChoose={choose}
+          unanswered={unanswered}
+          notDone={notDone}
+          finished={finishedShown}
+        />
+      )}
+      title={words.work}
+      listName={en.desk.workList}
+      open={chosen !== null}
+      openKey={key}
+    >
       {chosen === null
         ? (
             <Shell>
@@ -310,7 +324,7 @@ export function LabDesk() {
                       onDid={what => setDones(known => ({ ...known, [correctKey(chosen.found.id)]: what }))}
                     />
                   )}
-    </main>
+    </DeskLayout>
   );
 }
 
@@ -330,7 +344,7 @@ function WorkList({ list, toCheck, waiting, chosenKey, failure, onRetry, onChoos
 }) {
   const today = businessDate(apiNow());
   return (
-    <section aria-label={words.work} className="flex min-h-0 w-[300px] shrink-0 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-5 lg:w-[320px] xl:w-[360px] 2xl:w-[400px]">
+    <section aria-label={words.work} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-5">
       <FindFinished chosenKey={chosenKey} onChoose={onChoose} />
       {list
         ? (

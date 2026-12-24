@@ -6,6 +6,7 @@ import { useState } from "react";
 
 import type { DueVisit } from "@/lib/cashier";
 
+import { DeskLayout } from "@/components/desk-layout";
 import { type FindTerms, NO_TERMS, PaymentFinder } from "@/components/money/payment-finder";
 import { PaymentPanel } from "@/components/money/payment-panel";
 import { Button } from "@/components/ui/button";
@@ -46,6 +47,9 @@ export function Cashier() {
   const due = useMoneyDue();
   const queryClient = useQueryClient();
 
+  // What the panel shows: on an upright tablet, the list fills the screen while nothing is.
+  const opened = visitId ? `visit:${visitId}` : patientId ? `patient:${patientId}` : refundId ? `refund:${refundId}` : paymentId ? `payment:${paymentId}` : finding ? "find" : null;
+
   function choose(visit: DueVisit) {
     // Choosing a visit is asking to see its bill now: what was read before shows while it is read again.
     void queryClient.invalidateQueries({ queryKey: billKey(visit.encounterId) });
@@ -53,15 +57,23 @@ export function Cashier() {
   }
 
   return (
-    <main className="flex min-h-0 w-full flex-1 gap-5 px-6 py-4">
-      {/* Who has money due, and the shift: a column that scrolls on its own. */}
-      <div className="flex min-h-0 w-[300px] shrink-0 flex-col gap-4 overflow-y-auto lg:w-[340px] xl:w-[380px] 2xl:w-[440px]">
-        <Button variant="second" onClick={() => window.history.replaceState(null, "", "?find")}>{en.cashier.findPayment}</Button>
-        <RefundsToPay chosenId={refundId} onChoose={id => window.history.replaceState(null, "", `?refund=${id}`)} />
-        <YourRequests />
-        <MoneyDue chosenId={visitId} onChoose={choose} />
-        <YourShift />
-      </div>
+    // Who has money due, and the shift: a column that scrolls on its own.
+    <DeskLayout
+      list={(
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+          <Button variant="second" onClick={() => window.history.replaceState(null, "", "?find")}>{en.cashier.findPayment}</Button>
+          <RefundsToPay chosenId={refundId} onChoose={id => window.history.replaceState(null, "", `?refund=${id}`)} />
+          <YourRequests />
+          <MoneyDue chosenId={visitId} onChoose={choose} />
+          <YourShift />
+        </div>
+      )}
+      title={en.cashier.work}
+      listName={en.desk.workList}
+      open={opened !== null}
+      openKey={opened}
+      listWidth="lg:w-[340px] xl:w-[380px] 2xl:w-[440px]"
+    >
       {visitId
         ? (
             <VisitBill
@@ -91,6 +103,6 @@ export function Cashier() {
               <p className="max-w-[420px] text-secondary-foreground">{en.cashier.nobodyChosenHelp}</p>
             </section>
           )}
-    </main>
+    </DeskLayout>
   );
 }

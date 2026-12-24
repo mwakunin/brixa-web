@@ -8,6 +8,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { QueueEntry } from "@/lib/triage";
 
 import { CallIn, CallInNext } from "@/components/call-in";
+import { DeskLayout, useChosenAgain } from "@/components/desk-layout";
 import { useWorking } from "@/components/facility-gate";
 import { type Gone, goneAction } from "@/components/patient-gone";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -196,21 +197,30 @@ export function ConsultationDesk() {
 
   const showSent = sent !== null;
   return (
-    <main className="flex min-h-0 w-full flex-1 gap-5 px-6 py-4">
-      <QueueList
-        clinic={clinic.name}
-        onChangeClinic={open.length > 1 ? () => setChanging(true) : null}
-        mine={mine}
-        others={others}
-        waiting={waiting}
-        withYouId={withYou?.entryId ?? null}
-        read={queue.data !== undefined}
-        failure={queue.error}
-        onRetry={() => void queue.refetch()}
-        onChoose={choose}
-        onCalled={called}
-        nextId={showSent ? (waiting[0]?.entryId ?? null) : null}
-      />
+    <DeskLayout
+      list={(
+        <QueueList
+          clinic={clinic.name}
+          onChangeClinic={open.length > 1 ? () => setChanging(true) : null}
+          mine={mine}
+          others={others}
+          waiting={waiting}
+          withYouId={withYou?.entryId ?? null}
+          read={queue.data !== undefined}
+          failure={queue.error}
+          onRetry={() => void queue.refetch()}
+          onChoose={choose}
+          onCalled={called}
+          nextId={showSent ? (waiting[0]?.entryId ?? null) : null}
+        />
+      )}
+      title={words.queue(clinic.name)}
+      listName={words.waiting}
+      count={queue.data ? waiting.length : null}
+      open={showSent || withYou !== null}
+      openKey={showSent ? "sent" : (withYou?.entryId ?? null)}
+      who={showSent ? null : (withYou?.patient.name ?? null)}
+    >
       {showSent
         ? <SentPanel sent={sent} next={waiting[0] ?? null} onCalled={called} />
         : withYou
@@ -231,7 +241,7 @@ export function ConsultationDesk() {
                 <p className="max-w-[420px] text-secondary-foreground">{words.nobodyWithYouHelp}</p>
               </section>
             )}
-    </main>
+    </DeskLayout>
   );
 }
 
@@ -252,8 +262,9 @@ function QueueList({ clinic, onChangeClinic, mine, others, waiting, withYouId, r
 }) {
   const id = useId();
   const now = useNow();
+  const again = useChosenAgain();
   return (
-    <section aria-label={words.queue(clinic)} className="flex min-h-0 w-[300px] shrink-0 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-5 lg:w-[320px] xl:w-[360px] 2xl:w-[400px]">
+    <section aria-label={words.queue(clinic)} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <p className="font-bold">{clinic}</p>
         {onChangeClinic && <Button variant="link" onClick={onChangeClinic}>{words.changeClinic}</Button>}
@@ -270,7 +281,11 @@ function QueueList({ clinic, onChangeClinic, mine, others, waiting, withYouId, r
                     <button
                       type="button"
                       aria-pressed={pressed}
-                      onClick={() => onChoose(entry.entryId)}
+                      onClick={() => {
+                        onChoose(entry.entryId);
+                        if (pressed)
+                          again();
+                      }}
                       className={cn(
                         "flex min-h-[60px] w-full flex-col items-start justify-center gap-1 rounded-lg border px-3.5 py-2.5 text-left",
                         pressed ? "border-selected bg-selected-tint shadow-[inset_0_0_0_1px_var(--selected)]" : "border-border bg-card hover:border-border-strong",

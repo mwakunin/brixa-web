@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -73,6 +73,9 @@ interface Closing {
  */
 export function LeftShift({ id }: { id: string }) {
   const headingId = useId();
+  // The row's button goes once it is chosen, so the keyboard comes to whose shift this is.
+  const head = useRef<HTMLHeadingElement>(null);
+  useEffect(() => head.current?.focus(), []);
   const today = useBusinessDate();
   const queryClient = useQueryClient();
   const shift = useShift(id);
@@ -121,7 +124,7 @@ export function LeftShift({ id }: { id: string }) {
   const data = shift.data;
   return (
     <section aria-labelledby={headingId} className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto rounded-xl border border-border bg-card px-6 py-5">
-      <h1 id={headingId} className="text-name font-bold">{data ? words.whose(cashierOf(data)) : words.panel}</h1>
+      <h1 ref={head} id={headingId} tabIndex={-1} className="text-name font-bold">{data ? words.whose(cashierOf(data)) : words.panel}</h1>
       {data === undefined && !shift.isError && <p role="status" className="text-muted-foreground">{words.checking}</p>}
       {shift.isError && (
         <Alert variant="problem">

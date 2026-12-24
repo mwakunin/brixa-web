@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { Alerts, StockItem, Store } from "@/lib/stores";
 
@@ -169,6 +169,9 @@ interface LevelBody { level: number }
 function ItemPanel({ item, store }: { item: StockItem; store: Store }) {
   const queryClient = useQueryClient();
   const { facility } = useWorking();
+  // The row's button goes once it is chosen, so the keyboard comes to the item.
+  const head = useRef<HTMLHeadingElement>(null);
+  useEffect(() => head.current?.focus(), []);
   const action = `reorder-level:${store.id}:${item.stockItemId}`;
   const [typed, setTyped] = useState(() => {
     const sent = sentBody<LevelBody>(action);
@@ -213,7 +216,7 @@ function ItemPanel({ item, store }: { item: StockItem; store: Store }) {
     <section aria-label={words.theItem} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
       <div className="flex flex-none flex-col gap-1.5 border-b border-secondary px-6 py-3.5">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-          <h1 className="text-name font-bold">{item.name}</h1>
+          <h1 ref={head} tabIndex={-1} className="text-name font-bold">{item.name}</h1>
           <span className="text-lg text-secondary-foreground">{[item.code, words.onShelf(unitsCounted(item.onHand, item.baseUnit))].join(" · ")}</span>
         </div>
       </div>
