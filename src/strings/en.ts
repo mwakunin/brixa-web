@@ -3295,7 +3295,7 @@ export const en = {
       phoneHint: "The number appointment reminders tell patients to call.",
       phoneProblem: "That is not a phone number the system recognises. Type it as it is dialled, such as 0712 345 678.",
       address: "Address",
-      addressHint: "One line, printed under the hospital's name on every receipt, slip and report issued from now on.",
+      addressHint: "One line, printed under the hospital's name on every receipt and slip issued from now on.",
       addressProblem: "Type the address on one line, up to 200 characters.",
       fixed: "Set when the hospital was added",
       fixedHelp: "Ask support to change any of these.",
