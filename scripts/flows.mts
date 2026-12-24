@@ -2980,7 +2980,7 @@ const moneyFlow: Flow = {
     const refundNow = async () => ((await ok("reading the refunds", cashier!.get(`${API_URL}/refunds`, { headers: as() }))) as { refunds: { id: string; payoutStartedAt: string | null; paidAt: string | null }[] }).refunds.find(refund => refund.id === refundId);
     const toPay = page.getByRole("region", { name: /^To pay out/ });
     const row = toPay.getByRole("button").filter({ hasText: name });
-    await step("once approved, the cashier chooses M-Pesa and starts the payout before any code is asked, and the list says who is paying it out", async () => {
+    await step("once approved, the cashier starts every payout first, cash too, chooses M-Pesa and starts it before any code is asked, and the list says who is paying it out", async () => {
       const approver = await elsewhereAs("finance");
       await ok("approving the refund", approver.post(`${API_URL}/refunds/${refundId}/approve`, { headers: as() }));
       refundApproved = true;
@@ -2989,8 +2989,11 @@ const moneyFlow: Flow = {
       await row.click();
       await heading(page).filter({ hasText: "To pay back KES 300" }).waitFor();
       expect("the address, an id only", new URL(page.url()).search, `?refund=${refundId}`);
-      await page.getByRole("button", { name: "Pay KES 300 and print the slip" }).click();
+      await page.getByRole("button", { name: "Start paying out KES 300" }).click();
       await page.getByText("Choose how it is given back.").waitFor();
+      await page.getByRole("button", { name: "Cash", exact: true }).click();
+      await page.getByRole("button", { name: "Start paying out KES 300" }).waitFor();
+      expect("no way to pay cash before it is started", await page.getByRole("button", { name: "Pay KES 300 and print the slip" }).count(), 0);
       await page.getByRole("button", { name: "M-Pesa", exact: true }).click();
       expect("no code until it is started", await page.getByLabel("M-Pesa code").count(), 0);
       await page.getByRole("button", { name: "Start paying out KES 300" }).click();
