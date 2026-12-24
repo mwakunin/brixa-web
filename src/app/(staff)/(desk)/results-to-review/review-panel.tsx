@@ -274,7 +274,7 @@ export function ReviewPanel({ row: listed, pick, setPick, callBack, setCallBack,
         <HowItWorks lines={[words.howOff, words.howTreat, words.howEveryone, words.howNote, words.howBook]} />
       </Work>
       <Foot>
-        {state.kind === "no_answer" && (
+        {(state.kind === "no_answer" || book.state.kind === "no_answer") && (
           <Alert variant="problem">
             <AlertTitle>{en.writes.noAnswerTitle}</AlertTitle>
             <AlertDescription>{en.writes.noAnswer}</AlertDescription>
