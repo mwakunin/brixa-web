@@ -6,12 +6,14 @@ import { useState } from "react";
 import type { ReasonPick } from "@/lib/reasons";
 import type { ReviewAction, ToReview, Whose } from "@/lib/reviews";
 
+import { DeskLayout } from "@/components/desk-layout";
 import { Shell } from "@/components/desk-panel";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Row } from "@/components/work-list";
 import { useBusinessDate } from "@/hooks/use-business-date";
+import { useKept } from "@/hooks/use-kept";
 import { useAwaitedAmong, useRefusedUnseenAmong } from "@/hooks/use-repeat-safe";
 import { useResultsToReview } from "@/hooks/use-reviews";
 import { failureText } from "@/lib/api/refusal";
@@ -29,16 +31,17 @@ const words = en.reviews;
  * everyone's first, since whoever is on duty reads them (the walkthrough).
  * The list on the left; the result chosen on the right, with the visit it is
  * of and how to reach the patient, and one dark button that marks it read.
- * What was chosen as done is kept here, so turning to another loses nothing.
+ * What was chosen as done is kept here, so turning to another loses nothing,
+ * and with what was opened, while another desk is open too (`hooks/use-kept.ts`).
  */
 export function ReviewDesk() {
   const [whose, setWhose] = useState<Whose>("all");
   const list = useResultsToReview(whose);
   const [chosen, setChosen] = useState<ToReview | null>(null);
-  const [picks, setPicks] = useState<Record<string, ReasonPick<ReviewAction>>>({});
+  const [picks, setPicks] = useKept<Record<string, ReasonPick<ReviewAction>>>("reviews:picks", () => ({}));
   // The results opened here, as last listed: one whose marking waits for its answer stays listed to try again, gone from the list or not,
   // and one refused while another was shown, as when someone else marked it read first, stays listed until its refusal is seen.
-  const [opened, setOpened] = useState<Record<string, ToReview>>({});
+  const [opened, setOpened] = useKept<Record<string, ToReview>>("reviews:opened", () => ({}));
   const awaited = useAwaitedAmong(Object.keys(opened).map(reviewAction));
   const refused = useRefusedUnseenAmong(Object.keys(opened).map(reviewAction));
   const rows = list.data?.results ?? [];
@@ -80,37 +83,47 @@ export function ReviewDesk() {
   };
 
   return (
-    <main className="flex min-h-0 w-full flex-1 gap-5 px-6 py-4">
-      <section aria-label={words.list} className="flex min-h-0 w-[300px] shrink-0 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-5 lg:w-[320px] xl:w-[360px] 2xl:w-[400px]">
-        <div role="group" aria-label={words.whose} className="flex gap-1 rounded-full bg-secondary p-1">
-          {tab("all", words.everyone)}
-          {tab("mine", words.yours)}
-        </div>
-        {list.data
-          ? list.data.results.length === 0
-            ? <p className="text-muted-foreground">{words.none}</p>
-            : <ul aria-label={whose === "all" ? words.everyone : words.yours} className="flex flex-col gap-2">{list.data.results.map(listed)}</ul>
-          : !list.error && <p role="status" className="text-muted-foreground">{words.checking}</p>}
-        {unanswered.length > 0 && (
-          <>
-            <h2 className="text-sm font-semibold text-secondary-foreground">{words.noAnswerYet}</h2>
-            <ul aria-label={words.noAnswerYet} className="flex flex-col gap-2">{unanswered.map(listed)}</ul>
-          </>
-        )}
-        {notMarked.length > 0 && (
-          <>
-            <h2 className="text-sm font-semibold text-secondary-foreground">{words.notMarked}</h2>
-            <ul aria-label={words.notMarked} className="flex flex-col gap-2">{notMarked.map(listed)}</ul>
-          </>
-        )}
-        {list.data && list.data.restricted > 0 && <p className="text-sm text-secondary-foreground">{words.restricted(list.data.restricted)}</p>}
-        {list.error && (
-          <Alert variant="problem">
-            <AlertDescription>{words.readFailed(failureText(list.error))}</AlertDescription>
-            <Button variant="link" className="self-start" onClick={() => void list.refetch()}>{en.errors.tryAgain}</Button>
-          </Alert>
-        )}
-      </section>
+    <DeskLayout
+      list={(
+        <section aria-label={words.list} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-5">
+          <div role="group" aria-label={words.whose} className="flex gap-1 rounded-full bg-secondary p-1">
+            {tab("all", words.everyone)}
+            {tab("mine", words.yours)}
+          </div>
+          {list.data
+            ? list.data.results.length === 0
+              ? <p className="text-muted-foreground">{words.none}</p>
+              : <ul aria-label={whose === "all" ? words.everyone : words.yours} className="flex flex-col gap-2">{list.data.results.map(listed)}</ul>
+            : !list.error && <p role="status" className="text-muted-foreground">{words.checking}</p>}
+          {unanswered.length > 0 && (
+            <>
+              <h2 className="text-sm font-semibold text-secondary-foreground">{words.noAnswerYet}</h2>
+              <ul aria-label={words.noAnswerYet} className="flex flex-col gap-2">{unanswered.map(listed)}</ul>
+            </>
+          )}
+          {notMarked.length > 0 && (
+            <>
+              <h2 className="text-sm font-semibold text-secondary-foreground">{words.notMarked}</h2>
+              <ul aria-label={words.notMarked} className="flex flex-col gap-2">{notMarked.map(listed)}</ul>
+            </>
+          )}
+          {list.data && list.data.restricted > 0 && <p className="text-sm text-secondary-foreground">{words.restricted(list.data.restricted)}</p>}
+          {list.error && (
+            <Alert variant="problem">
+              <AlertDescription>{words.readFailed(failureText(list.error))}</AlertDescription>
+              <Button variant="link" className="self-start" onClick={() => void list.refetch()}>{en.errors.tryAgain}</Button>
+            </Alert>
+          )}
+        </section>
+      )}
+      title={words.list}
+      listName={words.list}
+      count={list.data ? list.data.results.length : null}
+      open={shown !== null}
+      openKey={shown?.resultId ?? null}
+      who={shown?.patient.name ?? null}
+      whoLead={en.desk.openNow}
+    >
       {shown
         ? (
             <ReviewPanel
@@ -129,7 +142,7 @@ export function ReviewDesk() {
               </div>
             </Shell>
           )}
-    </main>
+    </DeskLayout>
   );
 }
 

@@ -3139,6 +3139,27 @@ const triageFlow: Flow = {
       await page.getByRole("group", { name: /^Allergies/ }).getByText("not asked before").waitFor();
     });
 
+    await step("on an upright tablet the queue is behind Waiting: it opens over the form with the keyboard at Close, and Escape puts it away, the keyboard back at Waiting", async () => {
+      await page.setViewportSize({ width: 768, height: 1024 });
+      const queue = page.getByRole("region", { name: "Waiting for triage" });
+      const waiting = page.getByRole("button", { name: /^Waiting/ });
+      await queue.waitFor({ state: "hidden" });
+      expect("the queue, put away", await waiting.getAttribute("aria-expanded"), "false");
+      await page.getByText("With you now:").filter({ hasText: name }).waitFor();
+      await waiting.click();
+      await queue.waitFor();
+      expect("the keyboard, at Close", await focused(page.getByRole("button", { name: "Close", exact: true })), true);
+      await page.keyboard.press("Escape");
+      await queue.waitFor({ state: "hidden" });
+      expect("the keyboard, back at Waiting", await focused(waiting), true);
+      await waiting.click();
+      await page.getByRole("button", { name: "Close", exact: true }).click();
+      await queue.waitFor({ state: "hidden" });
+      await page.setViewportSize({ width: 1366, height: 768 });
+      await queue.waitFor();
+      expect("no Waiting button at a desk's size", await waiting.isVisible(), false);
+    });
+
     await step("saving with nothing filled in asks for the complaint, how soon and where to, each at its field, and sends nothing", async () => {
       await page.getByRole("button", { name: "Save and send", exact: true }).click();
       for (const problem of ["Say what brings the patient in, in a few words.", "Choose how soon the patient must be seen.", "Choose where the patient goes next."])
@@ -6501,6 +6522,14 @@ const pharmacyFlow: Flow = {
       await page.getByRole("button", { name: `Open the prescription for ${name}` }).first().click();
       await heading(page).filter({ hasText: name }).waitFor();
     };
+    /** Goes to the Stock desk and back: the pharmacy's desk opens again with nothing chosen. */
+    const toStockAndBack = async () => {
+      await page.locator("header").getByRole("link", { name: "Stock" }).click();
+      await page.waitForURL(url => url.pathname === "/stock");
+      await page.locator("header").getByRole("link", { name: "Pharmacy" }).click();
+      await page.waitForURL(url => url.pathname === "/pharmacy");
+      await work.waitFor();
+    };
     /** Opens the patient whose prescription nothing is done with here, read and shown: what is read after is not its. */
     const openFourth = async () => {
       await open(fourth);
@@ -6634,6 +6663,13 @@ const pharmacyFlow: Flow = {
       expect("the quantity", await section(AL).getByLabel("Tablets to give").inputValue(), "10");
     });
 
+    await step("what is chosen and typed stays when the pharmacist goes to another desk and comes back", async () => {
+      await toStockAndBack();
+      await open(first);
+      expect("the product", await section(AL).getByRole("button", { name: /^Lumartem/ }).getAttribute("aria-pressed"), "true");
+      expect("the quantity", await section(AL).getByLabel("Tablets to give").inputValue(), "10");
+    });
+
     await step("preparing through a lost answer holds what was sent; gone from the list, it is come back to from another patient, and Try again prepares it once, under one key", async () => {
       const found = await loseAnswer(/^\/dispenses$/);
       await panel.getByRole("button", { name: "Prepare 2 medicines" }).click();
@@ -6645,6 +6681,9 @@ const pharmacyFlow: Flow = {
         expect("a form to change", await panel.getByLabel("Tablets to give").count(), 0);
       };
       await asSent();
+      await work.getByRole("heading", { name: "No answer yet 1" }).waitFor();
+      // Another desk opened meanwhile, and this one again: what was sent is still within reach.
+      await toStockAndBack();
       await work.getByRole("heading", { name: "No answer yet 1" }).waitFor();
       await open(second);
       await page.getByRole("button", { name: `Open the work with no answer yet for ${first}` }).click();

@@ -114,6 +114,8 @@ export function SetupDesk() {
               {pointList.inUse.map(pointRow)}
             </Part>
             {!triageTaken && <p className="text-sm font-semibold">{words.noTriage}</p>}
+            {/* Setup offers no second, but the API allows one: with two, the API knows of no default. */}
+            {pointList.inUse.filter(point => point.kind === "triage").length > 1 && <p className="text-sm font-semibold">{words.twoTriage}</p>}
             {!pointList.inUse.some(point => point.kind === "consultation") && <p className="text-sm font-semibold">{words.noClinic}</p>}
             {addButton(chosen?.kind === "newPoint", triageTaken ? words.addClinic : words.addPoint, () => setChosen({ kind: "newPoint" }))}
           </>

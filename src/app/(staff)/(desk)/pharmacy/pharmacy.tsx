@@ -5,10 +5,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { Answered, Dispense, Drafts, Ended, MedicineDraft, Waiting, Worklist } from "@/lib/pharmacy";
 
+import { DeskLayout } from "@/components/desk-layout";
 import { PatientHead, Shell, Work } from "@/components/desk-panel";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Part, Row } from "@/components/work-list";
+import { useKept } from "@/hooks/use-kept";
 import { pharmacyWorklistKey, usePharmacyWorklist } from "@/hooks/use-pharmacy";
 import { useAwaitedAmong } from "@/hooks/use-repeat-safe";
 import { apiNow } from "@/lib/api/clock";
@@ -50,34 +52,39 @@ function actionsOf(work: Pressable): string[] {
  * dark button that does the work (`../api/SPEC.md` §7.9).
  *
  * What is chosen and typed for each prescription is kept here, so turning to
- * another patient and coming back loses nothing.
+ * another patient and coming back loses nothing; with what was pressed and
+ * answered, it is kept while another desk is open too (`hooks/use-kept.ts`).
  */
 export function PharmacyDesk() {
   const queryClient = useQueryClient();
   const worklist = usePharmacyWorklist();
   // What was dealt with from here: ids alone, off the list and the prescription from the answer on.
-  const [ended, setEnded] = useState<Ended>(nothingEnded);
+  const [ended, setEnded] = useKept<Ended>("pharmacy:ended", () => nothingEnded);
   // What was answered here, in the list until it is read again.
-  const [answers, setAnswers] = useState<Answered[]>([]);
+  const [answers, setAnswers] = useKept<Answered[]>("pharmacy:answers", () => []);
   const list = useMemo(
     () => withAnswers(withoutEnded(worklist.data, ended), answersSince(answers, worklist.dataUpdatedAt)),
     [worklist.data, worklist.dataUpdatedAt, ended, answers],
   );
   const [chosen, setChosen] = useState<Chosen | null>(null);
-  const [drafts, setDrafts] = useState<Record<string, Drafts>>({});
+  const [drafts, setDrafts] = useKept<Record<string, Drafts>>("pharmacy:drafts", () => ({}));
   // Why a preparation is cancelled, as typed, by dispense.
-  const [reasons, setReasons] = useState<Record<string, string | null>>({});
+  const [reasons, setReasons] = useKept<Record<string, string | null>>("pharmacy:reasons", () => ({}));
   // What was marked not supplied from here, by prescription, until it was seen: once the pharmacy turns from it to another.
-  const [marked, setMarked] = useState<Record<string, string[]>>({});
+  const [marked, setMarked] = useKept<Record<string, string[]>>("pharmacy:marked", () => ({}));
   const [justPrepared, setJustPrepared] = useState<string | null>(null);
   // The work pressed here, within reach until what came of it was seen (`lib/pharmacy-press.ts`).
-  const [pressedWork, setPressedWork] = useState<PressedWork<Pressable>>({});
+  const [pressedWork, setPressedWork] = useKept<PressedWork<Pressable>>("pharmacy:pressed", () => ({}));
   const awaited = useAwaitedAmong(Object.values(pressedWork).flatMap(({ work }) => actionsOf(work)));
   // What is chosen now, for an answer that comes after the pharmacy turned to another.
   const key = chosen ? keyOf(chosen) : null;
   const chosenNow = useRef<string | null>(null);
   useEffect(() => {
     chosenNow.current = key;
+    // Once the desk is left, nothing is looked at: an answer that comes meanwhile is kept for when it is opened again.
+    return () => {
+      chosenNow.current = null;
+    };
   }, [key]);
 
   // What the list has had ready to hand over: one it no longer has was dealt with, not one just prepared that it has yet to list.
@@ -161,17 +168,24 @@ export function PharmacyDesk() {
   const shown = chosen?.kind === "dispense" ? list?.prepared.find(dispense => dispense.id === chosen.dispense.id) ?? chosen.dispense : null;
 
   return (
-    <main className="flex min-h-0 w-full flex-1 gap-5 px-6 py-4">
-      <PharmacyWork
-        list={list}
-        chosenKey={key}
-        failure={worklist.error}
-        onRetry={() => void worklist.refetch()}
-        onOpen={open}
-        onChoose={choose}
-        unanswered={unanswered}
-        notDone={notDone}
-      />
+    <DeskLayout
+      list={(
+        <PharmacyWork
+          list={list}
+          chosenKey={key}
+          failure={worklist.error}
+          onRetry={() => void worklist.refetch()}
+          onOpen={open}
+          onChoose={choose}
+          unanswered={unanswered}
+          notDone={notDone}
+        />
+      )}
+      title={words.work}
+      listName={en.desk.workList}
+      open={chosen !== null}
+      openKey={key}
+    >
       {chosen === null
         ? (
             <Shell>
@@ -218,7 +232,7 @@ export function PharmacyDesk() {
                 />
               )
             : <DonePanel key={key} chosen={chosen} next={nextToFill(list, chosen.kind === "dispense" ? null : chosen.dispense.orderId)} onOpen={open} />}
-    </main>
+    </DeskLayout>
   );
 }
 
@@ -266,7 +280,7 @@ function PharmacyWork({ list, chosenKey, failure, onRetry, onOpen, onChoose, una
   const now = apiNow();
   const toPrepare = list?.waiting.filter(toFill) ?? [];
   return (
-    <section aria-label={words.work} className="flex min-h-0 w-[300px] shrink-0 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-5 lg:w-[320px] xl:w-[360px] 2xl:w-[400px]">
+    <section aria-label={words.work} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-5">
       {list
         ? (
             <>
