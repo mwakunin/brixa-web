@@ -222,16 +222,22 @@ describe("a refund's payout", () => {
     expect(payoutStage({ payoutStartedBy: "m2" }, "m1")).toBe("theirs");
   });
 
-  it("is started first by M-Pesa or bank, with nothing typed, then paid with its reference", () => {
+  it("is started first, whatever the way, with nothing typed, then paid with its reference", () => {
     expect(payoutFor({ method: "mpesa", reference: "" }, "open")).toEqual({ ok: true, send: { step: "start" } });
     expect(payoutFor({ method: "bank", reference: "FT1" }, "open")).toEqual({ ok: true, send: { step: "start" } });
     expect(payoutFor({ method: "mpesa", reference: "" }, "mine")).toEqual({ ok: false, problems: { reference: "Type the reference." } });
     expect(payoutFor({ method: "mpesa", reference: "SKL4H7XQ2P" }, "mine")).toEqual({ ok: true, send: { step: "pay", pay: { method: "mpesa", reference: "SKL4H7XQ2P" } } });
   });
 
-  it("is paid at once in cash or card, started or not", () => {
-    expect(payoutFor({ method: "cash", reference: "" }, "open")).toEqual({ ok: true, send: { step: "pay", pay: { method: "cash" } } });
+  it("is started first in cash or card too, then paid, cash with nothing typed", () => {
+    expect(payoutFor({ method: "cash", reference: "" }, "open")).toEqual({ ok: true, send: { step: "start" } });
+    expect(payoutFor({ method: "card", reference: "AUTH 4455" }, "open")).toEqual({ ok: true, send: { step: "start" } });
+    expect(payoutFor({ method: "cash", reference: "QK72" }, "mine")).toEqual({ ok: true, send: { step: "pay", pay: { method: "cash" } } });
     expect(payoutFor({ method: "card", reference: "AUTH 4455" }, "mine")).toEqual({ ok: true, send: { step: "pay", pay: { method: "card", reference: "AUTH 4455" } } });
+    expect(payoutFor({ method: "card", reference: "" }, "mine")).toEqual({ ok: false, problems: { reference: "Type the reference." } });
+  });
+
+  it("asks how before it is started", () => {
     expect(payoutFor({ method: null, reference: "" }, "open")).toEqual({ ok: false, problems: { method: "Choose how it is given back." } });
   });
 });

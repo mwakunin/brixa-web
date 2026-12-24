@@ -222,14 +222,13 @@ export function payoutStage(refund: Pick<Refund, "payoutStartedBy">, membershipI
 export type PayoutSend = { step: "start" } | { step: "release" } | { step: "pay"; pay: { method: RefundMethod; reference?: string } };
 
 /**
- * What the main button sends, or what must be put right first. M-Pesa and
- * bank money moves outside the app, so a payout by them not started yet is
- * started first, with nothing typed; once started, the cashier records it
- * with its reference, or pays it in cash or card instead. Cash and card are
- * paid at once.
+ * What the main button sends, or what must be put right first. A payout not
+ * started yet is started first, whatever the way, with nothing typed
+ * (decided 2026-12-24; it was M-Pesa and bank only); once started, the
+ * cashier records it, with its reference but for cash, or by another way.
  */
 export function payoutFor(draft: RefundPayDraft, stage: Exclude<PayoutStage, "theirs">): { ok: true; send: PayoutSend } | { ok: false; problems: Partial<Record<"method" | "reference", string>> } {
-  if (stage === "open" && (draft.method === "mpesa" || draft.method === "bank"))
+  if (stage === "open" && draft.method !== null)
     return { ok: true, send: { step: "start" } };
   const result = refundPayFor(draft);
   return result.ok ? { ok: true, send: { step: "pay", pay: result.pay } } : result;

@@ -11,7 +11,7 @@ import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useBusinessDate } from "@/hooks/use-business-date";
-import { shiftKey } from "@/hooks/use-cashier";
+import { shiftKey, useCurrentShift } from "@/hooks/use-cashier";
 import { refundsKey, toPayKey } from "@/hooks/use-payments";
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
@@ -47,11 +47,13 @@ type Done = { step: "start" | "release"; refund: Refund } | { step: "pay"; paid:
  * Paying out a refund approved (board 13b): how it is given back, and its
  * slip, printed at once for the patient to sign. Cash comes out of the
  * cashier's drawer and card needs the shift open; M-Pesa, card and bank are
- * paid outside the app, so their reference is typed. M-Pesa and bank are
- * started first, before the money is sent: from then only this cashier
- * records it, or releases it, and every other cashier sees who is paying
- * it out (decided 2026-12-20). Each press is repeat-safe: with no answer,
- * it is held as sent, and the only way on is Try again.
+ * paid outside the app, so their reference is typed. Every payout is
+ * started first, before the money is given or sent: from then only this
+ * cashier records it, or releases it, and every other cashier sees who is
+ * paying it out (decided 2026-12-20 for M-Pesa and bank, 2026-12-24 for
+ * cash and card). Cash and card start only in an open shift. Each press is
+ * repeat-safe: with no answer, it is held as sent, and the only way on is
+ * Try again.
  */
 export function RefundPanel({ id, listed, listRead }: {
   id: string;
@@ -63,6 +65,7 @@ export function RefundPanel({ id, listed, listRead }: {
   const today = useBusinessDate();
   const { facility } = useWorking();
   const howId = useId();
+  const shift = useCurrentShift();
   // The refund last seen: it still shows once paid, as the list is read again.
   const [known, setKnown] = useState(listed);
   if (listed && listed !== known)
@@ -160,6 +163,9 @@ export function RefundPanel({ id, listed, listRead }: {
   }
 
   const stage = payoutStage(refund, facility.membershipId);
+  // Cash and card come out of the shift: not started, nor paid, with none open, nor before the shift is read. The API
+  // refuses paying; starting it would only hold it.
+  const needsShift = (shown.method === "cash" || shown.method === "card") && shift.data == null;
   const startedAt = refund.payoutStartedAt ? printedSince(new Date(refund.payoutStartedAt), today) : "";
 
   function send(sending: Paying) {
@@ -176,7 +182,7 @@ export function RefundPanel({ id, listed, listRead }: {
       send(waiting.body);
       return;
     }
-    if (stage === "theirs")
+    if (stage === "theirs" || needsShift)
       return;
     const result = payoutFor(draft, stage);
     if (!result.ok) {
@@ -256,8 +262,8 @@ export function RefundPanel({ id, listed, listRead }: {
               </div>
               {problems.method && <p id={`${howId}-problem`} data-problem className="text-sm font-semibold text-problem-foreground">{problems.method}</p>}
             </div>
-            {/* M-Pesa and bank are typed once started: the money is sent after. */}
-            {shown.method && shown.method !== "cash" && (shown.method === "card" || stage === "mine") && (
+            {/* Typed once started: the money is given or sent after. */}
+            {shown.method && shown.method !== "cash" && stage === "mine" && (
               <TextField
                 className="w-[360px] max-w-full"
                 label={words.reference[shown.method]}
@@ -292,14 +298,19 @@ export function RefundPanel({ id, listed, listRead }: {
         {paid
           ? paid.documentId && <Button ref={main} variant="second" onClick={() => printAgain(paid.documentId!)}>{words.printAgain}</Button>
           : (stage !== "theirs" || waiting) && (
-              <div className="flex flex-wrap gap-3">
-                <Button ref={main} className="flex-[1_1_300px]" disabled={state.kind === "sending"} onClick={press}>
-                  {mainLabel({ sending: state.kind === "sending", step, starts: stage === "open" && (shown.method === "mpesa" || shown.method === "bank"), amount })}
-                </Button>
-                {stage === "mine" && !held && <Button variant="second" onClick={release}>{words.release}</Button>}
-              </div>
+              <>
+                {needsShift && !waiting && (
+                  <p className="font-semibold text-caution-foreground">{shift.data === null ? words.noShift : words.shiftUnread}</p>
+                )}
+                <div className="flex flex-wrap gap-3">
+                  <Button ref={main} className="flex-[1_1_300px]" disabled={state.kind === "sending" || (needsShift && !waiting)} onClick={press}>
+                    {mainLabel({ sending: state.kind === "sending", step, starts: stage === "open", amount })}
+                  </Button>
+                  {stage === "mine" && !held && <Button variant="second" onClick={release}>{words.release}</Button>}
+                </div>
+              </>
             )}
-        <p className="text-sm text-muted-foreground">{stage === "open" && (shown.method === "mpesa" || shown.method === "bank") ? words.startHint : words.foot}</p>
+        <p className="text-sm text-muted-foreground">{stage === "open" ? words.startHint : words.foot}</p>
       </Foot>
     </section>
   );

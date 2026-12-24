@@ -4,6 +4,7 @@ import { CircleAlert, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 
 import type { ReasonPick } from "@/lib/reasons";
+import type { CallBack } from "@/lib/review-press";
 import type { ReviewAction, ToReview, Whose } from "@/lib/reviews";
 
 import { DeskLayout } from "@/components/desk-layout";
@@ -18,6 +19,7 @@ import { useAwaitedAmong, useRefusedUnseenAmong } from "@/hooks/use-repeat-safe"
 import { useResultsToReview } from "@/hooks/use-reviews";
 import { failureText } from "@/lib/api/refusal";
 import { NO_REASON } from "@/lib/reasons";
+import { callBackAction, NO_CALL_BACK } from "@/lib/review-press";
 import { resultedWhen, reviewAction } from "@/lib/reviews";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
@@ -39,13 +41,17 @@ export function ReviewDesk() {
   const list = useResultsToReview(whose);
   const [chosen, setChosen] = useState<ToReview | null>(null);
   const [picks, setPicks] = useKept<Record<string, ReasonPick<ReviewAction>>>("reviews:picks", () => ({}));
+  // The booking asked for with each result called back, and the one made, so a press resumed does not book again.
+  const [callBacks, setCallBacks] = useKept<Record<string, CallBack>>("reviews:call-backs", () => ({}));
   // The results opened here, as last listed: one whose marking waits for its answer stays listed to try again, gone from the list or not,
   // and one refused while another was shown, as when someone else marked it read first, stays listed until its refusal is seen.
   const [opened, setOpened] = useKept<Record<string, ToReview>>("reviews:opened", () => ({}));
-  const awaited = useAwaitedAmong(Object.keys(opened).map(reviewAction));
-  const refused = useRefusedUnseenAmong(Object.keys(opened).map(reviewAction));
+  // A booking waiting for its answer, or refused, counts as the mark does: the press is one.
+  const actions = Object.keys(opened).flatMap(id => [reviewAction(id), callBackAction(id)]);
+  const awaited = useAwaitedAmong(actions);
+  const refused = useRefusedUnseenAmong(actions);
   const rows = list.data?.results ?? [];
-  const keptOf = (among: string[]) => Object.values(opened).filter(row => among.includes(reviewAction(row.resultId)) && !rows.some(one => one.resultId === row.resultId));
+  const keptOf = (among: string[]) => Object.values(opened).filter(row => (among.includes(reviewAction(row.resultId)) || among.includes(callBackAction(row.resultId))) && !rows.some(one => one.resultId === row.resultId));
   const unanswered = keptOf(awaited);
   const notMarked = keptOf(refused);
   // The one chosen, as the list says now: a read since may say more than when it was opened.
@@ -131,6 +137,8 @@ export function ReviewDesk() {
               row={shown}
               pick={picks[shown.resultId] ?? NO_REASON}
               setPick={pick => setPicks(known => ({ ...known, [shown.resultId]: pick }))}
+              callBack={callBacks[shown.resultId] ?? NO_CALL_BACK}
+              setCallBack={change => setCallBacks(known => ({ ...known, [shown.resultId]: change(known[shown.resultId] ?? NO_CALL_BACK) }))}
               onAnswered={() => void list.refetch()}
             />
           )

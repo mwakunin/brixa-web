@@ -2980,7 +2980,7 @@ const moneyFlow: Flow = {
     const refundNow = async () => ((await ok("reading the refunds", cashier!.get(`${API_URL}/refunds`, { headers: as() }))) as { refunds: { id: string; payoutStartedAt: string | null; paidAt: string | null }[] }).refunds.find(refund => refund.id === refundId);
     const toPay = page.getByRole("region", { name: /^To pay out/ });
     const row = toPay.getByRole("button").filter({ hasText: name });
-    await step("once approved, the cashier chooses M-Pesa and starts the payout before any code is asked, and the list says who is paying it out", async () => {
+    await step("once approved, the cashier starts every payout first, cash too, chooses M-Pesa and starts it before any code is asked, and the list says who is paying it out", async () => {
       const approver = await elsewhereAs("finance");
       await ok("approving the refund", approver.post(`${API_URL}/refunds/${refundId}/approve`, { headers: as() }));
       refundApproved = true;
@@ -2989,8 +2989,11 @@ const moneyFlow: Flow = {
       await row.click();
       await heading(page).filter({ hasText: "To pay back KES 300" }).waitFor();
       expect("the address, an id only", new URL(page.url()).search, `?refund=${refundId}`);
-      await page.getByRole("button", { name: "Pay KES 300 and print the slip" }).click();
+      await page.getByRole("button", { name: "Start paying out KES 300" }).click();
       await page.getByText("Choose how it is given back.").waitFor();
+      await page.getByRole("button", { name: "Cash", exact: true }).click();
+      await page.getByRole("button", { name: "Start paying out KES 300" }).waitFor();
+      expect("no way to pay cash before it is started", await page.getByRole("button", { name: "Pay KES 300 and print the slip" }).count(), 0);
       await page.getByRole("button", { name: "M-Pesa", exact: true }).click();
       expect("no code until it is started", await page.getByLabel("M-Pesa code").count(), 0);
       await page.getByRole("button", { name: "Start paying out KES 300" }).click();
@@ -5546,7 +5549,7 @@ const resultsFlow: Flow = {
 
 const reviewFlow: Flow = {
   name: "results-to-review",
-  about: "a doctor finds results to review from the header, everyone's first; reads a made-up patient's result that is not normal with the visit and a phone to call, is asked what was done, and marks it read through a lost answer under one key; marks a normal one read with nothing said, refused as marked read elsewhere first while another is looked at; and is told when someone marked one read first",
+  about: "a doctor finds results to review from the header, everyone's first; reads a made-up patient's result that is not normal with the visit and a phone to call, is asked what was done, calls them back, books them in at a clinic by the same press, and marks it read through a lost answer under one key; marks a normal one read with nothing said, refused as marked read elsewhere first while another is looked at; and is told when someone marked one read first",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -5563,6 +5566,9 @@ const reviewFlow: Flow = {
     let labIn = false;
     // The three visits, in the order above: the first two closed once the results are out, the third left open.
     const visits: string[] = [];
+    const patients: string[] = [];
+    // The call-back booked for the first, cancelled at the end.
+    let bookingId = "";
     const orders: { order: string; item: string; analytes: { id: string; code: string }[] }[] = [];
     const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
     const ok = async (what: string, sent: Promise<APIResponse>, status = 200) => {
@@ -5613,6 +5619,7 @@ const reviewFlow: Flow = {
         const patient = (await ok("registering the patient", clerk.post(`${API_URL}/patients`, { headers: as(), data: { givenName, familyName, sex, dateOfBirth: "1988-02-14", noIdReason: "not_carried", ...reached } }), 201) as { id: string }).id;
         const visit = (await ok("opening the visit", clerk.post(`${API_URL}/encounters`, { headers: as(), data: { patientId: patient, kind: "opd" } }), 201) as { id: string }).id;
         visits.push(visit);
+        patients.push(patient);
         const atTriage = await queued(nurse, triagePoint, visit);
         await ok("calling the patient in at triage", nurse.post(`${API_URL}/queue-entries/${atTriage}/serve`, { headers: as() }));
         await ok("the triage", nurse.post(`${API_URL}/queue-entries/${atTriage}/triage`, { headers: as(), data: { complaint: "Flows: tired and dizzy", allergies: [{ noKnownAllergies: true }], priority: "routine", nextServicePointId: clinicId } }));
@@ -5678,9 +5685,19 @@ const reviewFlow: Flow = {
       expect("markings sent", keys.length, 0);
     });
 
-    await step("called back, through a lost answer under one key: held as sent, still listed under No answer yet while another, with nothing said, is refused as marked read elsewhere first and listed under Not marked read until it is looked at; then marked read once, and off everyone's list", async () => {
+    await step("called back, booked in three days by the same press, the booking first, through a lost answer to the marking under one key: held as sent, still listed under No answer yet while another, with nothing said, is refused as marked read elsewhere first and listed under Not marked read until it is looked at; then marked read once, booked once, and off everyone's list", async () => {
       await page.getByRole("button", { name: "Called back to the clinic" }).click();
-      await page.getByLabel("Anything to add (needed for Something else)").fill("Flows: asked to come in tomorrow");
+      await page.getByLabel("Anything to add (needed for Something else)").fill("Flows: asked to come in");
+      // Nothing booked with the days left empty.
+      await markRead.waitFor();
+      await page.getByLabel("Review in", { exact: true }).fill("3");
+      const bookAndMark = page.getByRole("button", { name: /^Book (?:.+ )?and mark it read$/ });
+      if (await page.getByRole("group", { name: "Which clinic" }).getByRole("button", { name: clinic, pressed: true }).count() === 0) {
+        await bookAndMark.click();
+        await page.getByText("Choose the clinic.", { exact: true }).waitFor();
+        expect("marked read with no clinic chosen", keys.length, 0);
+        await page.getByRole("group", { name: "Which clinic" }).getByRole("button", { name: clinic }).click();
+      }
       const reviewCall = (url: URL) => /^\/lab-results\/[\w-]+\/reviewed$/.test(url.pathname);
       let lost = false;
       let hold: { arrived: () => void; until: Promise<void> } | null = null;
@@ -5700,10 +5717,11 @@ const reviewFlow: Flow = {
           return route.fulfill({ response: answered });
         await route.abort("connectionreset");
       });
-      await markRead.click();
+      await bookAndMark.click();
       await page.getByRole("alert").filter({ hasText: "No answer: the connection dropped" }).waitFor();
       const called = page.getByRole("button", { name: "Called back to the clinic" });
       expect("what was done, held as sent", [await called.getAttribute("aria-pressed"), await called.isDisabled()], ["true", true]);
+      await page.getByText(new RegExp(`^Booked for .+, at ${clinic}\\.$`)).waitFor();
       // A normal result of a patient gone home is marked read with nothing said, while the doctor turns back to the first. Its
       // answer is slow: marked read at another computer meanwhile, it is refused, with nobody looking.
       await page.getByRole("button", { name: `Open Malaria rapid test for ${normal}` }).click();
@@ -5735,8 +5753,13 @@ const reviewFlow: Flow = {
       await row(normal).waitFor({ state: "detached" });
       expect("what was done, still held as sent", [await called.getAttribute("aria-pressed"), await called.isDisabled()], ["true", true]);
       await page.getByRole("button", { name: "Try again: mark it read" }).click();
-      await page.getByRole("status").filter({ hasText: "Marked read: Full blood count. It is off everyone's list." }).waitFor();
+      await page.getByRole("status").filter({ hasText: "Marked read: Full blood count. It is off everyone's list." }).filter({ hasText: `, at ${clinic}.` }).waitFor();
       await page.unroute(reviewCall);
+      // Booked by the doctor, though the patient was never asked about texts.
+      const { appointments } = await ok("reading the patient's appointments", clerk.get(`${API_URL}/patients/${patients[0]}/appointments`, { headers: as() })) as { appointments: { id: string; date: string; status: string; servicePoint: { name: string } }[] };
+      const booked = appointments.filter(one => one.status === "booked");
+      bookingId = booked[0]?.id ?? "";
+      expect("booked once, in three days, at the clinic", booked.map(one => [one.date, one.servicePoint.name]), [[new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Nairobi" }).format(new Date(Date.now() + 3 * 86_400_000)), clinic]]);
       expect("one key, sent twice, and one for the other", [keys.length, keys[0] !== "" && keys[0] === keys[2], keys[1] !== keys[0]], [3, true, true]);
       await row(low).waitFor({ state: "detached" });
       expect("on the doctor's own list", (await toReview()).some(one => one.encounterId === visits[0]), false);
@@ -5794,6 +5817,11 @@ const reviewFlow: Flow = {
     });
 
     // What is left, each part by those who can clear it, so one that cannot sign in stops no other.
+    await step("no call-back is left booked: the front desk cancels it", async () => {
+      if (bookingId)
+        await ok("cancelling the call-back", clerk.post(`${API_URL}/appointments/${bookingId}/cancel`, { headers: as(), data: { reason: "Booked by pnpm flows" } }));
+    }, { always: true });
+
     await step("no test is left to collect: the doctor who ordered them cancels them", async () => {
       for (const { item } of doctorIn ? orders : []) {
         const cancelled = await doctor.post(`${API_URL}/order-items/${item}/cancel`, { headers: as(), data: { reason: "Ordered by pnpm flows" } });
