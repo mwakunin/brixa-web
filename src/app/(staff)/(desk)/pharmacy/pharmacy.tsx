@@ -307,7 +307,7 @@ function PharmacyWork({ list, chosenKey, failure, onRetry, onOpen, onChoose, una
                     chosen={chosenKey === dispenseKey(dispense)}
                     name={dispense.patient.name}
                     line={[dispense.number, words.medicines(dispense.lines.length)].join(" · ")}
-                    badges={<PaidBadge unpaid={dispense.unpaid} />}
+                    badges={<PaidBadge dispense={dispense} />}
                     action={words.handOver}
                     actionLabel={words.handOverWho(dispense.patient.name)}
                     onChoose={() => onChoose({ kind: "dispense", dispense })}

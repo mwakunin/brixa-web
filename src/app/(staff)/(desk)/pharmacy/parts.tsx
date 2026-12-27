@@ -2,7 +2,7 @@
 
 import { Check, Package } from "lucide-react";
 
-import type { Prescription, Waiting } from "@/lib/pharmacy";
+import type { Dispense, Prescription, Waiting } from "@/lib/pharmacy";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -12,8 +12,10 @@ import { en } from "@/strings/en";
 
 const words = en.pharmacy;
 
-/** Whether what was prepared is paid for. */
-export function PaidBadge({ unpaid }: { unpaid: boolean }) {
+/** Whether what was prepared is paid for, or is not and need not be waited for. */
+export function PaidBadge({ dispense: { unpaid, payLater } }: { dispense: Pick<Dispense, "unpaid" | "payLater"> }) {
+  if (payLater)
+    return <Badge kind="desk">{words.payLater[payLater]}</Badge>;
   return unpaid
     ? <Badge kind="desk">{words.notPaid}</Badge>
     : <Badge kind="desk"><Check aria-hidden="true" />{words.paid}</Badge>;

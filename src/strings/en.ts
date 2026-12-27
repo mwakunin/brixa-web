@@ -1483,6 +1483,9 @@ export const en = {
     runningLow: (count: number) => `${count} running low`,
     paid: "Paid",
     notPaid: "Not paid yet",
+    /** Not paid either, at a visit never held up over money. */
+    payLater: { emergency: "Emergency: don't wait for payment", admission: "Admitted: don't wait for payment" },
+    payLaterHelp: (name: string) => `Not paid yet. Carry on: the cashier collects before ${name} leaves.`,
     nobodyChosen: "Nobody chosen",
     nobodyChosenHelp: "Choose from the list on the left: a prescription to prepare, or medicines to hand over.",
     opening: "Opening the prescription…",

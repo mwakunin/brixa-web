@@ -27068,6 +27068,8 @@ export interface paths {
                                     reason: string;
                                 } | null;
                                 unpaid: boolean;
+                                /** @enum {string|null} */
+                                payLater: "emergency" | "admission" | null;
                                 lines: {
                                     /** Format: uuid */
                                     id: string;
@@ -27523,6 +27525,8 @@ export interface paths {
                                 reason: string;
                             } | null;
                             unpaid: boolean;
+                            /** @enum {string|null} */
+                            payLater: "emergency" | "admission" | null;
                             lines: {
                                 /** Format: uuid */
                                 id: string;
@@ -27749,6 +27753,8 @@ export interface paths {
                                 reason: string;
                             } | null;
                             unpaid: boolean;
+                            /** @enum {string|null} */
+                            payLater: "emergency" | "admission" | null;
                             lines: {
                                 /** Format: uuid */
                                 id: string;
@@ -28179,6 +28185,8 @@ export interface paths {
                                 reason: string;
                             } | null;
                             unpaid: boolean;
+                            /** @enum {string|null} */
+                            payLater: "emergency" | "admission" | null;
                             lines: {
                                 /** Format: uuid */
                                 id: string;
@@ -28402,6 +28410,8 @@ export interface paths {
                                 reason: string;
                             } | null;
                             unpaid: boolean;
+                            /** @enum {string|null} */
+                            payLater: "emergency" | "admission" | null;
                             lines: {
                                 /** Format: uuid */
                                 id: string;
@@ -42327,8 +42337,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Start paying out an approved refund by M-Pesa or bank
-         * @description Before the money moves. From then only I record it, nobody else starts or pays it out, finance does not reverse it, and my shift does not close, until I record it or it is released. Starting one already mine changes nothing.
+         * Start paying out an approved refund
+         * @description Before the money moves, by any means. From then only I record it, nobody else starts or pays it out, finance does not reverse it, and my shift does not close, until I record it or it is released. Starting one already mine changes nothing.
          */
         post: {
             parameters: {
@@ -42723,7 +42733,7 @@ export interface paths {
         put?: never;
         /**
          * Pay out an approved refund
-         * @description Numbered and printed now. Cash and card need my open shift; cash comes out of its drawer. M-Pesa and bank need the payout started by me first; a payout another cashier started is theirs.
+         * @description Numbered and printed now. The payout is started by me first; one another cashier started is theirs. Cash and card need my open shift; cash comes out of its drawer.
          */
         post: {
             parameters: {
