@@ -3141,7 +3141,7 @@ export const en = {
       add: "Add the item",
       adding: "Adding…",
       tryAgain: "Try again: add the item",
-      leave: "Leave it",
+      leave: "Cancel",
     },
     printed: {
       prints: (name: string) => `Bills print “${name}”`,

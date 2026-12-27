@@ -165,14 +165,15 @@ export function PriceForm({ draft, setDraft, items, changes, onAsked, onStartAga
           />
         )}
         <div className="flex flex-wrap gap-3 empty:hidden">
+          {/* One form at a time: opening one puts the other away, but never while what it sent waits for its answer. */}
           {/* Setting up what is kept in stock is the administrator's, as loading the item sheet is. */}
           {!shown.newMedicine && mayLoadSheets(facility.roles) && (
-            <Button variant="quiet" disabled={held} onClick={() => setDraft(known => ({ ...known, newMedicine: EMPTY_NEW_MEDICINE }))}>
+            <Button variant="quiet" disabled={held || adding} onClick={() => setDraft(known => ({ ...known, newItem: null, newMedicine: EMPTY_NEW_MEDICINE }))}>
               {words.newMedicine.open}
             </Button>
           )}
           {!shown.newItem && (
-            <Button variant="quiet" disabled={held} onClick={() => setDraft(known => ({ ...known, newItem: { name: "", code: "", kind: null, printed: "" } }))}>
+            <Button variant="quiet" disabled={held || adding} onClick={() => setDraft(known => ({ ...known, newMedicine: null, newItem: { name: "", code: "", kind: null, printed: "" } }))}>
               {words.newItem.open}
             </Button>
           )}

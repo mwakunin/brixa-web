@@ -9960,7 +9960,7 @@ const pricesFlow: Flow = {
       await form.getByRole("button", { name: "Start again" }).click();
     });
 
-    await step("the administrator, not finance, adds a medicine without a sheet: empty it says what is missing, and through a lost answer it is added once, with its stock record, into New prices with no price", async () => {
+    await step("the administrator, not finance, adds a medicine without a sheet: one form is open at a time, empty it says what is missing, and through a lost answer it is added once, with its stock record, into New prices with no price", async () => {
       expect("a new medicine, offered to finance", await form.getByRole("button", { name: "A new medicine, not on the list" }).count(), 0);
       const MEDICINE = `Flowsdol ${RUN}, "Extra" (Paracetamol)`;
       const MEDICINE_CODE = `FLOWS-M-${RUN.toUpperCase()}`;
@@ -9970,8 +9970,21 @@ const pricesFlow: Flow = {
         const desk = await theirs.newPage();
         await desk.goto(`${APP_URL}/prices`);
         const prices = desk.getByRole("region", { name: "New prices", exact: true });
-        await prices.getByRole("button", { name: "A new medicine, not on the list" }).click();
-        const adding = prices.locator("fieldset", { hasText: "A new medicine" });
+        const adding = prices.getByRole("group", { name: "A new medicine" });
+        const openMedicine = prices.getByRole("button", { name: "A new medicine, not on the list" });
+        const openItem = prices.getByRole("button", { name: "A new item, not on the list" });
+        const itemForm = prices.getByRole("group", { name: "A new item" });
+        await openMedicine.click();
+        await adding.waitFor();
+        await openItem.click();
+        await itemForm.waitFor();
+        expect("the medicine's form, once the item's is opened", await adding.count(), 0);
+        await openMedicine.click();
+        await adding.waitFor();
+        expect("the item's form, once the medicine's is opened", await itemForm.count(), 0);
+        await adding.getByRole("button", { name: "Cancel" }).click();
+        await adding.waitFor({ state: "detached" });
+        await openMedicine.click();
         const add = adding.getByRole("button", { name: "Add the medicine" });
         await add.click();
         await adding.getByText("Find the medicine and choose it.").waitFor();
@@ -10000,6 +10013,7 @@ const pricesFlow: Flow = {
         });
         await add.click();
         await adding.getByText("No answer: the connection dropped").waitFor();
+        expect("while its answer is awaited, Cancel and the item's form", [await adding.getByRole("button", { name: "Cancel" }).count(), await openItem.isEnabled()], [0, false]);
         await adding.getByRole("button", { name: "Try again: add the medicine" }).click();
         const line = prices.getByRole("row").filter({ hasText: MEDICINE });
         await line.waitFor();
