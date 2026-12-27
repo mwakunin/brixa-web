@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { TextField } from "@/components/text-field";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -10,9 +10,10 @@ import { useBusinessDate } from "@/hooks/use-business-date";
 import { shiftKey, useCurrentShift } from "@/hooks/use-cashier";
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
+import { apiNow } from "@/lib/api/clock";
 import { ApiError, failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, putAnswer, waitingIn } from "@/lib/api/repeat-safe";
-import type { Shift } from "@/lib/cashier";
+import { LONG_SHIFT_HOURS, openTooLong, type Shift } from "@/lib/cashier";
 import { printedSince } from "@/lib/dates";
 import { centsFromShillings, formatKes } from "@/lib/money";
 import { en } from "@/strings/en";
@@ -73,6 +74,31 @@ export function YourShift() {
         </Alert>
       )}
     </section>
+  );
+}
+
+/** How often the time is looked at: a timer set for the hour itself would be late by as long as the computer slept. */
+const LOOK_EVERY_MS = 60_000;
+
+/**
+ * Said at the top of the desk's list once the cashier's shift has most likely
+ * been left open: another day's money taken in it would be counted with the
+ * last. It asks, and stops nothing.
+ */
+export function LongShiftWarning() {
+  const openedAt = useCurrentShift().data?.openedAt;
+  const [now, setNow] = useState(apiNow);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(apiNow()), LOOK_EVERY_MS);
+    return () => clearInterval(timer);
+  }, []);
+  if (!openedAt || !openTooLong(openedAt, now))
+    return null;
+  return (
+    <Alert variant="caution" role="status">
+      <AlertTitle>{words.longTitle(LONG_SHIFT_HOURS)}</AlertTitle>
+      <AlertDescription>{words.longHelp}</AlertDescription>
+    </Alert>
   );
 }
 

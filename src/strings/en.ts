@@ -1904,6 +1904,8 @@ export const en = {
       opening: "Opening…",
       tryAgainOpen: "Try again: open my shift",
       close: "Close my shift and count the drawer",
+      longTitle: (hours: number) => `Your shift has been open for more than ${hours} hours`,
+      longHelp: "If it was left open, close it before taking more money: count the drawer under Your shift, at the bottom of this list. Then open a new one.",
       counted: "Cash counted in the drawer, in shillings",
       countedHint: "Every note and coin, the float included. Card, bank and M-Pesa are not in the drawer.",
       countedProblem: "Give the cash counted in whole shillings, such as 4400, or 0 if there is none.",

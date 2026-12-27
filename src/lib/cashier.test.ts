@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { billLine, billsToChoose, type Charge, creditFor, owingBillOf, emptyPayment, emptyWaiver, matchingPayments, mayReadAccount, NOT_BILLED, type PaymentDraft, paymentFieldProblem, payingFor, printedQuantity, standingCharges, visitWords, waiverAmount, waiverFor } from "./cashier";
+import { billLine, billsToChoose, type Charge, creditFor, owingBillOf, emptyPayment, emptyWaiver, matchingPayments, mayReadAccount, NOT_BILLED, openTooLong, type PaymentDraft, paymentFieldProblem, payingFor, printedQuantity, standingCharges, visitWords, waiverAmount, waiverFor } from "./cashier";
+
+describe("a shift left open", () => {
+  it("is asked about from 16 hours after it was opened, and not during a night's work", () => {
+    // Opened at 19:00 in Nairobi.
+    const openedAt = "2026-12-27T16:00:00.000Z";
+    expect(openTooLong(openedAt, new Date("2026-12-28T04:00:00Z"))).toBe(false);
+    expect(openTooLong(openedAt, new Date("2026-12-28T07:59:59Z"))).toBe(false);
+    expect(openTooLong(openedAt, new Date("2026-12-28T08:00:00Z"))).toBe(true);
+  });
+});
 
 const charge: Charge = {
   id: "00000000-0000-4000-8000-000000000001",
