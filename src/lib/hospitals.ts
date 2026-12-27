@@ -10,6 +10,8 @@ import { en } from "@/strings/en";
 
 type HospitalsPath = paths["/superadmin/facilities"];
 export type Hospital = HospitalsPath["get"]["responses"][200]["content"]["application/json"]["facilities"][number];
+/** A hospital's first administrator, invited and not joined yet. */
+export type AwaitedAdmin = NonNullable<Hospital["awaitedAdmin"]>;
 type HospitalBody = HospitalsPath["post"]["requestBody"]["content"]["application/json"];
 
 /** Whether this person is Brixa support, by their account's role, not a hospital's. Hiding the page is a convenience: the API checks every call. */
@@ -71,6 +73,29 @@ function mixedUp(a: string, b: string): boolean {
   return core(a).startsWith(core(b)) || core(b).startsWith(core(a));
 }
 
+/** The first administrator, as either form types them. */
+export type AdminDraft = Pick<HospitalDraft, "adminName" | "adminEmail">;
+export type AdminProblems = Partial<Record<keyof AdminDraft, string>>;
+
+export function adminProblems(draft: AdminDraft): AdminProblems {
+  const words = en.hospitals.form.problems;
+  const problems: AdminProblems = {};
+  if (draft.adminName.trim().length < 2)
+    problems.adminName = words.adminName;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(draft.adminEmail.trim()))
+    problems.adminEmail = words.adminEmail;
+  return problems;
+}
+
+export function adminBody(draft: AdminDraft): HospitalBody["admin"] {
+  return { name: draft.adminName.trim(), email: draft.adminEmail.trim() };
+}
+
+/** Whether the link sent to them works no more. */
+export function linkLapsed(awaited: Pick<AwaitedAdmin, "expiresAt">, now: Date): boolean {
+  return Date.parse(awaited.expiresAt) <= now.getTime();
+}
+
 const prefixOk = (prefix: string) => /^[A-Z0-9/-]{1,12}$/i.test(prefix.trim());
 
 /** The next number as typed, or null when it is not a whole number the API takes. */
@@ -90,10 +115,7 @@ export function hospitalProblems(draft: HospitalDraft): HospitalProblems {
     problems.level = words.level;
   if (draft.county.trim().length === 1)
     problems.county = words.county;
-  if (draft.adminName.trim().length < 2)
-    problems.adminName = words.adminName;
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(draft.adminEmail.trim()))
-    problems.adminEmail = words.adminEmail;
+  Object.assign(problems, adminProblems(draft));
   for (const field of ["outpatientPrefix", "inpatientPrefix", "paperPrefix"] as const) {
     if (!prefixOk(draft[field]))
       problems[field] = words.prefix;
@@ -130,13 +152,13 @@ export function hospitalBody(draft: HospitalDraft): HospitalBody {
       nextInpatientNumber: Number(draft.nextInpatient),
       paperNumberPrefix: draft.paperPrefix.trim().toUpperCase(),
     },
-    admin: { name: draft.adminName.trim(), email: draft.adminEmail.trim() },
+    admin: adminBody(draft),
   };
 }
 
-/** Whether the API refused because a hospital with that KMHFR code is on Brixa already: its one 409, which carries no code of its own. */
+/** Whether the API refused because a hospital with that KMHFR code is on Brixa already: the one 409 that carries no code of its own. */
 export function codeTaken(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 409;
+  return error instanceof ApiError && error.status === 409 && error.refusal.kind === "failed";
 }
 
 /** How far the API's time, known to about a second, may be off when `since` is compared with what it recorded. */
@@ -158,7 +180,7 @@ export function addedByFirstPress(hospitals: readonly Hospital[], draft: Hospita
 export function hospitalRefusal(error: unknown): string {
   if (codeTaken(error))
     return en.hospitals.form.codeTaken;
-  if (error instanceof ApiError && error.refusal.kind === "invalid" && error.refusal.issues.some(issue => issue.path === "admin.email"))
+  if (error instanceof ApiError && error.refusal.kind === "invalid" && error.refusal.issues.some(issue => issue.path === "admin.email" || issue.path === "email"))
     return en.hospitals.form.problems.adminEmail;
   return failureText(error);
 }

@@ -35,6 +35,8 @@ import {
 } from "@/lib/hospitals";
 import { en } from "@/strings/en";
 
+import { Panel } from "./panel";
+
 const words = en.hospitals.form;
 
 /** Adding a hospital, as an action. */
@@ -69,10 +71,6 @@ export function NewHospital() {
   if (added)
     return <HospitalAdded added={added} onAnother={() => setAdded(null)} />;
   return <HospitalForm onAdded={setAdded} />;
-}
-
-function Panel({ label, children }: { label: string; children: React.ReactNode }) {
-  return <section aria-label={label} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">{children}</section>;
 }
 
 /**

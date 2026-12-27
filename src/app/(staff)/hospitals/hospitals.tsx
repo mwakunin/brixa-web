@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 
-import type { Hospital } from "@/lib/hospitals";
+import type { AwaitedAdmin, Hospital } from "@/lib/hospitals";
 
 import { BrandMark } from "@/components/brand";
 import { CenteredPage } from "@/components/centered-page";
@@ -12,23 +13,31 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Part } from "@/components/work-list";
 import { useHospitals } from "@/hooks/use-hospitals";
+import { apiNow } from "@/lib/api/clock";
 import { failureText } from "@/lib/api/refusal";
 import { useSession } from "@/lib/auth-client";
 import { businessDate, printedDate } from "@/lib/dates";
-import { isSupport } from "@/lib/hospitals";
+import { isSupport, linkLapsed } from "@/lib/hospitals";
+import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
+import { InviteAgain } from "./invite-again";
 import { NewHospital } from "./new-hospital";
 
 const words = en.hospitals;
 
+/** The hospital whose first administrator is being invited again, as the list had it when opened. */
+interface Inviting { hospital: Hospital; awaited: AwaitedAdmin }
+
 /**
- * Hospitals: those on Brixa on the left, and adding one on the right. It is
+ * Hospitals: those on Brixa on the left; on the right adding one, or inviting
+ * again the first administrator of one nobody has joined. It is
  * Brixa support's, who work at no hospital, so it stands outside the desks
  * and names no facility. Anyone else is told so, and the API refuses them.
  */
 export function Hospitals() {
   const { data: session } = useSession();
+  const [inviting, setInviting] = useState<Inviting | null>(null);
   if (!isSupport(session?.user)) {
     return (
       <CenteredPage>
@@ -52,20 +61,22 @@ export function Hospitals() {
         <SignOutButton className="text-link" />
       </header>
       <main className="flex min-h-0 w-full flex-1 gap-5 px-6 py-4">
-        <HospitalList />
-        <NewHospital />
+        <HospitalList invitingId={inviting?.hospital.id ?? null} onInvite={setInviting} />
+        {inviting && <InviteAgain key={inviting.hospital.id} {...inviting} onClose={() => setInviting(null)} />}
+        {/* Put away, not taken down, so what was typed in it is still there. */}
+        <div className={inviting ? "hidden" : "contents"}><NewHospital /></div>
       </main>
     </div>
   );
 }
 
-function HospitalList() {
+function HospitalList({ invitingId, onInvite }: { invitingId: string | null; onInvite: (inviting: Inviting) => void }) {
   const { data: hospitals, error, refetch } = useHospitals();
   return (
     <section aria-label={words.list} className="flex min-h-0 w-[300px] shrink-0 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-5 lg:w-[340px] xl:w-[360px] 2xl:w-[400px]">
       {hospitals && (
         <Part title={words.list} count={hospitals.length}>
-          {hospitals.map(hospital => <HospitalRow key={hospital.id} hospital={hospital} />)}
+          {hospitals.map(hospital => <HospitalRow key={hospital.id} hospital={hospital} chosen={hospital.id === invitingId} onInvite={onInvite} />)}
         </Part>
       )}
       {!hospitals && !error && <p role="status" className="text-muted-foreground">{words.reading}</p>}
@@ -79,13 +90,28 @@ function HospitalList() {
   );
 }
 
-function HospitalRow({ hospital }: { hospital: Hospital }) {
+function HospitalRow({ hospital, chosen, onInvite }: { hospital: Hospital; chosen: boolean; onInvite: (inviting: Inviting) => void }) {
+  const awaited = hospital.awaitedAdmin;
   return (
-    <li className="flex flex-col items-start gap-0.5 rounded-lg border border-border px-3.5 py-2.5">
+    <li
+      aria-current={chosen ? "true" : undefined}
+      className={cn("flex flex-col items-start gap-0.5 rounded-lg px-3.5 py-2.5", chosen ? "border-2 border-selected bg-selected-tint" : "border border-border")}
+    >
       <span className="font-semibold">{hospital.name}</span>
       <span className="text-sm text-muted-foreground">{en.setup.facility.codeLine(hospital.kmhfrCode, hospital.kephLevel)}</span>
       <span className="text-sm text-muted-foreground">{words.added(printedDate(businessDate(new Date(hospital.createdAt))))}</span>
       {hospital.status === "suspended" && <Badge kind="desk">{words.suspended}</Badge>}
+      {awaited && (
+        <span className="flex flex-col text-sm">
+          <span className="font-semibold">{words.awaiting(awaited.name)}</span>
+          <span className="break-all">{awaited.email}</span>
+          <span>{(linkLapsed(awaited, apiNow()) ? words.linkLapsed : words.linkUntil)(printedDate(businessDate(new Date(awaited.expiresAt))))}</span>
+        </span>
+      )}
+      {/* The API invites nobody to a suspended hospital. */}
+      {awaited && hospital.status === "active" && !chosen && (
+        <Button variant="quiet" className="mt-1.5" aria-label={words.again.openOne(hospital.name)} onClick={() => onInvite({ hospital, awaited })}>{words.again.open}</Button>
+      )}
     </li>
   );
 }

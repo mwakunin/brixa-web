@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError, refusalOf } from "@/lib/api/refusal";
 import { en } from "@/strings/en";
 
-import { addedByFirstPress, BLANK_HOSPITAL, codeTaken, firstNumber, type Hospital, hospitalBody, type HospitalDraft, hospitalProblems, hospitalRefusal, isSupport } from "./hospitals";
+import { addedByFirstPress, adminBody, adminProblems, BLANK_HOSPITAL, codeTaken, firstNumber, type Hospital, hospitalBody, type HospitalDraft, hospitalProblems, hospitalRefusal, isSupport, linkLapsed } from "./hospitals";
 
 const words = en.hospitals.form.problems;
 const draft: HospitalDraft = { ...BLANK_HOSPITAL, name: " Mfano Hospital ", code: "mf-100", level: 4, adminName: "Asha Mfano", adminEmail: "asha@mfano.test" };
@@ -80,12 +80,15 @@ describe("the first number a patient is given", () => {
 describe("a code already on Brixa", () => {
   const taken = new ApiError(refusalOf(409, { message: "A facility with that KMHFR code already exists" }), 409);
   const pressed = new Date("2026-12-28T09:00:00Z");
-  const hospital: Hospital = { id: "1", name: "Mfano Hospital", kmhfrCode: "MF-100", kephLevel: 4, status: "active", createdAt: "2026-12-28T09:00:02Z" };
+  const hospital: Hospital = { id: "1", name: "Mfano Hospital", kmhfrCode: "MF-100", kephLevel: 4, status: "active", createdAt: "2026-12-28T09:00:02Z", awaitedAdmin: null };
 
   it("is told from other refusals, and said in words", () => {
     expect(codeTaken(taken)).toBe(true);
     expect(hospitalRefusal(taken)).toBe(en.hospitals.form.codeTaken);
     expect(codeTaken(new ApiError(refusalOf(500, {}), 500))).toBe(false);
+    const joined = new ApiError(refusalOf(409, { code: "admin_joined", message: "Someone has already joined this hospital." }), 409);
+    expect(codeTaken(joined)).toBe(false);
+    expect(hospitalRefusal(joined)).toBe("Someone has already joined this hospital.");
   });
 
   it("is the first press's own hospital when it has its name and was added since", () => {
@@ -96,6 +99,20 @@ describe("a code already on Brixa", () => {
     expect(addedByFirstPress([{ ...hospital, createdAt: "2026-12-27T09:00:00Z" }], draft, pressed)).toBeNull();
     expect(addedByFirstPress([{ ...hospital, name: "Another Hospital" }], draft, pressed)).toBeNull();
     expect(addedByFirstPress([], draft, pressed)).toBeNull();
+  });
+});
+
+describe("inviting the first administrator again", () => {
+  it("asks for a name and an email, and sends them trimmed", () => {
+    expect(adminProblems({ adminName: " ", adminEmail: "asha@mfano" })).toEqual({ adminName: words.adminName, adminEmail: words.adminEmail });
+    expect(adminProblems(draft)).toEqual({});
+    expect(adminBody({ adminName: " Asha Mfano ", adminEmail: " asha@mfano.test " })).toEqual({ name: "Asha Mfano", email: "asha@mfano.test" });
+  });
+
+  it("knows the link has lapsed from the moment it does, as the API does", () => {
+    const awaited = { expiresAt: "2027-01-04T09:00:00Z" };
+    expect(linkLapsed(awaited, new Date("2027-01-04T08:59:59Z"))).toBe(false);
+    expect(linkLapsed(awaited, new Date("2027-01-04T09:00:00Z"))).toBe(true);
   });
 });
 

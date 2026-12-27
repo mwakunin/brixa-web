@@ -10620,9 +10620,43 @@ const hospitalsFlow: Flow = {
       await emailedLink(EMAIL, "/accept-invitation", since);
     });
 
-    await step("another with the same code is refused in words, and what was typed stays", async () => {
+    await step("until somebody joins, the invitation is sent again to a corrected email, through a lost answer, and what the other form holds stays", async () => {
       await page.getByRole("button", { name: "Add another hospital" }).click();
       expect("the name, empty again", await field("Hospital's name").inputValue(), "");
+      await field("Hospital's name").fill("Half typed");
+      expect("not offered where somebody has joined", await list.getByRole("button", { name: "Send the invitation again for Sample Hospital", exact: true }).count(), 0);
+      const row = list.getByRole("listitem").filter({ hasText: NAME });
+      await row.getByText("Waiting for Flows Administrator to join").waitFor();
+      await row.getByRole("button", { name: `Send the invitation again for ${NAME}` }).click();
+      const again = page.getByRole("region", { name: "Send the invitation again" });
+      expect("the email, as it was sent", await again.getByLabel("Email", { exact: true }).inputValue(), EMAIL);
+      await again.getByLabel("Email", { exact: true }).fill("not an email");
+      await again.getByRole("button", { name: "Send the invitation" }).click();
+      await again.getByText("Type an email address, like name@example.com.").waitFor();
+      const corrected = madeUp("hospital-admin-corrected");
+      await again.getByLabel("Email", { exact: true }).fill(corrected);
+      const calls = (url: URL) => url.pathname.endsWith("/admin-invitation");
+      const statuses: number[] = [];
+      await page.route(calls, async (route) => {
+        if (route.request().method() !== "POST")
+          return route.fallback();
+        const answer = await route.fetch();
+        statuses.push(answer.status());
+        return statuses.length === 1 ? route.abort() : route.fulfill({ response: answer });
+      });
+      await again.getByRole("button", { name: "Send the invitation" }).click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      await again.getByRole("button", { name: "Try again" }).click();
+      await page.getByRole("heading", { name: "The invitation is sent again" }).waitFor();
+      await page.unroute(calls);
+      expect("sent, and sent again", statuses, [201, 201]);
+      await row.getByText(corrected).waitFor();
+      await emailedLink(corrected, "/accept-invitation", since);
+      await page.getByRole("button", { name: "Close" }).click();
+      expect("the other form, as it was left", await field("Hospital's name").inputValue(), "Half typed");
+    });
+
+    await step("another with the same code is refused in words, and what was typed stays", async () => {
       await field("Hospital's name").fill(`${NAME} again`);
       await field("KMHFR code").fill(CODE);
       await form.getByRole("button", { name: "Level 4" }).click();
