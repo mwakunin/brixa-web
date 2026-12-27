@@ -47,9 +47,10 @@ const SIZES = [
   { name: "tablet-portrait", width: 768, height: 1024 },
 ] as const;
 
-// Approvals is the one screen the owner may use on a phone (CLAUDE.md §2): it is also looked at a phone's width.
+// Approvals, which the owner may use on a phone, and the page a document's QR code opens (CLAUDE.md §2) are also looked at a phone's width.
 const PHONE = { name: "phone", width: 390, height: 844 } as const;
-const sizesFor = (route: string) => (route.startsWith("/approvals") ? [...SIZES, PHONE] : SIZES);
+const PHONE_ROUTES = ["/approvals", "/verify/"];
+const sizesFor = (route: string) => (PHONE_ROUTES.some(start => route.startsWith(start)) ? [...SIZES, PHONE] : SIZES);
 
 // The app's own settings, read by Next's own loader as `next dev` reads them: the same files in the same
 // order, `$NAME` references expanded, and a value set in the shell winning over them all.

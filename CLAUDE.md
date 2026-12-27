@@ -39,7 +39,7 @@ Decided 2026-11-17 (`../api/ROADMAP.md` §1): the frontend is the next piece of 
 | Tests | Vitest, on plain functions (`src/**/*.test.ts`) |
 | PWA | A manifest now. The service worker and offline support come with P6 |
 
-Devices: **desktop and tablet**, not phones, except Approvals, which the owner may use on a phone (2026-12-07). The pilot's desk screens are 1920 × 1080; the mockup draws 1366 × 768 as the smallest. Language: **English**, with every string in `src/strings/en.ts`.
+Devices: **desktop and tablet**, not phones, except Approvals, which the owner may use on a phone (2026-12-07), and the page a printed document's QR code opens (`/verify/<code>`), which anyone holding the paper reads on theirs, without signing in. The pilot's desk screens are 1920 × 1080; the mockup draws 1366 × 768 as the smallest. Language: **English**, with every string in `src/strings/en.ts`.
 
 ---
 
@@ -124,7 +124,7 @@ pnpm screens --as <desk> /route [/another]
 - **The browser:** it uses the machine's Chromium (`CHROMIUM_PATH`, else `/usr/bin/chromium`), so nothing is downloaded.
 
 **Before a screen is called done:**
-1. Look at each route's `pilot-desk` screenshot. Look at the other sizes once for a new screen, then again only when a change moves its layout or the owner asks: every image read stays in the conversation and is paid for on each later turn. The axe scan covers every size either way. Approvals, which the owner may use on a phone, is also looked at 390 × 844 wide, a size the script adds for its routes.
+1. Look at each route's `pilot-desk` screenshot. Look at the other sizes once for a new screen, then again only when a change moves its layout or the owner asks: every image read stays in the conversation and is paid for on each later turn. The axe scan covers every size either way. Approvals and `/verify/<code>`, which are used on a phone, are also looked at 390 × 844 wide, a size the script adds for their routes.
 2. Compare it with the mockup's screen for that desk, and with what `docs/outpatient-journey.md` decided for it.
 3. Fix what differs or reads badly.
 4. Show the owner the screenshots beside the mockup.
