@@ -7,11 +7,13 @@
  */
 import type { paths } from "@/lib/api/schema";
 import type { PriceChange } from "@/lib/approvals";
+import type { Drug } from "@/lib/consultation";
 import type { MembershipRole } from "@/lib/facility";
 import type { ReasonPick, ReasonProblem } from "@/lib/reasons";
 
+import { ApiError, failureText } from "@/lib/api/refusal";
 import { addDays, printedDateThisYear } from "@/lib/dates";
-import { startDay } from "@/lib/load-sheets";
+import { SHEETS, startDay } from "@/lib/load-sheets";
 import { centsFromAmount } from "@/lib/money";
 import { NO_REASON, reasonLine, reasonProblem } from "@/lib/reasons";
 import { asTyped } from "@/lib/typed-number";
@@ -79,6 +81,19 @@ export interface NewItemDraft {
 
 export const EMPTY_NEW_ITEM: NewItemDraft = { name: "", code: "", kind: null, printed: "" };
 
+/** A medicine not on the list yet, as typed. */
+export interface NewMedicineDraft {
+  find: string;
+  /** What it is, chosen from the drug list. */
+  drug: Drug | null;
+  name: string;
+  code: string;
+  unit: string;
+  pack: string;
+}
+
+export const EMPTY_NEW_MEDICINE: NewMedicineDraft = { find: "", drug: null, name: "", code: "", unit: "", pack: "" };
+
 /** A request for new prices, as typed. */
 export interface PricesDraft {
   lines: PriceLineDraft[];
@@ -87,11 +102,13 @@ export interface PricesDraft {
   why: ReasonPick<PriceReason>;
   /** An item being added, or null with its form put away. */
   newItem: NewItemDraft | null;
+  /** A medicine being added, the same way. */
+  newMedicine: NewMedicineDraft | null;
 }
 
 /** A new request, from tomorrow as drawn: someone else has today to approve it, which they cannot once its day has passed. */
 export function emptyPrices(today: string): PricesDraft {
-  return { lines: [], from: addDays(today, 1), why: NO_REASON, newItem: null };
+  return { lines: [], from: addDays(today, 1), why: NO_REASON, newItem: null, newMedicine: null };
 }
 
 /** The request with an item in it, or taken out when it was in. */
@@ -185,6 +202,60 @@ export function newItemChecked(draft: NewItemDraft): { problems: NewItemProblems
   if (Object.keys(problems).length > 0)
     return { problems };
   return { body: { name: name!, code, category: draft.kind!, ...(printed ? { printedName: printed } : {}) } };
+}
+
+/** What must be put right before a medicine is added. */
+export interface NewMedicineProblems {
+  drug?: true;
+  name?: true;
+  code?: "shape" | { takenBy: string };
+  unit?: true;
+  pack?: true;
+}
+
+/** A medicine as it is sent: the item sheet with one row, and the code to find it by once added. */
+export interface NewMedicineRow { code: string; csv: string }
+
+/** The most of its unit the API takes in one pack. */
+const MOST_IN_PACK = 1_000_000;
+
+const quoted = (field: string) => `"${field.replaceAll("\"", "\"\"")}"`;
+
+/**
+ * The medicine as an item sheet of one row, with no price, or what to put
+ * right first. A code on the list already is said here: the API would
+ * take the row as the item it has, and leave the name typed out.
+ */
+export function newMedicineChecked(draft: NewMedicineDraft, items: readonly Pick<PricedItem, "code" | "name">[]): { problems: NewMedicineProblems } | { row: NewMedicineRow } {
+  const problems: NewMedicineProblems = {};
+  const name = nameTaken(draft.name);
+  const code = draft.code.trim().toUpperCase();
+  const unit = draft.unit.trim();
+  const pack = draft.pack.replace(/[\s,]/g, "");
+  const taken = items.find(item => item.code === code);
+  if (draft.drug === null)
+    problems.drug = true;
+  if (name === null)
+    problems.name = true;
+  if (!CODE.test(code))
+    problems.code = "shape";
+  else if (taken)
+    problems.code = { takenBy: taken.name };
+  if (unit.length < 1 || unit.length > 20 || !ONE_LINE.test(unit))
+    problems.unit = true;
+  if (!/^\d+$/.test(pack) || Number(pack) < 1 || Number(pack) > MOST_IN_PACK)
+    problems.pack = true;
+  if (Object.keys(problems).length > 0)
+    return { problems };
+  const row = [code, name!, "drug", draft.drug!.code, unit, String(Number(pack)), ""];
+  return { row: { code, csv: `${SHEETS.items.header.join(",")}\r\n${row.map(quoted).join(",")}\r\n` } };
+}
+
+/** Why a medicine was not added: what the API found wrong with its row, without the sheet's column names, else its message. */
+export function medicineRefusal(error: unknown): string {
+  const rows = error instanceof ApiError && error.refusal.kind === "refused" ? error.refusal.fields.rows as { problems: string[] }[] | undefined : undefined;
+  const found = (rows ?? []).flatMap(row => row.problems).map(problem => problem.replace(/^[a-z_]+: /, ""));
+  return found.length > 0 ? found.map(problem => `${problem.charAt(0).toUpperCase()}${problem.slice(1)}.`).join(" ") : failureText(error);
 }
 
 /** A price asked for an item already, waiting for approval. */

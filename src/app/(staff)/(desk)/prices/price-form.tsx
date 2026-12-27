@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import type { AskedPrice, PriceChange, PricedItem, PricesBody, PricesDraft, PricesProblems } from "@/lib/prices";
 
+import { useWorking } from "@/components/facility-gate";
 import { Foot, HowItWorks, showFirstProblem, Work } from "@/components/desk-panel";
 import { ReasonChoice } from "@/components/reason-choice";
 import { TextField } from "@/components/text-field";
@@ -17,17 +18,19 @@ import { useAwaitedAmong, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, putAnswer, waitingIn } from "@/lib/api/repeat-safe";
+import { mayLoadSheets } from "@/lib/load-sheets";
 import { formatKes } from "@/lib/money";
-import { askedPrices, fromDay, pricesChecked, REASON_NOTE_MAX, REASONS } from "@/lib/prices";
+import { askedPrices, EMPTY_NEW_MEDICINE, fromDay, pricesChecked, REASON_NOTE_MAX, REASONS } from "@/lib/prices";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
 import { ADD_ITEM, NewItemForm } from "./new-item-form";
+import { ADD_MEDICINE, NewMedicineForm } from "./new-medicine-form";
 import { PrintedName } from "./printed-name";
 
 const words = en.prices;
 
-const ADDING = [ADD_ITEM];
+const ADDING = [ADD_ITEM, ADD_MEDICINE];
 
 /** The one request for new prices a tab asks for at a time. */
 export const ASK_PRICES = "ask-prices";
@@ -54,6 +57,7 @@ export function PriceForm({ draft, setDraft, items, changes, onAsked, onStartAga
   onStartAgain: () => void;
 }) {
   const queryClient = useQueryClient();
+  const { facility } = useWorking();
   const today = useBusinessDate();
   const work = useRef<HTMLDivElement>(null);
   const [problems, setProblems] = useState<PricesProblems>(NO_PROBLEMS);
@@ -141,21 +145,38 @@ export function PriceForm({ draft, setDraft, items, changes, onAsked, onStartAga
                   onRemove={itemId => setDraft(known => ({ ...known, lines: known.lines.filter(line => line.itemId !== itemId) }))}
                 />
               )}
-        {shown.newItem
-          ? (
-              <NewItemForm
-                draft={shown.newItem}
-                held={held}
-                setDraft={change => setDraft(known => (known.newItem ? { ...known, newItem: change(known.newItem) } : known))}
-                onAdded={item => setDraft(known => ({ ...known, newItem: null, lines: known.lines.some(line => line.itemId === item.id) ? known.lines : [...known.lines, { itemId: item.id, typed: "" }] }))}
-                onLeave={() => setDraft(known => ({ ...known, newItem: null }))}
-              />
-            )
-          : (
-              <Button variant="quiet" className="self-start" disabled={held} onClick={() => setDraft(known => ({ ...known, newItem: { name: "", code: "", kind: null, printed: "" } }))}>
-                {words.newItem.open}
-              </Button>
-            )}
+        {shown.newMedicine && (
+          <NewMedicineForm
+            draft={shown.newMedicine}
+            items={items}
+            held={held}
+            setDraft={change => setDraft(known => (known.newMedicine ? { ...known, newMedicine: change(known.newMedicine) } : known))}
+            onAdded={item => setDraft(known => ({ ...known, newMedicine: null, lines: item ? withLine(known.lines, item.id) : known.lines }))}
+            onLeave={() => setDraft(known => ({ ...known, newMedicine: null }))}
+          />
+        )}
+        {shown.newItem && (
+          <NewItemForm
+            draft={shown.newItem}
+            held={held}
+            setDraft={change => setDraft(known => (known.newItem ? { ...known, newItem: change(known.newItem) } : known))}
+            onAdded={item => setDraft(known => ({ ...known, newItem: null, lines: withLine(known.lines, item.id) }))}
+            onLeave={() => setDraft(known => ({ ...known, newItem: null }))}
+          />
+        )}
+        <div className="flex flex-wrap gap-3 empty:hidden">
+          {/* Setting up what is kept in stock is the administrator's, as loading the item sheet is. */}
+          {!shown.newMedicine && mayLoadSheets(facility.roles) && (
+            <Button variant="quiet" disabled={held} onClick={() => setDraft(known => ({ ...known, newMedicine: EMPTY_NEW_MEDICINE }))}>
+              {words.newMedicine.open}
+            </Button>
+          )}
+          {!shown.newItem && (
+            <Button variant="quiet" disabled={held} onClick={() => setDraft(known => ({ ...known, newItem: { name: "", code: "", kind: null, printed: "" } }))}>
+              {words.newItem.open}
+            </Button>
+          )}
+        </div>
         <TextField
           className="max-w-[460px]"
           label={words.from}
@@ -214,6 +235,11 @@ export function PriceForm({ draft, setDraft, items, changes, onAsked, onStartAga
       </Foot>
     </section>
   );
+}
+
+/** The lines with an item just added, its price still to type; one there already stays as it is. */
+function withLine(lines: PricesDraft["lines"], itemId: string): PricesDraft["lines"] {
+  return lines.some(line => line.itemId === itemId) ? lines : [...lines, { itemId, typed: "" }];
 }
 
 /** Each item chosen: today's price, and the new one to type, with the next price approved and what waits for approval. */

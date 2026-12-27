@@ -9790,7 +9790,7 @@ const staffFlow: Flow = {
 
 const pricesFlow: Flow = {
   name: "prices",
-  about: "finance opens Prices, chooses an item from the list beside today's price and is told what is missing; asks for its new price through a lost answer under one key; sees it waiting and said beside the item, withdraws it and asks again with it; the administrator rejects it, and finance reads why and puts its price back in New prices; adds a new item, told what is missing first, with what bills print, then has it print its own name; asks for its price from tomorrow, which the administrator approves, and reads it beside the item from the price list; the item stays, and every request left waiting is withdrawn",
+  about: "finance opens Prices, chooses an item from the list beside today's price and is told what is missing; asks for its new price through a lost answer under one key; sees it waiting and said beside the item, withdraws it and asks again with it; the administrator rejects it, and finance reads why and puts its price back in New prices; adds a new item, told what is missing first, with what bills print, then has it print its own name; asks for its price from tomorrow, which the administrator approves, and reads it beside the item from the price list; the item stays, and every request left waiting is withdrawn; and the administrator adds a medicine without a sheet, through a lost answer",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -9960,7 +9960,61 @@ const pricesFlow: Flow = {
       await form.getByRole("button", { name: "Start again" }).click();
     });
 
-    await step("what the flow asked for and left waiting is withdrawn; the item added stays", async () => {
+    await step("the administrator, not finance, adds a medicine without a sheet: empty it says what is missing, and through a lost answer it is added once, with its stock record, into New prices with no price", async () => {
+      expect("a new medicine, offered to finance", await form.getByRole("button", { name: "A new medicine, not on the list" }).count(), 0);
+      const MEDICINE = `Flowsdol ${RUN}, "Extra" (Paracetamol)`;
+      const MEDICINE_CODE = `FLOWS-M-${RUN.toUpperCase()}`;
+      const theirs = await browser.newContext({ viewport: { width: 1366, height: 768 }, storageState: await admin!.storageState() });
+      try {
+        theirs.setDefaultTimeout(15_000);
+        const desk = await theirs.newPage();
+        await desk.goto(`${APP_URL}/prices`);
+        const prices = desk.getByRole("region", { name: "New prices", exact: true });
+        await prices.getByRole("button", { name: "A new medicine, not on the list" }).click();
+        const adding = prices.locator("fieldset", { hasText: "A new medicine" });
+        const add = adding.getByRole("button", { name: "Add the medicine" });
+        await add.click();
+        await adding.getByText("Find the medicine and choose it.").waitFor();
+        await adding.getByText("Type a whole number, 1 or more.").waitFor();
+        await adding.getByLabel("Which medicine is it?").fill("paracetamol 500");
+        const drug = adding.getByRole("list", { name: "Medicines found" }).getByRole("button").first();
+        await drug.click();
+        await adding.getByRole("button", { name: "Choose another" }).waitFor();
+        const unit = await adding.getByLabel("Counted in").inputValue();
+        expect("counted as it is prescribed, unless typed over", unit.length > 0, true);
+        await adding.getByLabel("Name on the shelf and on bills").fill(MEDICINE);
+        await adding.getByLabel("Your code for it").fill(CODE);
+        await adding.getByLabel("How many in a pack").fill("100");
+        await add.click();
+        await adding.getByText(`That code is ${ITEM}'s. Type another.`).waitFor();
+        await adding.getByLabel("Your code for it").fill(MEDICINE_CODE.toLowerCase());
+        const keys: (string | undefined)[] = [];
+        await desk.route(`${API_URL}/stock-items/import`, async (route) => {
+          if (route.request().method() !== "POST")
+            return route.fallback();
+          keys.push(route.request().headers()["idempotency-key"]);
+          if (keys.length > 1)
+            return route.continue();
+          await route.fetch();
+          await route.abort("connectionreset");
+        });
+        await add.click();
+        await adding.getByText("No answer: the connection dropped").waitFor();
+        await adding.getByRole("button", { name: "Try again: add the medicine" }).click();
+        const line = prices.getByRole("row").filter({ hasText: MEDICINE });
+        await line.waitFor();
+        expect("sent twice under one key", [keys.length, new Set(keys).size, keys[0] !== undefined], [2, 1, true]);
+        expect("today's price, none", (await line.getByRole("cell").nth(1).textContent())?.trim(), "No price");
+        expect("its form, put away", await adding.count(), 0);
+        const stocked = ((await read("/stock-items")).items as { code: string; name: string; category: string; baseUnit: string; packSize: number; drug: { genericName: string } | null }[]).filter(one => one.code === MEDICINE_CODE);
+        expect("kept in stock once, as typed", stocked.map(one => [one.name, one.category, one.baseUnit, one.packSize, one.drug?.genericName.toLowerCase().includes("paracetamol")]), [[MEDICINE, "drug", unit, 100, true]]);
+      }
+      finally {
+        await theirs.close();
+      }
+    });
+
+    await step("what the flow asked for and left waiting is withdrawn; the item and the medicine added stay", async () => {
       if (finance && facilityId !== "") {
         for (const { id } of (await ours()).filter(one => one.status === "pending"))
           expect("withdrawing the request", (await finance.post(`${API_URL}/price-changes/${id}/withdraw`, { headers: as() })).status(), 200);
