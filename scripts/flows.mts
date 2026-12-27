@@ -15,7 +15,8 @@
  * in its `.dev-mail/` folder; flows read invitation and reset links from
  * there (`DEV_MAIL_DIR`, else ../api/.dev-mail beside this repository).
  *
- * Data: flows sign in as seeded staff without changing them, and invite
+ * Data: flows sign in as seeded staff, and as the seeded Brixa support
+ * account, without changing them, and invite
  * made-up people (`flows-…@sample-hospital.test`) into the dev database,
  * who set up two-step sign-in and whose passwords the reset flow changes. A
  * re-seed clears them.
@@ -10534,7 +10535,109 @@ const setupFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, staffFlow, setupFlow, pricesFlow, reportsFlow, samePersonFlow, leftFlow, leftShiftFlow];
+const hospitalsFlow: Flow = {
+  name: "hospitals",
+  about: "Brixa support adds a hospital and its first administrator is invited; nobody else is let in",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    const NAME = `Flows Hospital ${RUN}`;
+    const CODE = `FLOWS-${RUN}`.toUpperCase();
+    const EMAIL = madeUp("hospital-admin");
+    const form = page.getByRole("region", { name: "Add a hospital" });
+    const list = page.getByRole("region", { name: "Hospitals on Brixa" });
+    const add = form.getByRole("button", { name: "Add the hospital and invite its administrator" });
+    const field = (label: string) => form.getByLabel(label, { exact: true });
+
+    await step("someone who works at a hospital is told the page is not theirs, and the API refuses them", async () => {
+      const admin = await elsewhereAs("admin");
+      const theirs = await browser.newContext({ storageState: await admin.storageState() });
+      try {
+        expect("the list, asked for by an administrator", (await admin.get(`${API_URL}/superadmin/facilities`)).status(), 403);
+        const other = await theirs.newPage();
+        await other.goto(`${APP_URL}/hospitals`);
+        await other.getByRole("heading", { name: "This page is for Brixa support" }).waitFor();
+        await other.getByRole("link", { name: "Go to your desk" }).waitFor();
+      }
+      finally {
+        await theirs.close();
+        await admin.dispose();
+      }
+    });
+
+    await step("Brixa support, who work at no hospital, sign in and land on Hospitals", async () => {
+      await authRoom(1);
+      await signInAs(page, "superadmin@brixa.test", SEED_PASSWORD);
+      await page.waitForURL("**/hospitals");
+      await list.getByText("KMHFR DEV-00001 · Level 4").waitFor();
+      await list.getByRole("listitem").filter({ hasText: "Sample Hospital, East" }).getByText("Suspended: closed to staff").waitFor();
+    });
+
+    await step("an empty form says what is missing, and takes the keyboard to the first; nothing is sent", async () => {
+      await add.click();
+      await form.getByText("Type the hospital's name.").waitFor();
+      await form.getByText("Choose the hospital's level.").waitFor();
+      expect("the keyboard, at the name", await focused(field("Hospital's name")), true);
+    });
+
+    await step("numbers that could be mixed up are refused, and the first number is shown as it will be given", async () => {
+      await field("Hospital's name").fill(NAME);
+      await field("KMHFR code").fill(CODE.toLowerCase());
+      await form.getByRole("button", { name: "Level 4" }).click();
+      await field("Full name").fill("Flows Administrator");
+      await field("Email").fill(EMAIL);
+      await field("Next outpatient number").fill("4821");
+      await form.getByText("The first one given is OP4821.").waitFor();
+      await field("Inpatient numbers begin with").fill("OP1");
+      await add.click();
+      await form.getByText("two patients could be given the same number").waitFor();
+      await field("Inpatient numbers begin with").fill("IP");
+    });
+
+    const since = Date.now();
+    await step("its answer lost, it says so and holds the form; tried again, it finds the hospital added once", async () => {
+      const calls = (url: URL) => url.pathname === "/superadmin/facilities";
+      const statuses: number[] = [];
+      await page.route(calls, async (route) => {
+        if (route.request().method() !== "POST")
+          return route.fallback();
+        const answer = await route.fetch();
+        statuses.push(answer.status());
+        return statuses.length === 1 ? route.abort() : route.fulfill({ response: answer });
+      });
+      await add.click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("the name, held as sent", await field("Hospital's name").isDisabled(), true);
+      await form.getByRole("button", { name: "Try again" }).click();
+      await page.getByRole("heading", { name: `${NAME} is on Brixa` }).waitFor();
+      await page.unroute(calls);
+      expect("done, then refused as there already", statuses, [201, 409]);
+      await page.getByText(`An invitation is on its way to Flows Administrator at ${EMAIL}.`).waitFor();
+      expect("in the list", await list.getByRole("listitem").filter({ hasText: NAME }).count(), 1);
+    });
+
+    await step("its administrator is emailed an invitation", async () => {
+      await emailedLink(EMAIL, "/accept-invitation", since);
+    });
+
+    await step("another with the same code is refused in words, and what was typed stays", async () => {
+      await page.getByRole("button", { name: "Add another hospital" }).click();
+      expect("the name, empty again", await field("Hospital's name").inputValue(), "");
+      await field("Hospital's name").fill(`${NAME} again`);
+      await field("KMHFR code").fill(CODE);
+      await form.getByRole("button", { name: "Level 4" }).click();
+      await field("Full name").fill("Flows Administrator");
+      await field("Email").fill(EMAIL);
+      await add.click();
+      await alert(page, "A hospital with this KMHFR code is on Brixa already").waitFor();
+      expect("the name typed", await field("Hospital's name").inputValue(), `${NAME} again`);
+    });
+
+    await context.close();
+  },
+};
+
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, staffFlow, setupFlow, pricesFlow, reportsFlow, samePersonFlow, leftFlow, leftShiftFlow, hospitalsFlow];
 
 // ---------------------------------------------------------------------------
 // The run

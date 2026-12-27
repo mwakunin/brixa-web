@@ -1,6 +1,6 @@
 "use client";
 
-import { twoFactorClient } from "better-auth/client/plugins";
+import { inferAdditionalFields, twoFactorClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
 
 import { API_URL } from "@/lib/env";
@@ -20,7 +20,8 @@ import { API_URL } from "@/lib/env";
 export const authClient = createAuthClient({
   baseURL: API_URL,
   fetchOptions: { credentials: "include" },
-  plugins: [twoFactorClient()],
+  // The account's role, which only tells Brixa support from everyone else: a role at a hospital comes from the membership.
+  plugins: [twoFactorClient(), inferAdditionalFields({ user: { role: { type: "string", required: false, input: false } } })],
 });
 
 export const { requestPasswordReset, resetPassword, signIn, signOut, twoFactor, useSession } = authClient;

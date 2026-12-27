@@ -3,6 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import { useRouter } from "next/navigation";
+import { useEffect } from "react";
 
 import { CenteredPage } from "@/components/centered-page";
 import { PageFailed, PageLoading } from "@/components/page-states";
@@ -11,19 +12,26 @@ import { useMyFacilities } from "@/hooks/use-my-facilities";
 import { failureText } from "@/lib/api/refusal";
 import { useSession } from "@/lib/auth-client";
 import { canSwitch, chooseFacility, pickerOrder, roleNames } from "@/lib/facility";
-import { safeNext } from "@/lib/navigation";
+import { isSupport } from "@/lib/hospitals";
+import { HOSPITALS_PATH, safeNext } from "@/lib/navigation";
 import { en } from "@/strings/en";
 
 /**
  * Every facility this person works at, with their roles there. An open one
  * is chosen with one press; a suspended one is shown locked, with why, after
  * the open ones. The choice is this tab's, and the next tab starts from it.
+ * Brixa support work at none: they go on to Hospitals.
  */
 export function FacilityPicker() {
   const { data: facilities, error, refetch } = useMyFacilities();
   const { data: session } = useSession();
   const queryClient = useQueryClient();
   const router = useRouter();
+  const toHospitals = facilities?.length === 0 && isSupport(session?.user);
+  useEffect(() => {
+    if (toHospitals)
+      router.replace(HOSPITALS_PATH);
+  }, [toHospitals, router]);
 
   function choose(id: string) {
     chooseFacility(id);
@@ -36,6 +44,9 @@ export function FacilityPicker() {
     return <PageFailed message={failureText(error)} onRetry={() => void refetch()} />;
   if (!facilities)
     return <PageLoading message={en.facilities.loading} />;
+
+  if (toHospitals)
+    return <PageLoading message={en.hospitals.opening} />;
 
   if (facilities.length === 0) {
     return (

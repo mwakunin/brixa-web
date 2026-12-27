@@ -9,6 +9,7 @@
  */
 export const SIGN_IN_PATH = "/sign-in";
 export const FACILITIES_PATH = "/facilities";
+export const HOSPITALS_PATH = "/hospitals";
 export const FORGOT_PASSWORD_PATH = "/forgot-password";
 export const SET_UP_SIGN_IN_PATH = "/set-up-sign-in";
 
