@@ -1269,9 +1269,9 @@ const registerFlow: Flow = {
       await page.getByLabel("First name").fill("Baraka");
       await page.getByLabel("Family name").fill(familyName);
       await page.getByRole("button", { name: "Male", exact: true }).click();
-      await page.getByLabel("Day", { exact: true }).fill("10");
-      await page.getByLabel("Month", { exact: true }).fill("3");
-      await page.getByLabel("Year", { exact: true }).fill(born);
+      await page.getByLabel("Day", { exact: true }).selectOption("10");
+      await page.getByLabel("Month", { exact: true }).selectOption("3");
+      await page.getByLabel("Year", { exact: true }).selectOption(born);
       await page.getByLabel("Has no phone").check();
       await page.getByLabel("Has none, such as a young child").check();
     }
@@ -1301,15 +1301,19 @@ const registerFlow: Flow = {
       expect("registrations sent", posted(), 0);
     });
 
-    await step("a date of birth or an age with spaces before it is taken whole, and one with a digit too many is asked for again, never cut to another", async () => {
+    await step("a date of birth is chosen by typing its numbers, and one no calendar has is asked for again; an age with a digit too many is too, never cut to another", async () => {
       const problem = (text: string) => page.getByText(text, { exact: true });
       const submit = page.getByRole("button", { name: "Register and start today's visit" });
-      for (const [part, typed] of [["Day", "  10"], ["Month", "  3"], ["Year", "19900"]] as const)
-        await typeInFull(`the ${part.toLowerCase()}`, page.getByLabel(part, { exact: true }), typed);
+      for (const [part, typed] of [["Day", "31"], ["Month", "2"], ["Year", "1990"]] as const) {
+        const list = page.getByLabel(part, { exact: true });
+        await list.focus();
+        await page.keyboard.type(typed);
+        expect(`the ${part.toLowerCase()}`, await list.inputValue(), typed);
+      }
       await submit.click();
       await problem("Not a possible date of birth: check the day, month and year.").waitFor();
       for (const part of ["Day", "Month", "Year"])
-        await page.getByLabel(part, { exact: true }).fill("");
+        await page.getByLabel(part, { exact: true }).selectOption("");
       const age = page.getByLabel("Or about how old, in years");
       await typeInFull("the age", age, "  340");
       await submit.click();

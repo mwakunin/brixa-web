@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { emptyDraft, emptyGuardian, fieldProblem, namesFromSearch, type RegistrationDraft, registrationBody } from "./registration";
+import { birthYears, emptyDraft, emptyGuardian, fieldProblem, namesFromSearch, type RegistrationDraft, registrationBody } from "./registration";
 
 const today = "2026-11-22";
 
@@ -13,6 +13,15 @@ const adult: RegistrationDraft = {
   phone: "0733 555 010",
   noId: "not_carried",
 };
+
+describe("the years a date of birth may be in", () => {
+  it("run from this year back to 1900", () => {
+    const years = birthYears(today);
+    expect(years.slice(0, 2)).toEqual(["2026", "2025"]);
+    expect(years.at(-1)).toBe("1900");
+    expect(years).toHaveLength(127);
+  });
+});
 
 describe("the body sent to register a patient", () => {
   it("carries what was typed, trimmed, with the reason a document is missing", () => {

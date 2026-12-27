@@ -575,9 +575,15 @@ export const en = {
     day: "Day",
     month: "Month",
     year: "Year",
+    /** A part of the date not chosen: short, so the three fit on one line on an upright tablet. */
+    notChosen: "–",
+    /** The number first, so typing it on the closed list chooses the month. */
+    months: ["1 · January", "2 · February", "3 · March", "4 · April", "5 · May", "6 · June", "7 · July", "8 · August", "9 · September", "10 · October", "11 · November", "12 · December"],
     age: "Or about how old, in years",
     ageUnidentified: "About how old, in years",
     phone: "Phone",
+    /** The ways of writing a Kenyan number the API takes. */
+    phoneFormats: "0722…, 254722… or +254722…",
     noPhone: "Has no phone",
     idNumber: "National ID number",
     otherIdNumber: "ID number",
