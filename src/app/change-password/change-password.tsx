@@ -24,6 +24,8 @@ interface Person { id: string; name: string; email: string }
  * looks for itself, because from the moment a change is sent the page must
  * stay: one whose answer is lost has ended this very session, and being sent
  * to sign in without a word would leave them not knowing which password works.
+ * It never stays for someone else: another person signing in here ends it, with
+ * what was typed.
  */
 export function ChangePassword({ next }: { next: string }) {
   const { data: session, isPending, error, refetch } = useSession();
@@ -34,7 +36,7 @@ export function ChangePassword({ next }: { next: string }) {
   if (session && !notSetUp && person === null)
     setPerson({ id: session.user.id, name: session.user.name, email: session.user.email });
   const someoneElse = Boolean(session) && person !== null && session?.user.id !== person.id;
-  const leaving = !sent && (signedOut || notSetUp || someoneElse);
+  const leaving = someoneElse || (!sent && (signedOut || notSetUp));
 
   useEffect(() => {
     if (!leaving)
@@ -68,7 +70,9 @@ function ChangePasswordForm({ person, next, onSent }: { person: Person; next: st
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<ChangeFailure | null>(null);
   const [mismatch, setMismatch] = useState(false);
+  // An earlier try never got its answer, so the password may have changed; and while what it sent is held for Try again.
   const [answerLost, setAnswerLost] = useState(false);
+  const [holding, setHolding] = useState(false);
   const [done, setDone] = useState(false);
   const currentInput = useRef<HTMLInputElement>(null);
   const clear = () => {
@@ -103,11 +107,15 @@ function ChangePasswordForm({ person, next, onSent }: { person: Person; next: st
     setProblem(failure);
     if (failure.kind === "lost") {
       setAnswerLost(true);
+      setHolding(true);
     }
     else if (failure.kind === "current" || failure.kind === "new") {
-      // An answer about what was typed: nothing was changed, by this try or one before it.
-      setAnswerLost(false);
-      onSent(false);
+      setHolding(false);
+      // The current password refused after a lost answer leaves it unknown, and the page stays to say so.
+      if (failure.kind === "new" || !answerLost) {
+        setAnswerLost(false);
+        onSent(false);
+      }
     }
     if (failure.kind === "current") {
       setCurrent("");
@@ -137,8 +145,8 @@ function ChangePasswordForm({ person, next, onSent }: { person: Person; next: st
     );
   }
 
-  const held = pending || answerLost;
-  const send = answerLost ? en.errors.tryAgain : en.passwordReset.submit;
+  const held = pending || holding;
+  const send = holding ? en.errors.tryAgain : en.passwordReset.submit;
   return (
     // POST, so that a press before the page has loaded its script never puts the password in a URL.
     <form method="post" onSubmit={submit} className={formCard}>

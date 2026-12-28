@@ -917,6 +917,61 @@ const changePasswordFlow: Flow = {
       expect("the session's cookie, gone when the browser closes", cookie?.expires, -1);
     });
 
+    await step("changed with only the answer's words lost, its new session kept: the old password is refused, and it says the change may have been made; the new one typed as the one used now goes through", async () => {
+      await page.locator("header").getByRole("link", { name: "Flows Newcomer: change your password" }).click();
+      let made = 0;
+      await page.route(changeCall, async (route) => {
+        if (route.request().method() !== "POST")
+          return route.fallback();
+        // From the browser's own cookies, so the new session reaches them.
+        made = (await context.request.post(route.request().url(), { data: route.request().postDataJSON(), headers: { origin: APP_URL } })).status();
+        await route.abort();
+      });
+      await authRoom(3);
+      await type(second, third);
+      await alert(page, "may or may not have changed").waitFor();
+      expect("the change, made at the API", made, 200);
+      person.password = third;
+      await page.unroute(changeCall);
+      await page.getByRole("button", { name: "Try again" }).click();
+      await alert(page, "The first try may have changed it already").waitFor();
+      await type(third, second);
+      await page.getByRole("heading", { name: "Your password is changed" }).waitFor();
+      person.password = second;
+      await page.getByRole("link", { name: "Back to your work" }).click();
+      await atFrontDesk(page);
+    });
+
+    await step("someone else signing in on the same computer ends the page, with what was typed, even after a try that must wait", async () => {
+      const shared = await browser.newContext({ viewport: { width: 1366, height: 768 }, storageState: await context.storageState() });
+      const clerk = await elsewhereAs("frontdesk");
+      try {
+        shared.setDefaultTimeout(15_000);
+        const open = await shared.newPage();
+        await open.route(changeCall, route => (route.request().method() === "POST"
+          ? route.fulfill({ status: 429, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" }, json: { message: "Flows: wait a little" } })
+          : route.fallback()));
+        await open.goto(`${APP_URL}/change-password`);
+        await open.getByLabel("The password you use now").fill(second);
+        await open.getByLabel("New password").fill(third);
+        await open.getByLabel("Type it again").fill(third);
+        await open.getByRole("button", { name: "Change my password" }).click();
+        await alert(open, "Flows: wait a little").waitFor();
+        await shared.addCookies((await clerk.storageState()).cookies);
+        // The session is looked at again as the window is.
+        await open.waitForTimeout(5_500);
+        await open.evaluate(() => {
+          window.dispatchEvent(new Event("online"));
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await open.waitForURL(url => !url.pathname.startsWith("/change-password"));
+      }
+      finally {
+        await shared.close();
+        await clerk.dispose();
+      }
+    });
+
     await step("changed again through a lost answer, what was sent is held, and the page stays though the session has ended; trying again says it probably changed", async () => {
       await page.locator("header").getByRole("link", { name: "Flows Newcomer: change your password" }).click();
       // Made from outside the browser, so the answer's new session never reaches it, as when the connection drops.
@@ -2396,6 +2451,7 @@ const cashierFlow: Flow = {
       await page.getByRole("button", { name: /^INV-.*KES 100 still owed, of KES 300/ }).waitFor();
       await page.getByRole("button", { name: "Card or bank" }).click();
       await page.getByRole("button", { name: "Bank transfer" }).click();
+      await page.getByText("Paid to the bank's own paybill? It goes here, not under M-Pesa.").waitFor();
       await page.getByLabel("The transfer's reference").fill(`FT FLOWS ${RUN}`);
       expect("the amount, what the bill owes", await page.getByLabel("Amount, in shillings").inputValue(), "100");
       const [receipt] = await Promise.all([context.waitForEvent("page"), page.getByRole("button", { name: "Record KES 100 by bank transfer and print the receipt" }).click()]);
@@ -10180,11 +10236,22 @@ const pricesFlow: Flow = {
         });
         await add.click();
         await adding.getByText("No answer: the connection dropped").waitFor();
+        // Answered now, but the price list cannot be read to say which item it is: it still waits, and nothing is refused.
+        let unread = 0;
+        await desk.route(`${API_URL}/billable-items`, async (route) => {
+          if (route.request().method() !== "GET" || unread++ > 0)
+            return route.fallback();
+          await route.fulfill({ status: 500, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" }, json: { message: "Flows: made up", requestId: "flows" } });
+        });
+        await adding.getByRole("button", { name: "Try again: add the medicine" }).click();
+        await desk.waitForTimeout(700);
+        await adding.getByText("No answer: the connection dropped").waitFor();
+        expect("the price list, not read once", unread > 0, true);
         expect("while its answer is awaited, Cancel and the item's form", [await adding.getByRole("button", { name: "Cancel" }).count(), await openItem.isEnabled()], [0, false]);
         await adding.getByRole("button", { name: "Try again: add the medicine" }).click();
         const line = prices.getByRole("row").filter({ hasText: MEDICINE });
         await line.waitFor();
-        expect("sent twice under one key", [keys.length, new Set(keys).size, keys[0] !== undefined], [2, 1, true]);
+        expect("sent three times under one key", [keys.length, new Set(keys).size, keys[0] !== undefined], [3, 1, true]);
         expect("today's price, none", (await line.getByRole("cell").nth(1).textContent())?.trim(), "No price");
         expect("its form, put away", await adding.count(), 0);
         const stocked = ((await read("/stock-items")).items as { code: string; name: string; category: string; baseUnit: string; packSize: number; drug: { genericName: string } | null }[]).filter(one => one.code === MEDICINE_CODE);
@@ -10709,7 +10776,7 @@ const labTestsFlow: Flow = {
     const page = await context.newPage();
     let admin: APIRequestContext | null = null;
     let facilityId = "";
-    interface Shown { code: string; name: string; resultType: string; unit: string | null; choices: string[] | null; abnormalChoices: string[] | null; criticalLow: number | null; criticalHigh: number | null; isActive: boolean; ranges: unknown[] }
+    interface Shown { code: string; name: string; resultType: string; unit: string | null; choices: string[] | null; abnormalChoices: string[] | null; criticalLow: number | null; criticalHigh: number | null; isActive: boolean; ranges: { high: number | null }[] }
     interface Test { id: string; name: string; specimenType: string; isActive: boolean; sensitiveCategory: string | null; analytes: Shown[] }
     const NAME = `Flows test ${RUN}`;
     const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
@@ -10829,6 +10896,29 @@ const labTestsFlow: Flow = {
       await panel.getByText("Critical below 6.5 g/dL").waitFor();
     });
 
+    await step("ranges saved before the rest was refused are not taken for the old ones: typed back as they were, they are saved as shown", async () => {
+      await panel.getByRole("button", { name: "Change Flows level" }).click();
+      const editor = region("Flows level");
+      const highest = editor.getByRole("group", { name: "Range 1", exact: true }).getByLabel("Highest usual");
+      await highest.fill("15.5");
+      await editor.getByLabel("Critical below").fill("6");
+      const patch = (url: URL) => url.pathname.startsWith("/lab-analytes/") && !url.pathname.endsWith("/ranges");
+      await page.route(patch, route => (route.request().method() === "PATCH"
+        ? route.fulfill({ status: 409, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" }, json: { message: "Flows: refused, as made up", code: "flows_refused" } })
+        : route.fallback()));
+      const save = editor.getByRole("button", { name: "Save Flows level" });
+      await save.click();
+      await alert(page, "Flows: refused, as made up").waitFor();
+      await page.unroute(patch);
+      expect("the ranges, saved though the rest was refused", (await ours())[0].analytes[1].ranges[0].high, 15.5);
+      await highest.fill("14.5");
+      await editor.getByLabel("Critical below").fill("6.5");
+      await save.click();
+      await panel.getByText("Flows level is saved.").waitFor();
+      const level = (await ours())[0].analytes[1];
+      expect("saved as shown", [level.criticalLow, level.ranges[0].high], [6.5, 14.5]);
+    });
+
     await step("a result stopped waits under Results not in use; the one left is not offered to be stopped; the first is used again", async () => {
       await panel.getByRole("button", { name: "Change Flows film" }).click();
       await region("Flows film").getByRole("button", { name: "Stop using Flows film" }).click();
@@ -10872,6 +10962,25 @@ const labTestsFlow: Flow = {
       await panel.getByRole("button", { name: `Use ${NAME} again` }).click();
       await panel.getByText(`${NAME} is in use again.`).waitFor();
       expect("in use", (await ours()).map(one => one.isActive), [true]);
+    });
+
+    await step("a change waiting for its answer keeps its Try again when someone else stops the test meanwhile", async () => {
+      const { stop } = await loseAnswer(url => /^\/lab-tests\/[\w-]+$/.test(url.pathname), "PATCH");
+      await panel.getByRole("button", { name: "Not private" }).click();
+      await panel.getByRole("button", { name: `Save ${NAME}` }).click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      await stop();
+      const [{ id }] = await ours();
+      expect("another stops the test", (await admin!.patch(`${API_URL}/lab-tests/${id}`, { headers: as(), data: { isActive: false } })).status(), 200);
+      // The desk, opened again, reads the tests afresh.
+      await page.locator("header").getByRole("link", { name: "Laboratory", exact: true }).click();
+      await page.waitForURL("**/lab");
+      await page.locator("header").getByRole("link", { name: "Lab tests", exact: true }).click();
+      await list("Not in use").getByRole("button", { name: `Open ${NAME}` }).click();
+      await panel.getByRole("button", { name: "Try again" }).click();
+      await panel.getByRole("button", { name: `Use ${NAME} again` }).click();
+      await panel.getByText(`${NAME} is in use again.`).waitFor();
+      expect("the mark taken off, and in use", (await ours()).map(one => [one.sensitiveCategory, one.isActive]), [[null, true]]);
     });
 
     await step("a nurse is refused by the API, and the test made stops being used; it stays until a re-seed", async () => {
@@ -11000,6 +11109,9 @@ const hospitalsFlow: Flow = {
       });
       await again.getByRole("button", { name: "Send the invitation" }).click();
       await alert(page, "No answer: the connection dropped").waitFor();
+      // The list cannot be read again: opened anew, the form must still have the address that was sent to.
+      const listRead = (url: URL) => url.pathname === "/superadmin/facilities";
+      await page.route(listRead, route => (route.request().method() === "GET" ? route.abort() : route.fallback()));
       await again.getByRole("button", { name: "Try again" }).click();
       await page.getByRole("heading", { name: "The invitation is sent again" }).waitFor();
       await page.unroute(calls);
@@ -11007,6 +11119,10 @@ const hospitalsFlow: Flow = {
       await row.getByText(corrected).waitFor();
       await emailedLink(corrected, "/accept-invitation", since);
       await page.getByRole("button", { name: "Close" }).click();
+      await row.getByRole("button", { name: `Send the invitation again for ${NAME}` }).click();
+      expect("the email, as it was corrected", await again.getByLabel("Email", { exact: true }).inputValue(), corrected);
+      await page.unroute(listRead);
+      await again.getByRole("button", { name: "Cancel" }).click();
       expect("the other form, as it was left", await field("Hospital's name").inputValue(), "Half typed");
     });
 
@@ -11074,6 +11190,31 @@ const hospitalsFlow: Flow = {
       await page.getByRole("heading", { name: "Their two-step sign-in is reset" }).waitFor();
       await page.getByText(`${who.email} is signed out everywhere, and is told by email.`).waitFor();
       await inEmail(who.email, resetSince, "word of the reset", mail => (mail.subject === "Your Brixa HMIS two-step sign-in was reset" ? mail.subject : undefined));
+      // Reset once more, its answer coming while another form is open: said on coming back, not asked for again.
+      await page.getByRole("button", { name: "Close" }).click();
+      await page.getByRole("button", { name: "Reset someone's two-step sign-in" }).click();
+      await reset.getByLabel("Their email").fill(who.email);
+      await reset.getByLabel("How you checked who they are").fill("Flows: called the hospital's own number.");
+      const resets = (url: URL) => url.pathname === "/superadmin/two-factor-resets";
+      let answer!: () => void;
+      const answering = new Promise<void>(resolve => (answer = resolve));
+      await page.route(resets, async (route) => {
+        if (route.request().method() !== "POST")
+          return route.fallback();
+        const response = await route.fetch();
+        await answering;
+        await route.fulfill({ response });
+      });
+      await send.click();
+      await list.getByRole("button", { name: `Correct the details of ${NAME}` }).click();
+      await reset.waitFor({ state: "detached" });
+      const ended = page.waitForEvent("requestfinished", request => request.method() === "POST" && resets(new URL(request.url())));
+      answer();
+      await ended;
+      await page.unroute(resets);
+      await page.waitForTimeout(300);
+      await page.getByRole("button", { name: "Reset someone's two-step sign-in" }).click();
+      await page.getByText(`${who.email} is signed out everywhere, and is told by email.`).waitFor();
       const theirs = await browser.newContext();
       try {
         const their = await theirs.newPage();

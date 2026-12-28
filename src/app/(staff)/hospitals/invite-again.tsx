@@ -11,7 +11,7 @@ import { OutcomeTitle } from "@/components/form-card";
 import { TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { WriteProblem } from "@/components/write-problem";
-import { hospitalsKey } from "@/hooks/use-hospitals";
+import { hospitalsKey, keepHospital } from "@/hooks/use-hospitals";
 import { sentBody, useOnceDone, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/refusal";
@@ -35,17 +35,21 @@ export function InviteAgain({ hospital, awaited, onClose }: { hospital: Pick<Hos
   const action = `hospitals:invite:${hospital.id}`;
   const [typed, setTyped] = useState<AdminDraft>(() => sentBody<AdminDraft>(action) ?? { adminName: awaited.name, adminEmail: awaited.email });
   const [problems, setProblems] = useState<AdminProblems>({});
-  const [sent, setSent] = useState<AwaitedAdmin | null>(null);
 
   const invite = useRepeatSafe<AdminDraft, AwaitedAdmin>(action, async ({ body }, signal) => {
     try {
-      return await unwrap(api.POST("/superadmin/facilities/{id}/admin-invitation", { params: { path: { id: hospital.id } }, body: adminBody(body), signal }));
+      const awaitedAdmin = await unwrap(api.POST("/superadmin/facilities/{id}/admin-invitation", { params: { path: { id: hospital.id } }, body: adminBody(body), signal }));
+      // On the list at once: this form opened again from the old address would withdraw the link just sent.
+      await keepHospital(queryClient, hospital.id, { awaitedAdmin });
+      return awaitedAdmin;
     }
     finally {
       void queryClient.invalidateQueries({ queryKey: hospitalsKey });
     }
   });
   const { state } = invite;
+  // One that ended while this was closed is said on opening it again, so nobody sends it twice.
+  const [sent, setSent] = useState(() => (invite.unseen && state.kind === "done" ? state.result : null));
   useOnceDone(state, setSent);
   const waiting = waitingIn(state);
   const draft = waiting?.body ?? typed;

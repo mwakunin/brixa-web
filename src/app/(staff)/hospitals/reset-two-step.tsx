@@ -36,7 +36,6 @@ export function ResetTwoStep({ onClose }: { onClose: () => void }) {
   const work = useRef<HTMLDivElement>(null);
   const [typed, setTyped] = useState<ResetDraft>(() => sentBody<ResetDraft>(RESET_TWO_STEP) ?? { email: "", reason: "" });
   const [problems, setProblems] = useState<ResetProblems>({});
-  const [doneFor, setDoneFor] = useState<string | null>(null);
 
   const reset = useRepeatSafe<ResetDraft, string>(RESET_TWO_STEP, async ({ body }, signal) => {
     const sent = resetBody(body);
@@ -44,6 +43,8 @@ export function ResetTwoStep({ onClose }: { onClose: () => void }) {
     return sent.email;
   });
   const { state } = reset;
+  // One that ended while this was closed is said on opening it again, so nobody sends it twice.
+  const [doneFor, setDoneFor] = useState(() => (reset.unseen && state.kind === "done" ? state.result : null));
   useOnceDone(state, setDoneFor);
   const waiting = waitingIn(state);
   const held = waiting !== null;

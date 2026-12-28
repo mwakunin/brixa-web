@@ -187,6 +187,8 @@ describe("changing a result", () => {
     expect(resultChange(HB, { ...typed, criticalLow: "" }, [])).toEqual({ kind: "change", body: { criticalLow: null }, ranges: null });
     expect(resultChange(HB, { ...typed, ranges: [range({ low: "12" })] }, [])).toEqual({ kind: "change", body: null, ranges: [{ sex: "any", ageFromDays: 0, ageToDays: null, low: 12, high: null }] });
     expect(resultChange(HB, { ...typed, ranges: [] }, [])).toEqual({ kind: "change", body: null, ranges: [] });
+    // Sent before and maybe saved: put back as they were, they are still sent.
+    expect(resultChange(HB, typed, [], true)).toEqual({ kind: "change", body: null, ranges: HB.ranges });
   });
 
   it("sends the answers with which are not normal", () => {

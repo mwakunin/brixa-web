@@ -11,7 +11,7 @@ import { OutcomeTitle } from "@/components/form-card";
 import { TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { WriteProblem } from "@/components/write-problem";
-import { hospitalsKey } from "@/hooks/use-hospitals";
+import { hospitalsKey, keepHospital } from "@/hooks/use-hospitals";
 import { sentBody, useOnceDone, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/refusal";
@@ -40,17 +40,20 @@ export function CorrectDetails({ hospital, onClose }: { hospital: Hospital; onCl
   const [typed, setTyped] = useState<DetailsDraft>(() => sentBody<Correcting>(action)?.draft ?? detailsOf(hospital));
   const [problems, setProblems] = useState<DetailsProblems>({});
   const [nothing, setNothing] = useState(false);
-  const [corrected, setCorrected] = useState<Corrected | null>(null);
 
   const correct = useRepeatSafe<Correcting, Corrected>(action, async ({ body }, signal) => {
     try {
-      return await unwrap(api.PATCH("/superadmin/facilities/{id}", { params: { path: { id: hospital.id } }, body: body.body, signal }));
+      const corrected = await unwrap(api.PATCH("/superadmin/facilities/{id}", { params: { path: { id: hospital.id } }, body: body.body, signal }));
+      await keepHospital(queryClient, hospital.id, corrected);
+      return corrected;
     }
     finally {
       void queryClient.invalidateQueries({ queryKey: hospitalsKey });
     }
   });
   const { state } = correct;
+  // One that ended while this was closed is said on opening it again, so nobody sends it twice.
+  const [corrected, setCorrected] = useState(() => (correct.unseen && state.kind === "done" ? state.result : null));
   useOnceDone(state, setCorrected);
   const waiting = waitingIn(state);
   const held = waiting !== null;

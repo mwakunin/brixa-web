@@ -208,12 +208,15 @@ const TIME_SLACK_MS = 60_000;
  * The hospital an earlier, unanswered press added, when sending it again is
  * refused because its code is taken. The API keeps no key for this write;
  * the code, which no two hospitals share, is what stops it being done twice.
- * It is ours when the name is the one sent and it was added since the first
- * press (`since`, by the API's time); any other was here before.
+ * It is ours when the name is the one sent, it waits for the administrator
+ * sent, and it was added since the first press (`since`, by the API's time);
+ * any other was here before, or is a colleague's.
  */
 export function addedByFirstPress(hospitals: readonly Hospital[], draft: HospitalDraft, since: Date): Hospital | null {
-  const { name, kmhfrCode } = hospitalBody(draft);
-  return hospitals.find(one => one.kmhfrCode === kmhfrCode && one.name === name && Date.parse(one.createdAt) >= since.getTime() - TIME_SLACK_MS) ?? null;
+  const { name, kmhfrCode, admin } = hospitalBody(draft);
+  return hospitals.find(one => one.kmhfrCode === kmhfrCode && one.name === name
+    && one.awaitedAdmin?.email.toLowerCase() === admin.email.toLowerCase()
+    && Date.parse(one.createdAt) >= since.getTime() - TIME_SLACK_MS) ?? null;
 }
 
 /** What a refused hospital says. */

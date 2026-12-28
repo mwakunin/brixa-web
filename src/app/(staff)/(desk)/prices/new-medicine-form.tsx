@@ -14,7 +14,7 @@ import { priceListKey } from "@/hooks/use-desk";
 import { useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { stockItemsKey } from "@/hooks/use-stores";
 import { api } from "@/lib/api/client";
-import { ApiError, failureText, unwrap } from "@/lib/api/refusal";
+import { ApiError, EmptyAnswer, failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, readAfresh, waitingIn } from "@/lib/api/repeat-safe";
 import { drugName, searchedNow } from "@/lib/consultation";
 import { medicineRefusal, newMedicineChecked } from "@/lib/prices";
@@ -49,9 +49,15 @@ export function NewMedicineForm({ draft, items, held: pricesHeld, setDraft, onAd
     const added = await unwrap(api.POST("/stock-items/import", { body: { csv: body.row.csv }, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
     void queryClient.invalidateQueries({ queryKey: stockItemsKey });
     // The answer does not say which item it made: it is found on the price list by its code. Should this
-    // read fail, Try again is answered as the first time, and reads the list again.
-    const list = await readAfresh<PricedItem[]>(queryClient, key, priceListKey, async () => (await unwrap(api.GET("/billable-items", { signal }))).items);
-    const item = list?.find(one => one.code === body.row.code) ?? null;
+    // read fail, or the tab have moved to another facility, the medicine is added but which it is stays unknown: the
+    // action still waits, and its Try again, answered as the first time, reads the list again.
+    const list = await readAfresh<PricedItem[]>(queryClient, key, priceListKey, async () => (await unwrap(api.GET("/billable-items", { signal }))).items)
+      .catch((error: unknown) => {
+        throw error instanceof ApiError ? new EmptyAnswer(error.status ?? 200) : error;
+      });
+    if (list === null)
+      throw new EmptyAnswer(200);
+    const item = list.find(one => one.code === body.row.code) ?? null;
     // Someone else used the code since the list was read, for the same medicine: nothing was added.
     if (item && added.created === 0 && added.stockItemsAdded === 0)
       throw new ApiError({ kind: "refused", code: "code_taken", message: words.codeTaken(item.name), fields: {} });

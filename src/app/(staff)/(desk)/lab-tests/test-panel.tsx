@@ -110,6 +110,8 @@ function TestShown({ test, item, noPrice, said, onChange, onAdd }: { test: LabTe
     }
   }
 
+  // Stopped by someone else while a change here waits for its answer: the change stays, with its Try again.
+  const saving = test.isActive || waiting !== null;
   const inUse = test.analytes.filter(result => result.isActive);
   const stopped = test.analytes.filter(result => !result.isActive);
   const sensitive = edits.sensitive !== undefined ? edits.sensitive : test.sensitiveCategory;
@@ -158,10 +160,11 @@ function TestShown({ test, item, noPrice, said, onChange, onAdd }: { test: LabTe
         <HowItWorks lines={words.howItWorks} />
       </Work>
       <Foot>
-        {test.isActive ? <WriteProblem state={save.state} say={labTestsRefusal} /> : <WriteProblem state={use.state} say={labTestsRefusal} />}
+        <WriteProblem state={save.state} say={labTestsRefusal} />
+        {!test.isActive && <WriteProblem state={use.state} say={labTestsRefusal} />}
         {done !== null && !held && <Alert variant="done"><AlertDescription>{done}</AlertDescription></Alert>}
         {nothing && <p role="status" className="font-semibold">{en.labTests.nothingChanged}</p>}
-        {test.isActive
+        {saving
           ? (
               <Button className="w-full" disabled={save.state.kind === "sending" || (waiting === null && using !== null)} onClick={press}>
                 {save.state.kind === "sending" ? en.labTests.saving : save.state.kind === "no_answer" ? en.labTests.tryAgain : words.save(test.name)}

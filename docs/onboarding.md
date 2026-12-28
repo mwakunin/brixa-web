@@ -70,8 +70,8 @@ This is done once for the whole system, by whoever runs the server. The commands
 1. Sign in. Hospitals opens.
 2. Under **Add a hospital**, type the hospital's name, KMHFR code, county and level.
 3. Type the first administrator's full name and email.
-4. Look at **Patient numbers**. A new hospital can leave them as they are. One moving from paper types the next number after the highest it has used: if the last outpatient was 4210, type 4211.
-5. **Check the patient numbers.** Once the hospital is added, they cannot be changed. The rest can be corrected here later.
+4. Look at **Patient numbers**. A new hospital can leave them as they are. One moving from paper types the letters its own numbers begin with, for outpatients and for inpatients, and the next number after the highest it has used: if the last outpatient was MR4210, type MR and 4211. If the letters are left as OP, patients loaded from paper keep their MR numbers but new ones are given OP.
+5. **Check the patient numbers, letters and all.** Once the hospital is added, they cannot be changed. The rest can be corrected here later.
 6. Press **Add the hospital and invite its administrator**.
 
 The administrator is emailed a link that works for 7 days. Until they join, the hospital's row says who it is waiting for.
@@ -185,6 +185,8 @@ For each one, press **Set up**, then:
 *The administrator, on Setup*
 
 Skip this if the hospital does not take M-Pesa. Until it is done, the cashier can still take cash, card and bank payments.
+
+A paybill that belongs to a bank, with the hospital's account number, cannot be connected: Safaricom tells the bank of each payment, not Brixa. The cashier records those as **Bank transfer**, with the M-Pesa code from the message, and finance checks them against the bank statement.
 
 **Ask Brixa support first whether the system is switched to live M-Pesa.** Until it is, real keys are refused. Whoever runs the server switches it once, when the first hospital goes live (`MPESA_ENV` in `docs/deployment.md`, in the `brixa-api` repository).
 

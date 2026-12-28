@@ -27,7 +27,7 @@ export const saveResultAction = (resultId: string) => `lab-tests:result:${result
 export const stopResultAction = (resultId: string) => `lab-tests:result-use:${resultId.toLowerCase()}`;
 
 /** What is typed, and the result as it was when it was opened (none for a new one): only what differs from that is sent. */
-interface Editing { base: Result | null; draft: ResultDraft }
+interface Editing { base: Result | null; draft: ResultDraft; /** An earlier press sent ranges, which may have been saved though the press was refused (`resultChange`). */ rangesSent?: boolean }
 type Sending = Editing & { testId: string } & ({ add: NewResultBody } | { resultId: string; change: ResultChange });
 interface UseBody { resultId: string; isActive: boolean }
 
@@ -74,9 +74,9 @@ export function ResultEditor({ test, result, onLeave }: { test: LabTest; result:
   const waiting = waitingIn(save.state);
   const using = waitingIn(use.state);
   const held = waiting !== null || using !== null;
-  const { base, draft } = waiting?.body ?? editing;
+  const { base, draft, rangesSent } = waiting?.body ?? editing;
   const others = test.analytes.filter(other => other.id !== result?.id).map(other => other.name);
-  const checked = base ? resultChange(base, draft, others) : newResultChecked(test, draft);
+  const checked = base ? resultChange(base, draft, others, rangesSent) : newResultChecked(test, draft);
   const problems = "problems" in checked ? problemsLeft(found, checked.problems) : {};
   const name = result?.name ?? words.addTitle;
 
@@ -99,12 +99,18 @@ export function ResultEditor({ test, result, onLeave }: { test: LabTest; result:
       return;
     }
     setFound({});
-    if ("body" in checked && !("kind" in checked))
+    if ("body" in checked && !("kind" in checked)) {
       void save.press({ base: null, draft, testId: test.id, add: checked.body });
-    else if ("kind" in checked && checked.kind === "change" && result)
-      void save.press({ base, draft, testId: test.id, resultId: result.id, change: { body: checked.body, ranges: checked.ranges } });
-    else
+    }
+    else if ("kind" in checked && checked.kind === "change" && result) {
+      const sendsRanges = rangesSent || checked.ranges !== null;
+      if (sendsRanges)
+        change(known => ({ ...known, rangesSent: true }));
+      void save.press({ base, draft, rangesSent: sendsRanges, testId: test.id, resultId: result.id, change: { body: checked.body, ranges: checked.ranges } });
+    }
+    else {
       setNothing(true);
+    }
   }
 
   const onlyOne = result !== null && result.isActive && test.isActive && !test.analytes.some(other => other.isActive && other.id !== result.id);
@@ -113,7 +119,8 @@ export function ResultEditor({ test, result, onLeave }: { test: LabTest; result:
       {use.state.kind === "sending" ? en.labTests.saving : use.state.kind === "no_answer" ? en.labTests.tryAgain : isActive ? en.labTests.test.useAgain(name) : words.stop(name)}
     </Button>
   );
-  const retired = result !== null && !result.isActive;
+  // Stopped by someone else while a change here waits for its answer: the change stays, with its Try again.
+  const retired = result !== null && !result.isActive && waiting === null;
 
   return (
     <section aria-label={name} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
@@ -150,7 +157,8 @@ export function ResultEditor({ test, result, onLeave }: { test: LabTest; result:
             )}
       </Work>
       <Foot>
-        <WriteProblem state={retired ? use.state : save.state} say={labTestsRefusal} />
+        <WriteProblem state={save.state} say={labTestsRefusal} />
+        {retired && <WriteProblem state={use.state} say={labTestsRefusal} />}
         {nothing && <p role="status" className="font-semibold">{en.labTests.nothingChanged}</p>}
         {retired
           ? inUseButton(true, "main")

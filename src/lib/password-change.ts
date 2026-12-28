@@ -6,7 +6,7 @@ import { en } from "@/strings/en";
 /**
  * What a failed password change says, and what the form does about it:
  *
- * - `current`: the password they have now is wrong, so it is asked for again;
+ * - `current`: the password they have now was refused, so it is asked for again;
  * - `new`: the new one is refused;
  * - `lost`: no answer came, so it may have been changed. What was sent is held, to send again;
  * - `signed-out`: their session is over, and so is the form;
@@ -23,14 +23,15 @@ export interface ChangeFailure {
 /**
  * `answerLost` says an earlier try never got its answer. The API changes the
  * password and ends every session together, or does neither, so signed out
- * after that means the change was most likely made; and a current password
- * refused means it was not.
+ * after that means the change was most likely made. A current password
+ * refused then may be the change having been made too, its new session kept
+ * and its words lost: both are said, since neither can be told from here.
  */
 export function changeFailure(failure: SignInFailure | null, { answerLost = false }: { answerLost?: boolean } = {}): ChangeFailure {
   if (failure === null || answerMayBeLost(failure))
     return { kind: "lost", text: en.changePassword.lost };
   if (failure.code === "INVALID_PASSWORD")
-    return { kind: "current", text: en.changePassword.wrongCurrent };
+    return { kind: "current", text: answerLost ? en.changePassword.currentAfterLost : en.changePassword.wrongCurrent };
   if (failure.code === "PASSWORD_TOO_SHORT")
     return { kind: "new", text: en.newPassword.rules };
   if (failure.code === "PASSWORD_TOO_LONG")

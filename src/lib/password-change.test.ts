@@ -5,10 +5,10 @@ import { en } from "@/strings/en";
 import { changeFailure } from "./password-change";
 
 describe("what a failed password change says", () => {
-  it("asks for the current password again when it is wrong, even after a lost answer: nothing was changed", () => {
+  it("asks for the current password again when it is refused, and after a lost answer says the change may have been made", () => {
     const wrong = { status: 400, code: "INVALID_PASSWORD", message: "Invalid password" };
     expect(changeFailure(wrong)).toEqual({ kind: "current", text: en.changePassword.wrongCurrent });
-    expect(changeFailure(wrong, { answerLost: true })).toEqual({ kind: "current", text: en.changePassword.wrongCurrent });
+    expect(changeFailure(wrong, { answerLost: true })).toEqual({ kind: "current", text: en.changePassword.currentAfterLost });
   });
 
   it("explains a new password the API refused as too short, or as too long", () => {

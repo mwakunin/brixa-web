@@ -100,7 +100,7 @@ describe("the first number a patient is given", () => {
 describe("a code already on Brixa", () => {
   const taken = new ApiError(refusalOf(409, { message: "A facility with that KMHFR code already exists" }), 409);
   const pressed = new Date("2026-12-28T09:00:00Z");
-  const hospital: Hospital = { id: "1", name: "Mfano Hospital", kmhfrCode: "MF-100", kephLevel: 4, county: null, status: "active", createdAt: "2026-12-28T09:00:02Z", awaitedAdmin: null };
+  const hospital: Hospital = { id: "1", name: "Mfano Hospital", kmhfrCode: "MF-100", kephLevel: 4, county: null, status: "active", createdAt: "2026-12-28T09:00:02Z", awaitedAdmin: { name: "Asha Mfano", email: "asha@mfano.test", expiresAt: "2027-01-04T09:00:02Z" } };
 
   it("is told from other refusals, and said in words", () => {
     expect(codeTaken(taken)).toBe(true);
@@ -111,11 +111,13 @@ describe("a code already on Brixa", () => {
     expect(hospitalRefusal(joined)).toBe("Someone has already joined this hospital.");
   });
 
-  it("is the first press's own hospital when it has its name and was added since", () => {
+  it("is the first press's own hospital when it has its name and administrator and was added since", () => {
     expect(addedByFirstPress([hospital], draft, pressed)).toBe(hospital);
   });
 
-  it("is another's when it was here before, or has another name", () => {
+  it("is another's when it was here before, has another name, or waits for another administrator", () => {
+    expect(addedByFirstPress([{ ...hospital, awaitedAdmin: { ...hospital.awaitedAdmin!, email: "colleague@mfano.test" } }], draft, pressed)).toBeNull();
+    expect(addedByFirstPress([{ ...hospital, awaitedAdmin: null }], draft, pressed)).toBeNull();
     expect(addedByFirstPress([{ ...hospital, createdAt: "2026-12-27T09:00:00Z" }], draft, pressed)).toBeNull();
     expect(addedByFirstPress([{ ...hospital, name: "Another Hospital" }], draft, pressed)).toBeNull();
     expect(addedByFirstPress([], draft, pressed)).toBeNull();

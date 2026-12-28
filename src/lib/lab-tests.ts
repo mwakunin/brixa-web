@@ -332,8 +332,12 @@ export interface ResultChange { body: ResultBody | null; ranges: Range[] | null 
  * What was changed in a result, against `base`, as it was when it was
  * opened: what another person saved meanwhile in a field not touched here
  * is never put back. `others` are the names of the test's other results.
+ *
+ * `rangesSent` says an earlier press sent ranges and was then refused: they
+ * may have been saved before what followed them was, so `base` no longer says
+ * what the API holds. The ranges as typed are then always sent.
  */
-export function resultChange(base: Result, draft: ResultDraft, others: readonly string[]): { kind: "nothing" } | { kind: "problems"; problems: Problems } | ({ kind: "change" } & ResultChange) {
+export function resultChange(base: Result, draft: ResultDraft, others: readonly string[], rangesSent = false): { kind: "nothing" } | { kind: "problems"; problems: Problems } | ({ kind: "change" } & ResultChange) {
   const problems: Problems = {};
   const result = resultChecked({ ...draft, kind: base.resultType }, ALONE, others, problems);
   if (Object.keys(problems).length > 0 || !result)
@@ -349,7 +353,7 @@ export function resultChange(base: Result, draft: ResultDraft, others: readonly 
       body.criticalLow = result.criticalLow;
     if (result.criticalHigh !== base.criticalHigh)
       body.criticalHigh = result.criticalHigh;
-    if (!sameList(inOrder(result.ranges), inOrder(base.ranges)))
+    if (rangesSent || !sameList(inOrder(result.ranges), inOrder(base.ranges)))
       ranges = result.ranges;
   }
   // The answers go with which of them are not normal: each of those must be among them.
