@@ -3327,6 +3327,174 @@ const moneyFlow: Flow = {
   },
 };
 
+const bankPaymentsFlow: Flow = {
+  name: "bank-payments",
+  about: "a bank code pays once, until finance allows it once more; finance marks bank payments found or not found on the statement, through a lost answer under one key, and opens one that never came to reverse it; and, the flow answering in the API's place, records phone prompts Brixa could not record as they came",
+  async run(browser, step) {
+    const familyName = `FlowsB${RUN}`;
+    const name = `Neema ${familyName}`;
+    const shared = `FT FLOWS ${RUN} SHARED`;
+    const missing = `FT FLOWS ${RUN} MISSING`;
+    const cashier = await elsewhereAs("cashier");
+    const financeApi = await elsewhereAs("finance");
+    const context = await browser.newContext({ storageState: await financeApi.storageState() });
+    const page = await context.newPage();
+    let facilityId = "";
+    let patientId = "";
+    let sharedReceipt = "";
+    let secondReceipt = "";
+    let missingReceipt = "";
+    let missingId = "";
+    const taken: string[] = [];
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    const take = (reference: string, amountCents: number) => cashier.post(`${API_URL}/payments`, { headers: as(), data: { patientId, method: "bank", reference, amountCents } });
+    const taking = async (reference: string, amountCents: number) => {
+      const answered = await take(reference, amountCents);
+      expect("taking a bank payment", answered.status(), 201);
+      const payment = await answered.json() as { id: string; receiptNumber: string };
+      taken.push(payment.id);
+      return payment;
+    };
+    const row = (receipt: string) => page.getByRole("listitem").filter({ hasText: receipt });
+    const tab = (called: RegExp) => page.getByRole("group", { name: "Show" }).getByRole("button", { name: called });
+
+    await step("two bank payments are taken, and one's code is refused for another, its receipt named", async () => {
+      const { facilities } = await (await cashier.get(`${API_URL}/me/facilities`)).json() as { facilities: { id: string; name: string }[] };
+      facilityId = facilities.find(facility => facility.name === "Sample Hospital")?.id ?? "";
+      const clerk = await elsewhereAs("frontdesk");
+      const registered = await clerk.post(`${API_URL}/patients`, { headers: as(), data: { givenName: "Neema", familyName, sex: "female", dateOfBirth: "1990-03-14", noPhoneReason: "no_phone", noIdReason: "not_carried" } });
+      expect("registering Neema", registered.status(), 201);
+      patientId = (await registered.json() as { id: string }).id;
+      await clerk.dispose();
+      sharedReceipt = (await taking(shared, 50_000)).receiptNumber;
+      const second = await taking(missing, 20_000);
+      [missingId, missingReceipt] = [second.id, second.receiptNumber];
+      const refused = await take(shared.toLowerCase().replaceAll(" ", ""), 10_000);
+      const refusal = await refused.json() as { code: string; message: string };
+      expect("the code, used already", [refused.status(), refusal.code, refusal.message.includes(sharedReceipt)], [409, "reference_used", true]);
+    });
+
+    await step("finance opens Bank payments on the Money desk, and marks one not found, through a lost answer under one key", async () => {
+      await page.goto(`${APP_URL}/money`);
+      const desk = page.getByRole("region", { name: "To check", exact: true });
+      await desk.getByText(/^\d+ to check/).waitFor();
+      await desk.getByRole("button", { name: "Open the bank payments" }).click();
+      await heading(page).filter({ hasText: "Bank payments" }).waitFor();
+      expect("the address, with no patient in it", new URL(page.url()).search, "?bank=waiting");
+      await row(missingReceipt).filter({ hasText: `KES 200 · Code ${missing}` }).filter({ hasText: name }).waitFor();
+      const keys: string[] = [];
+      const call = `${API_URL}/payments/${missingId}/bank-checks`;
+      await page.route(call, async (route) => {
+        keys.push(route.request().headers()["idempotency-key"] ?? "");
+        if (keys.length > 1)
+          return route.continue();
+        // Marked by nobody yet: the request is lost on its way.
+        await route.abort("connectionreset");
+      });
+      await page.getByRole("button", { name: `Mark ${missingReceipt} not found` }).click();
+      await row(missingReceipt).getByText("No answer: the connection dropped").waitFor();
+      expect("the only way on, to send it again", await page.getByRole("button", { name: `Mark ${missingReceipt} found`, exact: true }).count(), 0);
+      await row(missingReceipt).getByRole("button", { name: "Try again: mark it" }).click();
+      await page.getByRole("status").filter({ hasText: `${missingReceipt} is marked not found.` }).waitFor();
+      expect("one key, sent twice", keys.length === 2 && keys[0] === keys[1], true);
+      await page.unroute(call);
+      await row(missingReceipt).waitFor({ state: "detached" });
+    });
+
+    await step("one not found is opened from its list, says who looked, goes back to the list, and leaves it once reversed", async () => {
+      await tab(/^Not found/).click();
+      await row(missingReceipt).getByText(/^Marked not found by /).waitFor();
+      await page.getByRole("button", { name: `Open the payment ${missingReceipt}` }).click();
+      await heading(page).filter({ hasText: "KES 200" }).waitFor();
+      await page.getByText(/^Not found by /).waitFor();
+      await page.getByRole("button", { name: "Back to the bank payments" }).click();
+      await page.getByRole("button", { name: `Open the payment ${missingReceipt}` }).click();
+      await page.getByRole("button", { name: "Recorded by mistake", exact: true }).click();
+      await page.getByRole("button", { name: "Other", exact: true }).click();
+      await page.getByLabel("Anything to add (needed for Other)").fill("Flows: never came");
+      await page.getByRole("button", { name: "Reverse the payment of KES 200" }).click();
+      await page.getByRole("status").filter({ hasText: "The payment is reversed." }).waitFor();
+      await page.getByRole("button", { name: "Back to the bank payments" }).click();
+      await heading(page).filter({ hasText: "Bank payments" }).waitFor();
+      await row(missingReceipt).waitFor({ state: "detached" });
+    });
+
+    await step("finance allows the shared code once more, saying why, and the cashier takes one more payment with it, not two", async () => {
+      await tab(/^To check/).click();
+      await page.getByRole("button", { name: `Open the payment ${sharedReceipt}` }).click();
+      await page.getByText("Not checked yet").waitFor();
+      await page.getByRole("button", { name: "One transfer paid for two", exact: true }).click();
+      await page.getByRole("button", { name: "Allow the code once more" }).click();
+      await page.getByText("Say why, in a few words.").waitFor();
+      await page.getByRole("textbox", { name: "Why" }).fill("Flows: paid for two children");
+      await page.getByRole("button", { name: "Allow the code once more" }).click();
+      await page.getByRole("status").filter({ hasText: "The code can be used once more." }).waitFor();
+      await page.getByText(/^Allowed once more today by /).waitFor();
+      expect("allowed already, so not offered again", await page.getByRole("button", { name: "One transfer paid for two", exact: true }).count(), 0);
+      secondReceipt = (await taking(shared, 10_000)).receiptNumber;
+      expect("a third payment with it", (await take(shared, 10_000)).status(), 409);
+    });
+
+    await step("both payments say they share a code; one marked found is listed as found, and can be marked not found", async () => {
+      await page.getByRole("button", { name: "Back to the bank payments" }).click();
+      await row(sharedReceipt).filter({ hasText: `The same code is on ${secondReceipt}` }).first().waitFor();
+      await page.getByRole("button", { name: `Mark ${sharedReceipt} found`, exact: true }).click();
+      await page.getByRole("status").filter({ hasText: `${sharedReceipt} is marked found.` }).waitFor();
+      await tab(/^Found$/).click();
+      const marked = page.getByRole("button", { name: `Mark ${sharedReceipt} not found` });
+      await marked.waitFor();
+      await page.getByText(/^Marked found by /).first().waitFor();
+      await marked.click();
+      await page.getByRole("status").filter({ hasText: `${sharedReceipt} is marked not found.` }).waitFor();
+      await marked.waitFor({ state: "detached" });
+    });
+
+    await step("with no phone prompt left unrecorded, the desk says nothing of them; one is recorded, through a lost answer, and what it came to stays", async () => {
+      expect("nothing of phone prompts", await page.getByText("Phone prompts not recorded").count(), 0);
+      const cors = { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" };
+      let callbacks = [
+        { id: "00000000-0000-4000-8000-0000000000a1", receivedAt: new Date().toISOString(), paid: true, receiptNumber: "FLOWSPROMPT1", amountCents: 50_000 },
+        { id: "00000000-0000-4000-8000-0000000000a2", receivedAt: new Date().toISOString(), paid: true, receiptNumber: "FLOWSPROMPT2", amountCents: 70_000 },
+      ];
+      const keys: string[] = [];
+      await page.route(target => target.pathname.startsWith("/mpesa/unrecorded-callbacks"), async (route) => {
+        const call = route.request();
+        if (call.method() === "OPTIONS")
+          return route.fallback();
+        if (call.method() === "GET")
+          return route.fulfill({ status: 200, headers: cors, json: { callbacks } });
+        keys.push(call.headers()["idempotency-key"] ?? "");
+        if (keys.length === 1)
+          return route.abort("connectionreset");
+        const first = call.url().includes(callbacks[0].id);
+        callbacks = callbacks.slice(1);
+        return route.fulfill({ status: 200, headers: cors, json: { outcome: first && keys.length === 2 ? "paid" : "queued" } });
+      });
+      await page.goto(`${APP_URL}/money`);
+      await page.getByText("2 to record").waitFor();
+      await page.getByRole("button", { name: "Open the phone prompts not recorded" }).click();
+      await page.getByRole("button", { name: "Record KES 500 paid, M-Pesa code FLOWSPROMPT1" }).click();
+      await page.getByRole("button", { name: "Try again: record it" }).click();
+      await page.getByRole("status").filter({ hasText: "Recorded on the patient's bill, with its receipt." }).waitFor();
+      expect("one key, sent twice", keys.length === 2 && keys[0] === keys[1], true);
+      await page.getByRole("button", { name: "Record KES 700 paid, M-Pesa code FLOWSPROMPT2" }).click();
+      await page.getByText("Recorded, but not matched to a patient.").waitFor();
+      await page.getByText("Recorded on the patient's bill, with its receipt.").waitFor();
+      await page.getByText("Every phone prompt is recorded.").first().waitFor();
+    });
+
+    await step("the payments left are reversed, so no list keeps a made-up patient", async () => {
+      await context.close();
+      for (const id of taken) {
+        const reversed = await financeApi.post(`${API_URL}/payments/${id}/reverse`, { headers: as(), data: { reason: "Flows: cleaning up" } });
+        expect("reversing a payment, or finding it reversed", [200, 409].includes(reversed.status()), true);
+      }
+      await cashier.dispose();
+      await financeApi.dispose();
+    }, { always: true });
+  },
+};
+
 const triageFlow: Flow = {
   name: "triage",
   about: "the nurse calls in a made-up patient, is asked for what is missing, has a reading no patient could have refused at its field, also when the refusal comes after leaving for a second patient, and saves the triage through a lost answer, sending them to a clinic",
@@ -11812,7 +11980,7 @@ const verifyFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, changePasswordFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, staffFlow, setupFlow, mpesaFlow, labTestsFlow, pricesFlow, reportsFlow, samePersonFlow, leftFlow, leftShiftFlow, hospitalsFlow, verifyFlow];
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, changePasswordFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, bankPaymentsFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, staffFlow, setupFlow, mpesaFlow, labTestsFlow, pricesFlow, reportsFlow, samePersonFlow, leftFlow, leftShiftFlow, hospitalsFlow, verifyFlow];
 
 // ---------------------------------------------------------------------------
 // The run

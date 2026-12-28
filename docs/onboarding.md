@@ -186,7 +186,15 @@ For each one, press **Set up**, then:
 
 Skip this if the hospital does not take M-Pesa. Until it is done, the cashier can still take cash, card and bank payments.
 
-A paybill that belongs to a bank, with the hospital's account number, cannot be connected: Safaricom tells the bank of each payment, not Brixa. The cashier records those as **Bank transfer**, with the M-Pesa code from the message, and finance checks them against the bank statement.
+A paybill that belongs to a bank, with the hospital's account number, cannot be connected: Safaricom tells the bank of each payment, not Brixa. The cashier records those as **Bank transfer**, with the M-Pesa code from the message.
+
+**Finance checks bank payments against the bank's statement**, on the Money desk, as Brixa hears nothing from the bank:
+
+1. Open **Bank payments** under **To check**.
+2. Look for each code on the statement, and press **Found** or **Not found**. This changes no money. Whoever took a payment cannot mark it.
+3. For one not found, ask the cashier who took it, and look again a day later, as a bank may be slow. If the money never came, press **Open the payment** and reverse it.
+
+A code pays once. If one transfer paid for two patients, the cashier is told the code is already on a receipt. Finance finds that payment on the Money desk, chooses **One transfer paid for two** and says why. The cashier can then take one more payment with the code, that day only. Whoever allowed it cannot take that payment.
 
 **Ask Brixa support first whether the system is switched to live M-Pesa.** Until it is, real keys are refused. Whoever runs the server switches it once, when the first hospital goes live (`MPESA_ENV` in `docs/deployment.md`, in the `brixa-api` repository).
 
@@ -367,4 +375,5 @@ It holds up to 10,000 patients, in one file. If the register is longer, speak to
 | The hospital's name, KMHFR code, level or county is wrong | Ask Brixa support, who press **Correct the details** on Hospitals. Receipts already printed keep the old ones |
 | Setup says Safaricom does not recognise the consumer key or secret | Press **Change the paybill or its keys** and paste them again. If they are right, ask Brixa support whether the system is switched to live M-Pesa |
 | Setup says Safaricom has not accepted the paybill | If another system used this paybill before, delete its registration on the Daraja portal, then press **Ask Safaricom again** |
-| An M-Pesa payment does not show on the patient's bill | If the patient paid to the paybill themselves, the cashier finds it among the payments waiting to be matched, and chooses it. If they paid from a prompt sent to their phone and it is not there, call Brixa support with the M-Pesa code. Do not ask the patient to pay again |
+| An M-Pesa payment does not show on the patient's bill | If the patient paid to the paybill themselves, the cashier finds it among the payments waiting to be matched, and chooses it. If they paid from a prompt sent to their phone, finance looks on the Money desk: when **Phone prompts not recorded** shows under **To check**, open it and press **Record it**. If it does not show, or the payment is not in it, call Brixa support with the M-Pesa code. Do not ask the patient to pay again |
+| The cashier is told a bank code is already on another receipt | Look at that receipt. If one transfer paid for both, finance allows the code once more. See step 9 |

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Charge } from "./cashier";
 
-import { creditLines, emptyPutRight, heldPayouts, type Invoice, myRequests, NO_REFUND_PAY, paymentSearch, type PaymentRecord, type PaymentReversal, payoutFor, payoutStage, putRightFor, type Refund, refundPayFor, unbilledCharges } from "./payments";
+import { bankParam, codeCanBeAllowed, creditLines, emptyPutRight, heldPayouts, type Invoice, myRequests, NO_REFUND_PAY, paymentSearch, type PaymentRecord, type PaymentReversal, payoutFor, payoutStage, putRightFor, type Refund, refundPayFor, unbilledCharges } from "./payments";
 
 const ME = "00000000-0000-4000-8000-00000000000a";
 const OTHER = "00000000-0000-4000-8000-00000000000b";
@@ -183,6 +183,31 @@ describe("what putting a payment right sends", () => {
     expect(putRightFor(draft, { ...at, held: [refund("r1")] })).toEqual({ ok: true, send: { kind: "release", refundId: "r1", reason: "Gone home" } });
     expect(putRightFor(draft, { ...at, held: [refund("r1"), refund("r2")] })).toEqual({ ok: false, problems: { payout: "Choose the payout." } });
     expect(putRightFor({ ...draft, refundId: "r2" }, { ...at, held: [refund("r1"), refund("r2")] })).toEqual({ ok: true, send: { kind: "release", refundId: "r2", reason: "Gone home" } });
+  });
+});
+
+describe("a code allowed once more", () => {
+  const payment = { method: "bank", reference: "FT1234", reversedAt: null, codeAllowed: null } as PaymentRecord;
+
+  it("is offered for a standing bank or M-Pesa payment, until it is allowed", () => {
+    expect(codeCanBeAllowed(payment)).toBe(true);
+    expect(codeCanBeAllowed({ ...payment, method: "mpesa_stk" })).toBe(true);
+    expect(codeCanBeAllowed({ ...payment, method: "card" })).toBe(false);
+    expect(codeCanBeAllowed({ ...payment, method: "cash", reference: null })).toBe(false);
+    expect(codeCanBeAllowed({ ...payment, reversedAt: "2026-12-20T09:05:00.000Z" })).toBe(false);
+    expect(codeCanBeAllowed({ ...payment, codeAllowed: { byName: "Grace Wanjiru", at: "2026-12-20T09:05:00.000Z" } })).toBe(false);
+  });
+
+  it("is sent with why", () => {
+    const at = { asks: false, unallocatedCents: 0, lines: [] };
+    expect(putRightFor({ ...emptyPutRight, choice: "allow_code" }, at)).toEqual({ ok: false, problems: { reason: "Say why, in a few words." } });
+    expect(putRightFor({ ...emptyPutRight, choice: "allow_code", reason: " Paid for  two children " }, at)).toEqual({ ok: true, send: { kind: "allow_code", reason: "Paid for two children" } });
+  });
+});
+
+describe("the bank payments the address asks for", () => {
+  it("are one of the three lists, or none", () => {
+    expect(["waiting", "not_found", "found", "1", "", null].map(bankParam)).toEqual(["waiting", "not_found", "found", null, null, null]);
   });
 });
 

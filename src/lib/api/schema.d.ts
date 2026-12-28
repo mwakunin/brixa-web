@@ -39497,7 +39497,7 @@ export interface paths {
         put?: never;
         /**
          * Receive a payment
-         * @description Issues its receipt. Cash and card need my open shift.
+         * @description Issues its receipt. Cash and card need my open shift. A bank transfer whose code a standing payment already has is refused (`reference_used`), naming that receipt, unless finance allowed the code once more today.
          */
         post: {
             parameters: {
@@ -39565,6 +39565,16 @@ export interface paths {
                             reversalReason: string | null;
                             /** Format: uuid */
                             reversalRequestId: string | null;
+                            codeAllowed: {
+                                byName: string | null;
+                                at: string;
+                            } | null;
+                            bankCheck: {
+                                /** @enum {string} */
+                                outcome: "found" | "not_found";
+                                byName: string | null;
+                                at: string;
+                            } | null;
                             unallocatedCents: number;
                             allocations: {
                                 /** Format: uuid */
@@ -39780,6 +39790,16 @@ export interface paths {
                             reversalReason: string | null;
                             /** Format: uuid */
                             reversalRequestId: string | null;
+                            codeAllowed: {
+                                byName: string | null;
+                                at: string;
+                            } | null;
+                            bankCheck: {
+                                /** @enum {string} */
+                                outcome: "found" | "not_found";
+                                byName: string | null;
+                                at: string;
+                            } | null;
                             unallocatedCents: number;
                             allocations: {
                                 /** Format: uuid */
@@ -39983,6 +40003,16 @@ export interface paths {
                             reversalReason: string | null;
                             /** Format: uuid */
                             reversalRequestId: string | null;
+                            codeAllowed: {
+                                byName: string | null;
+                                at: string;
+                            } | null;
+                            bankCheck: {
+                                /** @enum {string} */
+                                outcome: "found" | "not_found";
+                                byName: string | null;
+                                at: string;
+                            } | null;
                             unallocatedCents: number;
                             allocations: {
                                 /** Format: uuid */
@@ -40124,6 +40154,617 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/payments/{id}/code-allowances": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Allow a payment's code once more
+         * @description For one bank transfer that paid for two: one more payment with this code may be taken today, by somebody other than whoever allows it.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            /** @description Why */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        reason: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Allowed */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            accountId: string;
+                            patient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                opNumber: string | null;
+                            } | null;
+                            /** @enum {string} */
+                            method: "cash" | "card" | "bank" | "mpesa_c2b" | "mpesa_stk";
+                            amountCents: number;
+                            reference: string | null;
+                            /** Format: uuid */
+                            cashierShiftId: string | null;
+                            /** Format: uuid */
+                            encounterId: string | null;
+                            receiptNumber: string;
+                            /** Format: uuid */
+                            documentId: string;
+                            receivedAt: string;
+                            /** Format: uuid */
+                            receivedBy: string | null;
+                            receivedByName: string | null;
+                            reversedAt: string | null;
+                            reversalReason: string | null;
+                            /** Format: uuid */
+                            reversalRequestId: string | null;
+                            codeAllowed: {
+                                byName: string | null;
+                                at: string;
+                            } | null;
+                            bankCheck: {
+                                /** @enum {string} */
+                                outcome: "found" | "not_found";
+                                byName: string | null;
+                                at: string;
+                            } | null;
+                            unallocatedCents: number;
+                            allocations: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                invoiceId: string;
+                                invoiceNumber: string | null;
+                                amountCents: number;
+                                allocatedAt: string;
+                                reversedAt: string | null;
+                            }[];
+                            refunds: {
+                                /** Format: uuid */
+                                id: string;
+                                amountCents: number;
+                                /** @enum {string} */
+                                status: "pending" | "approved" | "rejected" | "withdrawn";
+                                /** Format: uuid */
+                                documentId: string | null;
+                                number: string | null;
+                                payoutStartedByName: string | null;
+                                payoutStartedAt: string | null;
+                                paidAt: string | null;
+                                reversedAt: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not possible as asked; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            code: string;
+                        };
+                    };
+                };
+                /** @description Invalid request */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "reason"
+                             *           ],
+                             *           "message": "Invalid input: expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/payments/{id}/bank-checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark a bank transfer found on the bank's statement, or not
+         * @description Not by whoever took it. Marked again, the latest stands. No money changes: one not found is reversed as any other payment is.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            /** @description Found or not */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        outcome: "found" | "not_found";
+                    };
+                };
+            };
+            responses: {
+                /** @description Marked */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            /** Format: uuid */
+                            accountId: string;
+                            patient: {
+                                /** Format: uuid */
+                                id: string;
+                                name: string;
+                                opNumber: string | null;
+                            } | null;
+                            /** @enum {string} */
+                            method: "cash" | "card" | "bank" | "mpesa_c2b" | "mpesa_stk";
+                            amountCents: number;
+                            reference: string | null;
+                            /** Format: uuid */
+                            cashierShiftId: string | null;
+                            /** Format: uuid */
+                            encounterId: string | null;
+                            receiptNumber: string;
+                            /** Format: uuid */
+                            documentId: string;
+                            receivedAt: string;
+                            /** Format: uuid */
+                            receivedBy: string | null;
+                            receivedByName: string | null;
+                            reversedAt: string | null;
+                            reversalReason: string | null;
+                            /** Format: uuid */
+                            reversalRequestId: string | null;
+                            codeAllowed: {
+                                byName: string | null;
+                                at: string;
+                            } | null;
+                            bankCheck: {
+                                /** @enum {string} */
+                                outcome: "found" | "not_found";
+                                byName: string | null;
+                                at: string;
+                            } | null;
+                            unallocatedCents: number;
+                            allocations: {
+                                /** Format: uuid */
+                                id: string;
+                                /** Format: uuid */
+                                invoiceId: string;
+                                invoiceNumber: string | null;
+                                amountCents: number;
+                                allocatedAt: string;
+                                reversedAt: string | null;
+                            }[];
+                            refunds: {
+                                /** Format: uuid */
+                                id: string;
+                                amountCents: number;
+                                /** @enum {string} */
+                                status: "pending" | "approved" | "rejected" | "withdrawn";
+                                /** Format: uuid */
+                                documentId: string | null;
+                                number: string | null;
+                                payoutStartedByName: string | null;
+                                payoutStartedAt: string | null;
+                                paidAt: string | null;
+                                reversedAt: string | null;
+                            }[];
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not possible as asked; or an Idempotency-Key already sent with another request (`idempotency_key_reused`) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            code: string;
+                        };
+                    };
+                };
+                /** @description Invalid request */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_value",
+                             *           "path": [
+                             *             "outcome"
+                             *           ],
+                             *           "message": "Invalid option: expected one of \"found\"|\"not_found\""
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/bank-payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Bank transfers to look for on the bank's statement
+         * @description Standing ones: `waiting` to be looked for and `not_found`, oldest first; `found`, last marked first. At most 100, with how many wait and how many were not found in all. Audited.
+         */
+        get: {
+            parameters: {
+                query?: {
+                    show?: "waiting" | "not_found" | "found";
+                };
+                header: {
+                    /** @description The facility this request acts in */
+                    "x-facility-id": string;
+                    /** @description On a write: a key made once per action (8 to 200 letters, digits, or . _ : -) and sent again with any retry. A repeat is answered with the first answer (`Idempotent-Replayed: true`) and not done again; a key sent with another request is refused (`idempotency_key_reused`). A refused write keeps nothing, so its retry runs afresh. Keys are kept a day. */
+                    "idempotency-key"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Bank transfers */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            payments: {
+                                /** Format: uuid */
+                                id: string;
+                                receiptNumber: string;
+                                amountCents: number;
+                                reference: string;
+                                receivedAt: string;
+                                /** Format: uuid */
+                                receivedBy: string | null;
+                                receivedByName: string | null;
+                                patient: {
+                                    /** Format: uuid */
+                                    id: string;
+                                    name: string;
+                                    opNumber: string | null;
+                                } | null;
+                                sameCodeReceipts: string[];
+                                checkedByName: string | null;
+                                checkedAt: string | null;
+                                /** Format: uuid */
+                                reversalRequestId: string | null;
+                            }[];
+                            waiting: number;
+                            notFound: number;
+                        };
+                    };
+                };
+                /** @description No facility named */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Facility suspended, or role not allowed */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not found, or not yours: the facility, a membership there, or what the request names, in its path, query or body (a `patientId`, for one) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Unknown filter */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "invalid_type",
+                             *           "path": [
+                             *             "fieldName"
+                             *           ],
+                             *           "message": "Expected string, received undefined"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Nothing was done: the write met another changing the same records (`try_again`, `lib/on-error.ts`), or the API is still starting. Send it again after `Retry-After`, with the same Idempotency-Key */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                            /** @enum {string} */
+                            code: "try_again";
+                        } | {
+                            message: string;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/payments/{id}/allocations": {
         parameters: {
             query?: never;
@@ -40195,6 +40836,16 @@ export interface paths {
                             reversalReason: string | null;
                             /** Format: uuid */
                             reversalRequestId: string | null;
+                            codeAllowed: {
+                                byName: string | null;
+                                at: string;
+                            } | null;
+                            bankCheck: {
+                                /** @enum {string} */
+                                outcome: "found" | "not_found";
+                                byName: string | null;
+                                at: string;
+                            } | null;
                             unallocatedCents: number;
                             allocations: {
                                 /** Format: uuid */
@@ -40408,6 +41059,16 @@ export interface paths {
                             reversalReason: string | null;
                             /** Format: uuid */
                             reversalRequestId: string | null;
+                            codeAllowed: {
+                                byName: string | null;
+                                at: string;
+                            } | null;
+                            bankCheck: {
+                                /** @enum {string} */
+                                outcome: "found" | "not_found";
+                                byName: string | null;
+                                at: string;
+                            } | null;
                             unallocatedCents: number;
                             allocations: {
                                 /** Format: uuid */
