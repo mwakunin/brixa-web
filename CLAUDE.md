@@ -110,6 +110,8 @@ After an API change that touches a route, run `pnpm codegen` and fix what stops 
 
 The workflow matches `brixa-api`'s: work is grouped into pull requests, each slice's open questions get a recommendation before code, CI is green before the next slice, and the user decides merges.
 
+`docs/onboarding.md` walks a hospital's administrator through starting on Brixa, in the words the screens use. A change to Hospitals, Setup, Staff, `/load`, Prices or Approvals changes it too. Its three example sheets must pass the API's checks.
+
 ---
 
 ## 7. Seeing a screen
