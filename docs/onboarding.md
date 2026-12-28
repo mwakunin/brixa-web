@@ -334,7 +334,7 @@ It holds up to 10,000 patients, in one file. If the register is longer, speak to
 | Someone wants to change their password | They press their own name at the top of the screen. It asks for the password they use now, and signs out their other devices |
 | Someone forgot their password | They press the forgotten password link on the sign-in page. The email's link works for one hour |
 | Someone lost their phone | They press **Use a backup code instead** when asked for a code |
-| Someone lost their phone and their backup codes | They ask Brixa support, who first call a number they already have, to be sure it is really them. Then on Hospitals, support presses **Reset someone's two-step sign-in**. The person signs in with their password and sets up the app again. If support's screen says no answer came, call the person before pressing **Try again**: once they have set up the new app, pressing it takes that one off too |
+| Someone lost their phone and their backup codes | They ask Brixa support, who first call a number they already have, to be sure it is really them. Then on Hospitals, support presses **Reset someone's two-step sign-in**. The person signs in with their password and sets up the app again. If support's screen says no answer came, call the person before pressing **Try again**: once they have set up the new app, pressing it takes that one off too. If they have, reload the page instead, which clears the form |
 | The code from the app is refused | Set the phone to get its time automatically, then type the code showing now |
 | "Too many wrong codes" | Wait 15 minutes, then try again |
 | Someone signs in but a desk is missing | On Staff, open them and check their roles |
