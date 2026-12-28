@@ -4,6 +4,8 @@ The staff web app for Brixa HMIS, a hospital management system for Kenyan Level 
 
 Read `CLAUDE.md` before changing anything. It holds the conventions the screens follow and where the work stands.
 
+To start a new hospital, follow [`docs/onboarding.md`](docs/onboarding.md), written for Brixa support and the hospital's administrator.
+
 ## Running it
 
 ```sh

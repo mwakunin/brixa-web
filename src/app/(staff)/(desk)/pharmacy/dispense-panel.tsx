@@ -278,8 +278,8 @@ export function DispensePanel({ dispense, justPrepared, gone, reason, setReason,
           {refusals}
           {!cancelling && witnessChoice}
           <p className="flex flex-wrap items-center gap-2 text-secondary-foreground">
-            <PaidBadge unpaid={dispense.unpaid} />
-            {dispense.unpaid && words.unpaidHelp(name)}
+            <PaidBadge dispense={dispense} />
+            {dispense.payLater ? words.payLaterHelp(name) : dispense.unpaid && words.unpaidHelp(name)}
           </p>
           <Button ref={main} disabled={sending} onClick={() => void (cancelling ? pressCancel(cancelling.body) : pressHandOver())}>
             {cancelling

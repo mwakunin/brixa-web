@@ -21,7 +21,7 @@ import { RefundPanel } from "./refund-panel";
 import { RefundsToPay } from "./refunds-to-pay";
 import { VisitBill } from "./visit-bill";
 import { YourRequests } from "./your-requests";
-import { YourShift } from "./your-shift";
+import { LongShiftWarning, YourShift } from "./your-shift";
 
 /**
  * The cashier: who has money due on the left, with the cashier's own shift
@@ -61,6 +61,7 @@ export function Cashier() {
     <DeskLayout
       list={(
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+          <LongShiftWarning />
           <Button variant="second" onClick={() => window.history.replaceState(null, "", "?find")}>{en.cashier.findPayment}</Button>
           <RefundsToPay chosenId={refundId} onChoose={id => window.history.replaceState(null, "", `?refund=${id}`)} />
           <YourRequests />

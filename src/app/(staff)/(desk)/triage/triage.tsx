@@ -13,6 +13,7 @@ import { type Gone, goneAction } from "@/components/patient-gone";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { servicePointsKey, useServicePoints } from "@/hooks/use-desk";
+import { useKeptDraft } from "@/hooks/use-kept-draft";
 import { useAwaited } from "@/hooks/use-repeat-safe";
 import { queueKey, useQueue } from "@/hooks/use-triage";
 import { failureText } from "@/lib/api/refusal";
@@ -48,8 +49,8 @@ function sexAndAge(entry: QueueEntry): string[] {
  *
  * The patient with this nurse is the queue's entry served by their own
  * membership here. Several may be; the one chosen is in the address as an
- * id. What is typed for each is kept here, so calling in another and coming
- * back loses nothing.
+ * id. What is typed for each is kept, so calling in another, or opening
+ * another desk or page, and coming back loses nothing.
  */
 export function Triage() {
   const { facility } = useWorking();
@@ -74,7 +75,7 @@ export function Triage() {
   if (withYou && withYou !== shown)
     setShown(withYou);
   const clinics = points.data?.filter(point => point.kind === "consultation" && point.isActive) ?? [];
-  const [drafts, setDrafts] = useState<Record<string, TriageDraft>>({});
+  const { draft: drafts, change: changeDrafts } = useKeptDraft<Record<string, TriageDraft>>("triage", () => ({}));
   // The patient last sent on from here, or marked as gone: their Done shows until the nurse chooses or calls in another.
   const [sent, setSent] = useState<Sent | Gone | null>(null);
 
@@ -91,7 +92,7 @@ export function Triage() {
   }
 
   function sentOn(done: Sent | Gone) {
-    setDrafts(known => Object.fromEntries(Object.entries(known).filter(([entryId]) => entryId !== done.entryId)));
+    changeDrafts(known => Object.fromEntries(Object.entries(known).filter(([entryId]) => entryId !== done.entryId)));
     if (triagePoint)
       void queryClient.invalidateQueries({ queryKey: queueKey(triagePoint.id) });
     // The clinics' counts have changed.
@@ -152,7 +153,7 @@ export function Triage() {
                 clinics={clinics}
                 clinicsRead={points.data !== undefined}
                 draft={drafts[withYou.entryId] ?? emptyTriage}
-                setDraft={update => setDrafts(known => ({ ...known, [withYou.entryId]: update(known[withYou.entryId] ?? emptyTriage) }))}
+                setDraft={update => changeDrafts(known => ({ ...known, [withYou.entryId]: update(known[withYou.entryId] ?? emptyTriage) }))}
                 onSent={sentOn}
                 onGone={sentOn}
               />

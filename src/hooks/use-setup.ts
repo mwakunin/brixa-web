@@ -1,9 +1,13 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { type QueryClient, useQuery } from "@tanstack/react-query";
+
+import type { MpesaSettings } from "@/lib/mpesa-setup";
 
 import { api } from "@/lib/api/client";
-import { unwrap } from "@/lib/api/refusal";
+import { ApiError, EmptyAnswer, unwrap } from "@/lib/api/refusal";
+import { readAfresh } from "@/lib/api/repeat-safe";
+import { settingsKept } from "@/lib/mpesa-setup";
 
 import { storesKey } from "./use-stores";
 
@@ -20,6 +24,40 @@ export function useFacilityDetails() {
   return useQuery({
     queryKey: facilityKey,
     queryFn: async () => unwrap(api.GET("/facility")),
+  });
+}
+
+export const mpesaKey = ["mpesa-settings"] as const;
+
+/** How often Safaricom's answer about the paybill is looked for, while it is awaited. */
+const MPESA_CHECK_MS = 5_000;
+
+async function readMpesa(signal?: AbortSignal): Promise<MpesaSettings | null> {
+  const { settings } = await unwrap(api.GET("/mpesa/settings", { signal }));
+  return settings && settingsKept(settings);
+}
+
+/**
+ * Reads the paybill afresh once a write is answered, and gives it as that
+ * write answered it. The answer itself is not shown: slow to come, or given
+ * again from the first time its key was sent, it may be older than what
+ * Safaricom has said since. A read refused leaves the write's outcome
+ * awaited, as one with no answer does: Try again sends the same key and
+ * reads again.
+ */
+export async function keepMpesa(queryClient: QueryClient, key: string, data: { settings: Parameters<typeof settingsKept>[0] }, signal: AbortSignal): Promise<MpesaSettings> {
+  await readAfresh(queryClient, key, mpesaKey, () => readMpesa(signal)).catch((error: unknown) => {
+    throw error instanceof ApiError ? new EmptyAnswer(error.status ?? 200) : error;
+  });
+  return settingsKept(data.settings);
+}
+
+/** The hospital's M-Pesa paybill, or null when none is connected (`GET /mpesa/settings`): read again until Safaricom has accepted it. */
+export function useMpesaSettings() {
+  return useQuery({
+    queryKey: mpesaKey,
+    queryFn: () => readMpesa(),
+    refetchInterval: query => (query.state.data && query.state.data.urlsRegisteredAt === null ? MPESA_CHECK_MS : false),
   });
 }
 

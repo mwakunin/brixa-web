@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { facilitiesHref, firstParam, forgotPasswordHref, idParam, safeNext, setUpSignInHref, signInHref } from "./navigation";
+import { changePasswordHref, facilitiesHref, firstParam, forgotPasswordHref, idParam, safeNext, setUpSignInHref, signInHref } from "./navigation";
 
 describe("where to go after signing in", () => {
   it("goes back to a page of this app", () => {
@@ -53,6 +53,14 @@ describe("asking someone to sign in", () => {
   it("asks plainly when they were at home or anywhere outside the app", () => {
     expect(signInHref("/")).toBe("/sign-in");
     expect(signInHref("//example.com")).toBe("/sign-in");
+  });
+});
+
+describe("changing a password", () => {
+  it("remembers the desk they were at, and is come back to if they have to sign in on the way", () => {
+    expect(changePasswordHref("/pharmacy")).toBe("/change-password?next=%2Fpharmacy");
+    expect(changePasswordHref("//example.com")).toBe("/change-password");
+    expect(safeNext("/change-password?next=%2Fpharmacy")).toBe("/change-password?next=%2Fpharmacy");
   });
 });
 

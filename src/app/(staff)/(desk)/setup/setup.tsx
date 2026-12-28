@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import type { MpesaSettings } from "@/lib/mpesa-setup";
 import type { PricedItem } from "@/lib/prices";
 import type { FacilityDetails, ServicePoint } from "@/lib/setup";
 import type { Store } from "@/lib/stores";
@@ -12,13 +13,14 @@ import { Button } from "@/components/ui/button";
 import { Part, Row } from "@/components/work-list";
 import { usePriceList, useServicePoints } from "@/hooks/use-desk";
 import { sentBody } from "@/hooks/use-repeat-safe";
-import { useAllStores, useFacilityDetails } from "@/hooks/use-setup";
+import { useAllStores, useFacilityDetails, useMpesaSettings } from "@/hooks/use-setup";
 import { failureText } from "@/lib/api/refusal";
 import { printedPhone } from "@/lib/phone";
 import { pharmacyInUse, pointsListed, storesListed, triageInUse } from "@/lib/setup";
 import { en } from "@/strings/en";
 
 import { FacilityPanel } from "./facility-panel";
+import { MpesaPanel, SAVE_MPESA } from "./mpesa-panel";
 import { ADD_POINT, NewPointForm } from "./new-point-form";
 import { ADD_STORE, NewStoreForm } from "./new-store-form";
 import { PointPanel } from "./point-panel";
@@ -29,6 +31,7 @@ const words = en.setup;
 /** What the desk has on the right. */
 type Chosen
   = | { kind: "facility" }
+    | { kind: "mpesa" }
     | { kind: "point"; id: string }
     | { kind: "store"; id: string }
     | { kind: "newPoint" }
@@ -37,21 +40,22 @@ type Chosen
 
 /**
  * The Setup desk, the administrator's (from the Rules board, unsketched): on
- * the left the hospital, its triage points and clinics, its stores, and
- * those no longer in use; on the right the one opened, or one being added.
+ * the left the hospital and its M-Pesa paybill, its triage points and clinics, its
+ * stores, and those no longer in use; on the right the one opened, or one being added.
  * The API checks every call: the desk is listed for the administrator alone.
  */
 export function SetupDesk() {
   const facility = useFacilityDetails();
+  const mpesa = useMpesaSettings();
   const points = useServicePoints();
   const stores = useAllStores();
   const prices = usePriceList();
   // A form left waiting for its answer, or refused with no screen showing it, is shown again for its Try again.
   // One added while away is not: its form would offer to add another, and the list shows the one added.
-  const [chosen, setChosen] = useState<Chosen>(() => (sentBody(ADD_POINT) !== null ? { kind: "newPoint" } : sentBody(ADD_STORE) !== null ? { kind: "newStore" } : null));
+  const [chosen, setChosen] = useState<Chosen>(() => (sentBody(ADD_POINT) !== null ? { kind: "newPoint" } : sentBody(ADD_STORE) !== null ? { kind: "newStore" } : sentBody(SAVE_MPESA) !== null ? { kind: "mpesa" } : null));
 
-  const failed = facility.error ?? points.error ?? stores.error ?? prices.error;
-  const reading = (facility.isPending || points.isPending || stores.isPending) && failed === null;
+  const failed = facility.error ?? mpesa.error ?? points.error ?? stores.error ?? prices.error;
+  const reading = (facility.isPending || mpesa.isPending || points.isPending || stores.isPending) && failed === null;
   const allPoints = points.data ?? [];
   const allStores = stores.data ?? [];
   const pointList = pointsListed(allPoints);
@@ -97,7 +101,7 @@ export function SetupDesk() {
     <main className="flex min-h-0 w-full flex-1 gap-5 px-6 py-4">
       <section aria-label={words.list} className="flex min-h-0 w-[300px] shrink-0 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-5 lg:w-[340px] xl:w-[360px] 2xl:w-[400px]">
         {facility.data && (
-          <Part title={words.hospital} count={1}>
+          <Part title={words.hospital} count={mpesa.data === undefined ? 1 : 2}>
             <Row
               chosen={chosen?.kind === "facility"}
               name={facility.data.name}
@@ -106,6 +110,16 @@ export function SetupDesk() {
               actionLabel={words.openOne(facility.data.name)}
               onChoose={() => setChosen({ kind: "facility" })}
             />
+            {mpesa.data !== undefined && (
+              <Row
+                chosen={chosen?.kind === "mpesa"}
+                name={words.mpesa.title}
+                line={mpesaLine(mpesa.data)}
+                action={words.open}
+                actionLabel={words.openOne(words.mpesa.title)}
+                onChoose={() => setChosen({ kind: "mpesa" })}
+              />
+            )}
           </Part>
         )}
         {points.data && (
@@ -148,6 +162,7 @@ export function SetupDesk() {
               className="self-start"
               onClick={() => {
                 void facility.refetch();
+                void mpesa.refetch();
                 void points.refetch();
                 void stores.refetch();
                 void prices.refetch();
@@ -164,11 +179,13 @@ export function SetupDesk() {
           ? <NewStoreForm onAdded={(store: Store) => setChosen({ kind: "store", id: store.id })} />
           : chosen?.kind === "facility" && facility.data
             ? <FacilityPanel facility={facility.data} />
-            : openedPoint
-              ? <PointPanel key={openedPoint.id} point={openedPoint} points={allPoints} items={items} itemsFailed={prices.error !== null} onOpen={id => setChosen({ kind: "point", id })} />
-              : openedStore
-                ? <StorePanel key={openedStore.id} store={openedStore} stores={allStores} />
-                : <Empty />}
+            : chosen?.kind === "mpesa" && mpesa.data !== undefined
+              ? <MpesaPanel settings={mpesa.data} />
+              : openedPoint
+                ? <PointPanel key={openedPoint.id} point={openedPoint} points={allPoints} items={items} itemsFailed={prices.error !== null} onOpen={id => setChosen({ kind: "point", id })} />
+                : openedStore
+                  ? <StorePanel key={openedStore.id} store={openedStore} stores={allStores} />
+                  : <Empty />}
     </main>
   );
 }
@@ -177,6 +194,13 @@ export function SetupDesk() {
 function facilityLine(facility: FacilityDetails): string {
   const known = [facility.phone && printedPhone(facility.phone), facility.address].filter(Boolean);
   return known.length > 0 ? known.join(" · ") : words.facility.noDetails;
+}
+
+/** Whether M-Pesa is connected, and by which paybill. */
+function mpesaLine(settings: MpesaSettings | null): string {
+  if (!settings)
+    return words.mpesa.rowNone;
+  return settings.urlsRegisteredAt === null ? words.mpesa.rowNotYet(settings.shortcode) : words.mpesa.rowConnected(settings.shortcode);
 }
 
 /** A point's kind, a clinic's fee, and who waits there, when anyone does. */

@@ -12,8 +12,10 @@ import { api } from "@/lib/api/client";
 import { ApiError, failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, putAnswer, type WriteState } from "@/lib/api/repeat-safe";
 import { businessDate } from "@/lib/dates";
+import { dropSentDraft } from "@/lib/kept-drafts";
 import { type FoundPatient, fullName, type PatientRecord } from "@/lib/patients";
 import {
+  birthYears,
   emptyGuardian,
   type Field,
   fieldProblem,
@@ -30,6 +32,9 @@ import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
 import { FoundLine } from "./found-line";
+
+/** Registering a patient, as an action, and the form kept unsent. */
+export const REGISTER = "register";
 
 /** What follows registering: the visit started, an emergency, or nothing yet. */
 export type Then = "opd" | "emergency" | null;
@@ -139,8 +144,9 @@ export function RegisterPatient({ draft, onDraft, onBack, onRegistered, onOpen }
       body.current?.querySelector("[data-problem]")?.scrollIntoView({ block: "center" });
   }, [checked]);
 
-  const register = useRepeatSafe<Registering, Registered>("register", async ({ key, body }, signal) => {
+  const register = useRepeatSafe<Registering, Registered>(REGISTER, async ({ key, body }, signal) => {
     const record = await unwrap(api.POST("/patients", { body: body.request, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
+    dropSentDraft(REGISTER, key);
     // The answer is the whole record, shown at once as the patient's panel opens; that opening then reads it
     // again, as every opening of a record is read and recorded, with their visits.
     await putAnswer<PatientRecord>(queryClient, key, patientKey(record.id), record);
@@ -332,7 +338,7 @@ export function RegisterPatient({ draft, onDraft, onBack, onRegistered, onOpen }
                   <BirthAndAge draft={draft} change={change} problems={problems} />
                   <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
                     <div className="flex flex-col gap-1.5">
-                      <TextField label={words.phone} type="tel" autoComplete="off" maxLength={LIMITS.phone} disabled={draft.noPhone} value={draft.phone} onChange={event => change({ phone: event.target.value })} problem={problems.phone} />
+                      <TextField label={words.phone} type="tel" autoComplete="off" maxLength={LIMITS.phone} placeholder={draft.noPhone ? undefined : words.phoneFormats} disabled={draft.noPhone} value={draft.phone} onChange={event => change({ phone: event.target.value })} problem={problems.phone} />
                       <Tick label={words.noPhone} checked={draft.noPhone} onChange={noPhone => change({ noPhone })} />
                     </div>
                     <div className="flex flex-col gap-1.5">
@@ -444,29 +450,32 @@ export function SexChoice({ value, notKnown = false, onChange, problem }: { valu
 }
 
 /**
- * The date of birth in three parts, or about how old: one or the other. The
- * inputs line up along their bottoms, so their problems are said below them
- * both.
+ * The date of birth in three parts, each chosen from a list, or about how
+ * old: one or the other. The fields line up along their bottoms, so their
+ * problems are said below them both.
  */
 type BirthParts = Pick<RegistrationDraft, "day" | "month" | "year" | "age">;
 
+const DAYS = Array.from({ length: 31 }, (_, at) => String(at + 1)).map(day => ({ value: day, label: day }));
+const MONTHS = words.months.map((label, at) => ({ value: String(at + 1), label }));
+
 export function BirthAndAge({ draft, change, problems }: { draft: BirthParts; change: (patch: Partial<BirthParts>) => void; problems: { dateOfBirth?: string; age?: string } }) {
   const id = useId();
-  const small = (label: string) => <span className="text-sm font-normal text-secondary-foreground">{label}</span>;
-  // No length limit on the date's parts or the age: a number cut short is another number, and a valid one.
+  const years = birthYears(businessDate()).map(year => ({ value: year, label: year }));
   // A date that is not possible is the three parts together: each says so, and where.
-  const dateInvalid = problems.dateOfBirth ? { "aria-invalid": true, "aria-describedby": `${id}-date` } : {};
+  const problemId = problems.dateOfBirth ? `${id}-date` : undefined;
   return (
     <div className="flex flex-col gap-1.5">
       <div className="flex flex-wrap items-end gap-x-8 gap-y-4">
         <fieldset aria-describedby={problems.dateOfBirth ? `${id}-date` : undefined} className="flex flex-col">
           <legend className="pb-1.5 font-semibold">{words.dateOfBirth}</legend>
-          <div className="flex gap-3">
-            <TextField label={small(words.day)} inputMode="numeric" value={draft.day} onChange={event => change({ day: event.target.value })} {...dateInvalid} className="w-16" />
-            <TextField label={small(words.month)} inputMode="numeric" value={draft.month} onChange={event => change({ month: event.target.value })} {...dateInvalid} className="w-16" />
-            <TextField label={small(words.year)} inputMode="numeric" value={draft.year} onChange={event => change({ year: event.target.value })} {...dateInvalid} className="w-24" />
+          <div className="flex flex-wrap gap-2">
+            <BirthPart label={words.day} value={draft.day} options={DAYS} onChange={day => change({ day })} problemId={problemId} className="w-[72px]" />
+            <BirthPart label={words.month} value={draft.month} options={MONTHS} onChange={month => change({ month })} problemId={problemId} className="w-36" />
+            <BirthPart label={words.year} value={draft.year} options={years} onChange={year => change({ year })} problemId={problemId} className="w-[88px]" />
           </div>
         </fieldset>
+        {/* No length limit on the age: a number cut short is another number, and a valid one. */}
         <TextField
           label={words.age}
           inputMode="numeric"
@@ -479,6 +488,35 @@ export function BirthAndAge({ draft, change, problems }: { draft: BirthParts; ch
       </div>
       {problems.dateOfBirth && <p id={`${id}-date`} data-problem className="text-sm font-semibold text-problem-foreground">{problems.dateOfBirth}</p>}
       {problems.age && <p id={`${id}-age`} data-problem className="text-sm font-semibold text-problem-foreground">{problems.age}</p>}
+    </div>
+  );
+}
+
+/** One part of the date of birth, chosen from its list, or left unchosen for a patient who gives only an age. */
+function BirthPart({ label, value, options, onChange, problemId, className }: {
+  label: string;
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+  /** Where the date's problem is said, when it has one. */
+  problemId?: string;
+  className: string;
+}) {
+  const id = useId();
+  return (
+    <div className={cn("flex flex-col gap-1.5", className)}>
+      <label htmlFor={id} className="text-sm text-secondary-foreground">{label}</label>
+      <select
+        id={id}
+        value={value}
+        aria-invalid={problemId ? true : undefined}
+        aria-describedby={problemId}
+        onChange={event => onChange(event.target.value)}
+        className="h-12 min-w-0 rounded-lg border border-input bg-card px-3 text-base text-foreground disabled:bg-muted"
+      >
+        <option value="">{words.notChosen}</option>
+        {options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+      </select>
     </div>
   );
 }
@@ -510,7 +548,7 @@ function Guardians({ guardians, problems, change, changeGuardian }: {
           <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
             <TextField label={words.guardianName} autoComplete="off" maxLength={LIMITS.name} value={guardian.name} onChange={event => changeGuardian(at, { name: event.target.value })} problem={problem(at, "name")} />
             <TextField label={words.relationship} hint={words.relationshipHint} autoComplete="off" maxLength={LIMITS.relationship} value={guardian.relationship} onChange={event => changeGuardian(at, { relationship: event.target.value })} problem={problem(at, "relationship")} />
-            <TextField label={words.phone} type="tel" autoComplete="off" maxLength={LIMITS.phone} value={guardian.phone} onChange={event => changeGuardian(at, { phone: event.target.value })} problem={problem(at, "phone")} />
+            <TextField label={words.phone} type="tel" autoComplete="off" maxLength={LIMITS.phone} placeholder={words.phoneFormats} value={guardian.phone} onChange={event => changeGuardian(at, { phone: event.target.value })} problem={problem(at, "phone")} />
             <TextField label={words.guardianId} autoComplete="off" maxLength={LIMITS.idNumber} value={guardian.idNumber} onChange={event => changeGuardian(at, { idNumber: event.target.value })} problem={problem(at, "idNumber")} />
           </div>
           <Button variant="link" onClick={() => change({ guardians: guardians.filter((_, index) => index !== at) })} className="self-start">{words.removeGuardian}</Button>

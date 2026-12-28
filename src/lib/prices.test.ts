@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import type { PriceChange, PricedItem, PricesDraft } from "./prices";
 
-import { approvedSince, askedAgain, askedPrices, DECIDED_SHOWN, emptyPrices, fromDay, ITEMS_SHOWN, itemsFound, mayKeepPrices, newItemChecked, priceCents, pricesChecked, printedTaken, REASON_NOTE_MAX, requestsListed, toggled, typedPrice } from "./prices";
+import { ApiError } from "@/lib/api/refusal";
+
+import { approvedSince, askedAgain, askedPrices, DECIDED_SHOWN, emptyPrices, fromDay, ITEMS_SHOWN, itemsFound, mayKeepPrices, medicineRefusal, newItemChecked, newMedicineChecked, priceCents, pricesChecked, printedTaken, REASON_NOTE_MAX, requestsListed, toggled, typedPrice } from "./prices";
 
 const TODAY = "2026-12-22";
 
@@ -50,7 +52,7 @@ describe("a price typed", () => {
 
 describe("new prices", () => {
   it("start tomorrow, with nothing chosen", () => {
-    expect(emptyPrices(TODAY)).toEqual({ lines: [], from: "2026-12-23", why: { code: null, note: "" }, newItem: null });
+    expect(emptyPrices(TODAY)).toEqual({ lines: [], from: "2026-12-23", why: { code: null, note: "" }, newItem: null, newMedicine: null });
   });
 
   it("take an item chosen, and give it back chosen again", () => {
@@ -87,6 +89,33 @@ describe("new prices", () => {
 
   it("leave room for the longest reason chosen within the API's 300", () => {
     expect(REASON_NOTE_MAX).toBe(300 - "Supplier's price".length - 2);
+  });
+});
+
+describe("a medicine not on the list", () => {
+  const drug = { code: "GE10002", genericName: "Paracetamol", strength: "500 mg", form: "Tablet", doseUnit: "tablet", route: "oral", controlledSchedule: null, controlled: false } as const;
+  const typed = { find: "para", drug, name: " Panadol \"Extra\", 500 mg ", code: "panadol-500", unit: "tablet", pack: "1,000" };
+
+  it("is sent as an item sheet of one row, with no price, a comma or a quote in its name kept", () => {
+    expect(newMedicineChecked(typed, [])).toEqual({ row: {
+      code: "PANADOL-500",
+      csv: "code,name,category,drug_code,base_unit,pack_size,unit_price\r\n\"PANADOL-500\",\"Panadol \"\"Extra\"\", 500 mg\",\"drug\",\"GE10002\",\"tablet\",\"1000\",\"\"\r\n",
+    } });
+  });
+
+  it("says what to put right", () => {
+    expect(newMedicineChecked({ find: "", drug: null, name: "P", code: "-x", unit: " ", pack: "0" }, [])).toEqual({ problems: { drug: true, name: true, code: "shape", unit: true, pack: true } });
+    expect(newMedicineChecked({ ...typed, pack: "2.5" }, [])).toEqual({ problems: { pack: true } });
+  });
+
+  it("is not added under a code on the list already, which would leave its name out", () => {
+    expect(newMedicineChecked(typed, [{ code: "PANADOL-500", name: "Panadol" }])).toEqual({ problems: { code: { takenBy: "Panadol" } } });
+  });
+
+  it("says what the API found wrong with it, without the sheet's words", () => {
+    const refused = (fields: Record<string, unknown>) => new ApiError({ kind: "refused", code: "has_problems", message: "1 row has problems; nothing was imported", fields }, 409);
+    expect(medicineRefusal(refused({ rows: [{ problems: ["drug_code: GE1 is not a current catalogue drug"] }] }))).toBe("GE1 is not a current catalogue drug.");
+    expect(medicineRefusal(refused({}))).toBe("1 row has problems; nothing was imported");
   });
 });
 

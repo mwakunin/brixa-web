@@ -30,7 +30,7 @@ export function TextField({ label, hint, problem, className, labelClassName, inp
         id={id}
         aria-describedby={describedBy}
         aria-invalid={problem ? true : undefined}
-        className={cn("h-12 min-w-0 rounded-lg border border-input bg-card px-3.5 text-base text-foreground disabled:bg-muted", inputClassName, problem && "border-2 border-problem-foreground")}
+        className={cn("h-12 min-w-0 rounded-lg border border-input bg-card px-3.5 text-base text-foreground placeholder:text-muted-foreground disabled:bg-muted", inputClassName, problem && "border-2 border-problem-foreground")}
         {...input}
       />
       {hint && <p id={hintId} className="text-sm text-muted-foreground">{hint}</p>}

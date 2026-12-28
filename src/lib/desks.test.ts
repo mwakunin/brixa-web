@@ -14,7 +14,7 @@ describe("the desks a person has", () => {
 
   it("are Approvals, Money, Prices and Reports for a finance manager, and Staff after Approvals for the facility admin", () => {
     expect(desksFor(["finance_manager"]).map(desk => desk.id)).toEqual(["approvals", "money", "prices", "reports"]);
-    expect(desksFor(["facility_admin"]).map(desk => desk.id)).toEqual(["approvals", "staff", "setup", "money", "prices", "reports", "stock", "deliveries", "counts", "write-offs", "controlled-drugs"]);
+    expect(desksFor(["facility_admin"]).map(desk => desk.id)).toEqual(["approvals", "staff", "setup", "lab-tests", "money", "prices", "reports", "stock", "deliveries", "counts", "write-offs", "controlled-drugs"]);
   });
 
   it("are Reports alone for the auditor", () => {
@@ -43,7 +43,7 @@ describe("the desks a person has", () => {
 
   it("send a lab technician or the lab supervisor to the lab", () => {
     expect(desksFor(["lab_tech"]).map(desk => desk.id)).toEqual(["lab"]);
-    expect(desksFor(["lab_supervisor"]).map(desk => desk.id)).toEqual(["lab"]);
+    expect(desksFor(["lab_supervisor"]).map(desk => desk.id)).toEqual(["lab", "lab-tests"]);
   });
 });
 

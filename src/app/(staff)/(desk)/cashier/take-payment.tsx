@@ -403,6 +403,12 @@ export function TakePayment({ patient, towards, dueCents, dueRead, nothingDue, h
                   value={shown.cardOrBank}
                   onChange={cardOrBank => change({ cardOrBank })}
                 />
+                {shown.cardOrBank === "bank" && (
+                  <div className="flex flex-col gap-1 text-secondary-foreground">
+                    <p>{words.bankPaybill}</p>
+                    <p>{words.bankPaybillLate}</p>
+                  </div>
+                )}
                 <TextField
                   className="w-[360px] max-w-full"
                   label={words.reference[shown.cardOrBank]}

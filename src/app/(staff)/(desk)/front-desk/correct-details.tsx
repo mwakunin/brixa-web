@@ -420,7 +420,7 @@ export function CorrectDetails({ record, onSaved, onBack, onSamePerson }: {
           <BirthAndAge draft={form} change={change} problems={problems} />
         </div>
         <div className="grid grid-cols-1 items-start gap-x-4 gap-y-6 lg:grid-cols-2">
-          <TextField label={en.register.phone} type="tel" autoComplete="off" maxLength={LIMITS.phone} value={form.phone} onChange={event => change({ phone: event.target.value })} problem={problems.phone} />
+          <TextField label={en.register.phone} type="tel" autoComplete="off" maxLength={LIMITS.phone} placeholder={en.register.phoneFormats} value={form.phone} onChange={event => change({ phone: event.target.value })} problem={problems.phone} />
           <fieldset className="flex min-w-0 flex-col gap-1.5">
             <legend className="pb-1.5 font-semibold">{words.idNumbers}</legend>
             {form.ids.length === 0
@@ -658,7 +658,7 @@ function Contacts({ contacts, record, problems, isOpen, onOpen, onChange, onKeep
                           <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
                             <TextField label={words.contactName} autoComplete="off" maxLength={LIMITS.name} value={contact.name} onChange={event => onChange(at, { name: event.target.value })} problem={problem(at, "name")} />
                             <TextField label={words.whoTheyAre} hint={en.register.relationshipHint} autoComplete="off" maxLength={LIMITS.relationship} value={contact.relationship} onChange={event => onChange(at, { relationship: event.target.value })} problem={problem(at, "relationship")} />
-                            <TextField label={words.contactPhone} type="tel" autoComplete="off" maxLength={LIMITS.phone} value={contact.phone} onChange={event => onChange(at, { phone: event.target.value })} problem={problem(at, "phone")} />
+                            <TextField label={words.contactPhone} type="tel" autoComplete="off" maxLength={LIMITS.phone} placeholder={en.register.phoneFormats} value={contact.phone} onChange={event => onChange(at, { phone: event.target.value })} problem={problem(at, "phone")} />
                             <TextField label={words.contactId} autoComplete="off" maxLength={LIMITS.idNumber} value={contact.idNumber} onChange={event => onChange(at, { idNumber: event.target.value })} problem={problem(at, "idNumber")} />
                           </div>
                           {contact.id === null

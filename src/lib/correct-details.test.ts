@@ -69,6 +69,12 @@ describe("what changed", () => {
     expect(result.ok && result.correction.details).toEqual({ middleNames: null, residence: null });
   });
 
+  it("asks for a date for an age put to 0, and lets a baby on file with only an age be corrected without one", () => {
+    expect(correction(record, { ...draft, day: "", month: "", year: "", age: "0" }, today)).toMatchObject({ ok: false, problems: { age: expect.stringContaining("choose a date of birth") } });
+    const baby = { ...record, dobIsEstimated: true, age: 0 };
+    expect(correction(baby, { ...detailsDraft(baby), residence: "Mlimani village" }, today)).toMatchObject({ ok: true, correction: { details: { residence: "Mlimani village" } }, changed: ["where they live"] });
+  });
+
   it("is a date of birth for an age given, and an age for a date, each sent alone", () => {
     const estimated = { ...record, dobIsEstimated: true, age: 34 };
 

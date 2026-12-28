@@ -14,6 +14,14 @@ export type MpesaPayment = paths["/mpesa/transactions"]["get"]["responses"][200]
 /** The cashier's own open shift and its takings (`GET /cashier-shifts/current`). */
 export type Shift = NonNullable<paths["/cashier-shifts/current"]["get"]["responses"][200]["content"]["application/json"]["shift"]>;
 
+/** Open this long, a shift was most likely left open: longer than a night's work, so nobody is asked in the middle of theirs. */
+export const LONG_SHIFT_HOURS = 16;
+
+/** Whether a shift opened at `openedAt` has been open so long that it was most likely left open. */
+export function openTooLong(openedAt: string, now: Date): boolean {
+  return now.getTime() - Date.parse(openedAt) >= LONG_SHIFT_HOURS * 3_600_000;
+}
+
 /** A visit's charges, and the total of those still standing (`GET /encounters/{id}/charges`). */
 export type Bill = paths["/encounters/{id}/charges"]["get"]["responses"][200]["content"]["application/json"];
 export type Charge = Bill["charges"][number];

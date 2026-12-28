@@ -92,6 +92,15 @@ function typedGuardians(draft: RegistrationDraft): { guardian: GuardianDraft; at
     .filter(({ guardian }) => Object.values(guardian).some(filled));
 }
 
+/** The first year a date of birth may be in. */
+const FIRST_BIRTH_YEAR = 1900;
+
+/** The years a date of birth may be in, this year first. */
+export function birthYears(today: string): string[] {
+  const thisYear = Number(today.slice(0, 4));
+  return Array.from({ length: thisYear - FIRST_BIRTH_YEAR + 1 }, (_, back) => String(thisYear - back));
+}
+
 /**
  * The date of birth typed, as `YYYY-MM-DD` if it is a real day from 1900 to
  * today; else null. The year is four digits, no more: dates are compared as
@@ -102,7 +111,7 @@ export function birthDate(draft: Pick<RegistrationDraft, "day" | "month" | "year
     return null;
   const [day, month, year] = [draft.day, draft.month, draft.year].map(part => Number(part.trim()));
   const at = new Date(Date.UTC(year, month - 1, day));
-  if (year < 1900 || at.getUTCFullYear() !== year || at.getUTCMonth() !== month - 1 || at.getUTCDate() !== day)
+  if (year < FIRST_BIRTH_YEAR || at.getUTCFullYear() !== year || at.getUTCMonth() !== month - 1 || at.getUTCDate() !== day)
     return null;
   const date = `${pad(year, 4)}-${pad(month, 2)}-${pad(day, 2)}`;
   return date <= today ? date : null;
@@ -115,9 +124,11 @@ export function ageYears(text: string): number | null {
 
 /**
  * The date of birth typed, or the age, or what must be put right first: one
- * or the other is needed, never both.
+ * or the other is needed, never both. An age of 0 asks for a date instead:
+ * the API would take a baby of ten months as born today, and doses and usual
+ * ranges go by the age. `babyOnFile` lets it stand, for a record that has it.
  */
-export function dateOrAge(draft: Pick<RegistrationDraft, "day" | "month" | "year" | "age">, today: string): { dateOfBirth: string } | { age: number } | { problem: { field: "dateOfBirth" | "age"; says: string } } {
+export function dateOrAge(draft: Pick<RegistrationDraft, "day" | "month" | "year" | "age">, today: string, babyOnFile = false): { dateOfBirth: string } | { age: number } | { problem: { field: "dateOfBirth" | "age"; says: string } } {
   const typedDate = [draft.day, draft.month, draft.year].some(filled);
   if (typedDate && filled(draft.age))
     return { problem: { field: "dateOfBirth", says: words.notBoth } };
@@ -128,7 +139,9 @@ export function dateOrAge(draft: Pick<RegistrationDraft, "day" | "month" | "year
   if (!filled(draft.age))
     return { problem: { field: "dateOfBirth", says: words.dateOrAge } };
   const age = ageYears(draft.age);
-  return age === null ? { problem: { field: "age", says: words.age } } : { age };
+  if (age === null)
+    return { problem: { field: "age", says: words.age } };
+  return age === 0 && !babyOnFile ? { problem: { field: "age", says: words.baby } } : { age };
 }
 
 /**

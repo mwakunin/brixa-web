@@ -196,7 +196,8 @@ export function correction(record: PatientRecord, draft: DetailsDraft, today: st
     changed.push(words.changes.sex);
   }
 
-  const born = dateOrAge(draft, today);
+  // A baby on file with only an age, brought in unidentified perhaps: something else is still put right without a date.
+  const born = dateOrAge(draft, today, record.dobIsEstimated && record.age === 0);
   if ("problem" in born) {
     problems[born.problem.field] = born.problem.says;
   }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { emptyDraft, emptyGuardian, fieldProblem, namesFromSearch, type RegistrationDraft, registrationBody } from "./registration";
+import { birthYears, emptyDraft, emptyGuardian, fieldProblem, namesFromSearch, type RegistrationDraft, registrationBody } from "./registration";
 
 const today = "2026-11-22";
 
@@ -13,6 +13,15 @@ const adult: RegistrationDraft = {
   phone: "0733 555 010",
   noId: "not_carried",
 };
+
+describe("the years a date of birth may be in", () => {
+  it("run from this year back to 1900", () => {
+    const years = birthYears(today);
+    expect(years.slice(0, 2)).toEqual(["2026", "2025"]);
+    expect(years.at(-1)).toBe("1900");
+    expect(years).toHaveLength(127);
+  });
+});
 
 describe("the body sent to register a patient", () => {
   it("carries what was typed, trimmed, with the reason a document is missing", () => {
@@ -127,6 +136,12 @@ describe("what must be put right before registering", () => {
       ok: false,
       problems: { "guardians.1.name": expect.any(String), "guardians.1.relationship": expect.any(String) },
     });
+  });
+
+  it("is a date of birth for a baby given as 0 years, which would be taken as born today; one unidentified is still registered", () => {
+    expect(registrationBody({ ...adult, age: "0" }, today)).toEqual({ ok: false, problems: { age: "For a baby under 1 year, leave the age empty and choose a date of birth, even a rough one." } });
+    expect(registrationBody({ ...adult, age: "1" }, today)).toMatchObject({ ok: true, body: { estimatedAgeYears: 1 } });
+    expect(registrationBody({ ...emptyDraft, unidentified: true, age: "0" }, today)).toMatchObject({ ok: true, body: { estimatedAgeYears: 0 } });
   });
 
   it("is an unidentified patient's age, the one detail asked for", () => {
