@@ -35,7 +35,7 @@
     "@next/env": "16.5.3",
     "@tailwindcss/postcss": "^4",
     "@tanstack/react-query-devtools": "^5.107.1",
-    "@types/node": "^20",
+    "@types/node": "^26",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
