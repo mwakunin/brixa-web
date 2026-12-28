@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import type { AdminDraft, AdminProblems, AwaitedAdmin, Hospital } from "@/lib/hospitals";
+import type { DraftOn } from "@/lib/kept-drafts";
 
 import { Foot, showFirstProblem, Work } from "@/components/desk-panel";
 import { OutcomeTitle } from "@/components/form-card";
@@ -12,11 +13,13 @@ import { TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { WriteProblem } from "@/components/write-problem";
 import { hospitalsKey, keepHospital } from "@/hooks/use-hospitals";
+import { useKeptDraft } from "@/hooks/use-kept-draft";
 import { sentBody, useOnceDone, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/refusal";
 import { waitingIn } from "@/lib/api/repeat-safe";
 import { ADMIN_NAME_MOST, adminBody, adminProblems, EMAIL_MOST, hospitalRefusal } from "@/lib/hospitals";
+import { dropSentDraft, overRecord } from "@/lib/kept-drafts";
 import { en } from "@/strings/en";
 
 import { Panel, PanelHead } from "./panel";
@@ -28,17 +31,20 @@ const words = en.hospitals.again;
  * (`POST /superadmin/facilities/{id}/admin-invitation`), to the same address
  * or a corrected one, while nobody has joined. Safe to press again after no
  * answer: each invitation withdraws the one before, so the newest link works.
+ * What was typed is kept until it is sent or left with Cancel.
  */
 export function InviteAgain({ hospital, awaited, onClose }: { hospital: Pick<Hospital, "id" | "name">; awaited: AwaitedAdmin; onClose: () => void }) {
   const queryClient = useQueryClient();
   const work = useRef<HTMLDivElement>(null);
   const action = `hospitals:invite:${hospital.id}`;
-  const [typed, setTyped] = useState<AdminDraft>(() => sentBody<AdminDraft>(action) ?? { adminName: awaited.name, adminEmail: awaited.email });
+  const now: AdminDraft = { adminName: awaited.name, adminEmail: awaited.email };
+  const { draft: typed, change, clear } = useKeptDraft<DraftOn<AdminDraft>>(action, () => sentBody<DraftOn<AdminDraft>>(action) ?? { draft: now, base: now });
   const [problems, setProblems] = useState<AdminProblems>({});
 
-  const invite = useRepeatSafe<AdminDraft, AwaitedAdmin>(action, async ({ body }, signal) => {
+  const invite = useRepeatSafe<DraftOn<AdminDraft>, AwaitedAdmin>(action, async ({ key, body }, signal) => {
     try {
-      const awaitedAdmin = await unwrap(api.POST("/superadmin/facilities/{id}/admin-invitation", { params: { path: { id: hospital.id } }, body: adminBody(body), signal }));
+      const awaitedAdmin = await unwrap(api.POST("/superadmin/facilities/{id}/admin-invitation", { params: { path: { id: hospital.id } }, body: adminBody(body.draft), signal }));
+      dropSentDraft(action, key);
       // On the list at once: this form opened again from the old address would withdraw the link just sent.
       await keepHospital(queryClient, hospital.id, { awaitedAdmin });
       return awaitedAdmin;
@@ -52,10 +58,11 @@ export function InviteAgain({ hospital, awaited, onClose }: { hospital: Pick<Hos
   const [sent, setSent] = useState(() => (invite.unseen && state.kind === "done" ? state.result : null));
   useOnceDone(state, setSent);
   const waiting = waitingIn(state);
-  const draft = waiting?.body ?? typed;
+  // Kept from before, it may be older than the invitation: only what was changed in it stands.
+  const draft = waiting?.body.draft ?? overRecord(typed, now);
 
   function edit(patch: Partial<AdminDraft>) {
-    setTyped({ ...draft, ...patch });
+    change(() => ({ draft: { ...draft, ...patch }, base: now }));
     setProblems({});
   }
 
@@ -66,7 +73,12 @@ export function InviteAgain({ hospital, awaited, onClose }: { hospital: Pick<Hos
       showFirstProblem(work.current);
       return;
     }
-    void invite.press(draft);
+    void invite.press({ draft, base: now });
+  }
+
+  function cancel() {
+    clear({ draft: now, base: now });
+    onClose();
   }
 
   if (sent) {
@@ -104,7 +116,7 @@ export function InviteAgain({ hospital, awaited, onClose }: { hospital: Pick<Hos
       <Foot>
         <WriteProblem state={state} say={hospitalRefusal} />
         <div className="flex flex-wrap gap-3">
-          <Button variant="second" disabled={waiting !== null} onClick={onClose}>{words.cancel}</Button>
+          <Button variant="second" disabled={waiting !== null} onClick={cancel}>{words.cancel}</Button>
           <Button className="flex-[1_1_300px]" disabled={state.kind === "sending"} onClick={press}>
             {state.kind === "sending" ? words.sending : state.kind === "no_answer" ? en.errors.tryAgain : words.send}
           </Button>

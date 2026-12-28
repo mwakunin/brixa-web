@@ -11,10 +11,12 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { WriteProblem } from "@/components/write-problem";
 import { labTestsKey } from "@/hooks/use-desk";
+import { useKeptDraft } from "@/hooks/use-kept-draft";
 import { keepTest } from "@/hooks/use-lab-tests";
 import { sentBody, useOnceDone, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { IDEMPOTENCY_HEADER, unwrapReplayed, waitingIn } from "@/lib/api/repeat-safe";
+import { dropSentDraft } from "@/lib/kept-drafts";
 import { criticalWords, labTestsRefusal, MOST, rangeNumbers, rangeWho, testChange, testEditsLeft } from "@/lib/lab-tests";
 import { en } from "@/strings/en";
 
@@ -67,7 +69,8 @@ function TestShown({ test, item, noPrice, said, onChange, onAdd }: { test: LabTe
   const queryClient = useQueryClient();
   const id = useId();
   const head = useRef<HTMLHeadingElement>(null);
-  const [typed, setTyped] = useState<TestEdits>(() => sentBody<Saving>(saveTestAction(test.id))?.edits ?? {});
+  // Kept while a result or another test is open: a private mark chosen and not yet saved must not go without a word.
+  const { draft: typed, change, clear } = useKeptDraft<TestEdits>(saveTestAction(test.id), () => sentBody<Saving>(saveTestAction(test.id))?.edits ?? {});
   const [nothing, setNothing] = useState(false);
   // The last thing done here, said until something is changed.
   const [done, setDone] = useState(said);
@@ -78,20 +81,24 @@ function TestShown({ test, item, noPrice, said, onChange, onAdd }: { test: LabTe
     void queryClient.invalidateQueries({ queryKey: labTestsKey });
     return saved;
   };
-  const save = useRepeatSafe<Saving, LabTest>(saveTestAction(test.id), ({ key, body }, signal) => patch(key, body.testId, body.body, signal));
+  const save = useRepeatSafe<Saving, LabTest>(saveTestAction(test.id), async ({ key, body }, signal) => {
+    const saved = await patch(key, body.testId, body.body, signal);
+    dropSentDraft(saveTestAction(body.testId), key);
+    return saved;
+  });
   const use = useRepeatSafe<UseBody, LabTest>(testUseAction(test.id), ({ key, body }, signal) => patch(key, body.testId, { isActive: body.isActive }, signal));
   const waiting = waitingIn(save.state);
   const using = waitingIn(use.state);
   const held = waiting !== null || using !== null;
   const edits = waiting?.body.edits ?? testEditsLeft(test, typed);
   useOnceDone(save.state, () => {
-    setTyped({});
+    clear({});
     setDone(words.saved(test.name));
   });
   useOnceDone(use.state, now => setDone(now.isActive ? words.usedAgain(test.name) : words.stoppedNow(test.name)));
 
   function edit(fields: TestEdits) {
-    setTyped(testEditsLeft(test, { ...edits, ...fields }));
+    change(() => testEditsLeft(test, { ...edits, ...fields }));
     setNothing(false);
     setDone(null);
   }
@@ -164,6 +171,7 @@ function TestShown({ test, item, noPrice, said, onChange, onAdd }: { test: LabTe
         {!test.isActive && <WriteProblem state={use.state} say={labTestsRefusal} />}
         {done !== null && !held && <Alert variant="done"><AlertDescription>{done}</AlertDescription></Alert>}
         {nothing && <p role="status" className="font-semibold">{en.labTests.nothingChanged}</p>}
+        {saving && !held && Object.keys(edits).length > 0 && <p role="status" className="font-semibold">{words.notSaved(test.name)}</p>}
         {saving
           ? (
               <Button className="w-full" disabled={save.state.kind === "sending" || (waiting === null && using !== null)} onClick={press}>

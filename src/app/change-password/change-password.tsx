@@ -117,6 +117,10 @@ function ChangePasswordForm({ person, next, onSent }: { person: Person; next: st
         onSent(false);
       }
     }
+    else if (failure.kind === "wait" && !answerLost) {
+      // Refused outright, so nothing is in doubt: should the session end now, the page goes to sign in as any other does.
+      onSent(false);
+    }
     if (failure.kind === "current") {
       setCurrent("");
       // Once it can be typed in again.

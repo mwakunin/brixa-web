@@ -10,12 +10,14 @@ import { OutcomeTitle } from "@/components/form-card";
 import { TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { WriteProblem } from "@/components/write-problem";
+import { useKeptDraft } from "@/hooks/use-kept-draft";
 import { sentBody, useOnceDone, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/refusal";
 import { waitingIn } from "@/lib/api/repeat-safe";
 import { EMAIL_MOST, REASON_MOST, resetBody, resetProblems, resetRefusal } from "@/lib/hospitals";
 import { cn } from "@/lib/utils";
+import { dropSentDraft } from "@/lib/kept-drafts";
 import { en } from "@/strings/en";
 
 import { Panel, PanelHead } from "./panel";
@@ -25,21 +27,25 @@ const words = en.hospitals.reset;
 /** Resetting someone's two-step sign-in, as an action. */
 export const RESET_TWO_STEP = "hospitals:reset-two-step";
 
+const NOTHING_TYPED: ResetDraft = { email: "", reason: "" };
+
 /**
  * Someone's two-step sign-in reset (`POST /superadmin/two-factor-resets`),
  * for one who has lost their phone and their backup codes, once support has
  * checked who they are and said how. Pressed again after no answer it resets
  * once more, which changes nothing unless they have set up an app since:
- * they are then asked to do so again.
+ * they are then asked to do so again. What was typed is kept until it is sent
+ * or left with Cancel.
  */
 export function ResetTwoStep({ onClose }: { onClose: () => void }) {
   const work = useRef<HTMLDivElement>(null);
-  const [typed, setTyped] = useState<ResetDraft>(() => sentBody<ResetDraft>(RESET_TWO_STEP) ?? { email: "", reason: "" });
+  const { draft: typed, change, clear } = useKeptDraft<ResetDraft>(RESET_TWO_STEP, () => sentBody<ResetDraft>(RESET_TWO_STEP) ?? NOTHING_TYPED);
   const [problems, setProblems] = useState<ResetProblems>({});
 
-  const reset = useRepeatSafe<ResetDraft, string>(RESET_TWO_STEP, async ({ body }, signal) => {
+  const reset = useRepeatSafe<ResetDraft, string>(RESET_TWO_STEP, async ({ key, body }, signal) => {
     const sent = resetBody(body);
     await unwrap(api.POST("/superadmin/two-factor-resets", { body: sent, signal }));
+    dropSentDraft(RESET_TWO_STEP, key);
     return sent.email;
   });
   const { state } = reset;
@@ -51,7 +57,7 @@ export function ResetTwoStep({ onClose }: { onClose: () => void }) {
   const draft = waiting?.body ?? typed;
 
   function edit(patch: Partial<ResetDraft>) {
-    setTyped({ ...draft, ...patch });
+    change(() => ({ ...draft, ...patch }));
     setProblems({});
   }
 
@@ -63,6 +69,11 @@ export function ResetTwoStep({ onClose }: { onClose: () => void }) {
       return;
     }
     void reset.press(draft);
+  }
+
+  function cancel() {
+    clear(NOTHING_TYPED);
+    onClose();
   }
 
   if (doneFor !== null) {
@@ -101,7 +112,7 @@ export function ResetTwoStep({ onClose }: { onClose: () => void }) {
       <Foot>
         <WriteProblem state={state} say={resetRefusal} />
         <div className="flex flex-wrap gap-3">
-          <Button variant="second" disabled={held} onClick={onClose}>{en.hospitals.again.cancel}</Button>
+          <Button variant="second" disabled={held} onClick={cancel}>{en.hospitals.again.cancel}</Button>
           <Button className="flex-[1_1_300px]" disabled={state.kind === "sending"} onClick={press}>
             {state.kind === "sending" ? words.sending : state.kind === "no_answer" ? en.errors.tryAgain : words.send}
           </Button>

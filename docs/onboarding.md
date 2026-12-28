@@ -170,7 +170,7 @@ The item list gives a test its name and price. **Doctors cannot order it until i
 For each one, press **Set up**, then:
 
 1. Choose **What is taken from the patient**, such as blood or urine.
-2. For a test such as HIV, choose under **Private records**. Only staff given those records will see its orders and results.
+2. For a test such as HIV, choose under **Private records**. Its orders and results are then seen only by the staff given those records, and by everyone who works in the lab.
 3. Say what it measures, and how the result is given: **A number**, **One of a list** (such as Negative or Positive), or **In words**.
 4. For a number, type its unit and its **Usual ranges**. Add a range for each sex or age the lab treats differently. "Under age 12 years" stops on the day the patient turns 12. No two ranges may cover the same patients.
 5. Type the **Critical limits**, if the lab has any. Beyond them, the lab must record who was told before the result goes out.

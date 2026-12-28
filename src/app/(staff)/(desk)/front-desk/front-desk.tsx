@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { useKeptDraft } from "@/hooks/use-kept-draft";
 import { patientKey } from "@/hooks/use-patients";
 import { sentBody } from "@/hooks/use-repeat-safe";
 import { idParam } from "@/lib/navigation";
@@ -16,7 +17,7 @@ import { BookedToday } from "./booked-today";
 import { OpenVisits } from "./open-visits";
 import { type Arrival, PatientPanel } from "./patient-panel";
 import { PatientSearch } from "./patient-search";
-import { type Registering, RegisterPatient, type Then } from "./register-patient";
+import { REGISTER, type Registering, RegisterPatient, type Then } from "./register-patient";
 
 /**
  * The front desk: who to find on the left, the patient in front of you on
@@ -27,8 +28,9 @@ import { type Registering, RegisterPatient, type Then } from "./register-patient
  * The patient chosen is in the address as an id, so a reload or a slow
  * connection's retry comes back to them; registering is `?new`, and the
  * list at closing `?closing`, so the browser's Back leaves them. What was typed, in the search or the form, is
- * never in the address, and is kept while the desk is open: going back to
- * the search and returning finds the form as it was left.
+ * never in the address. The form is kept until the patient is registered:
+ * going back to the search, or to another desk or page, and returning finds
+ * it as it was left. The search is kept while the desk is open.
  */
 export function FrontDesk() {
   const params = useSearchParams();
@@ -41,7 +43,7 @@ export function FrontDesk() {
   // The row chosen when it was marked as the same person as the record that opened instead: for its mark to be undone.
   const [foundAs, setFoundAs] = useState<FoundPatient | null>(null);
   // A registration still waiting for its answer, or refused while the desk was left, shows its form as it was sent.
-  const [draft, setDraft] = useState<RegistrationDraft>(() => sentBody<Registering>("register")?.draft ?? emptyDraft);
+  const { draft, change: changeDraft, clear: clearDraft } = useKeptDraft<RegistrationDraft>(REGISTER, () => sentBody<Registering>(REGISTER)?.draft ?? emptyDraft);
   // A patient just registered, with what the clerk asked to follow.
   const [arrival, setArrival] = useState<(Arrival & { patientId: string }) | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -82,25 +84,25 @@ export function FrontDesk() {
   }
 
   function startRegistering() {
-    // A search that found nobody was most often for the name: the form starts with it.
+    // A search that found nobody was most often for the name: the form starts with it, kept only once something is typed.
     if (draft === emptyDraft)
-      setDraft({ ...emptyDraft, ...namesFromSearch(term) });
+      clearDraft({ ...emptyDraft, ...namesFromSearch(term) });
     window.history.pushState(null, "", "?new");
   }
 
   const registered = useCallback((record: PatientRecord, then: Then) => {
-    setDraft(emptyDraft);
+    clearDraft(emptyDraft);
     setTerm("");
     setChosen(null);
     setArrival({ patientId: record.id, registeredAs: opNumberOf(record) ?? "", then });
     window.history.replaceState(null, "", `?patient=${record.id}`);
-  }, []);
+  }, [clearDraft]);
 
   // Once sent, the visit asked for on registering is not sent again, whatever is shown again.
   const arrivalSent = useCallback(() => setArrival(known => known && { ...known, then: null }), []);
 
   function openFound(patient: FoundPatient) {
-    setDraft(emptyDraft);
+    clearDraft(emptyDraft);
     choose(patient);
   }
 
@@ -111,7 +113,7 @@ export function FrontDesk() {
     return (
       <RegisterPatient
         draft={draft}
-        onDraft={setDraft}
+        onDraft={next => changeDraft(() => next)}
         onBack={() => window.history.replaceState(null, "", window.location.pathname)}
         onRegistered={registered}
         onOpen={openFound}

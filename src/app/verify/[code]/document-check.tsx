@@ -20,7 +20,9 @@ const isUnknownCode = (error: unknown) =>
 /**
  * Asks the API whether a document was issued, and says so in words. A check
  * that did not go through is kept apart from a document that was not found:
- * only the second says anything about the paper.
+ * only the second says anything about the paper. Nor does an earlier answer
+ * stand in for a check that failed or still waits for a connection: the
+ * document may have been withdrawn since.
  */
 export function DocumentCheck({ code }: { code: string }) {
   const check = useQuery({
@@ -36,16 +38,18 @@ export function DocumentCheck({ code }: { code: string }) {
       <h1 className="text-title font-semibold">{en.verify.title}</h1>
       {check.isFetching
         ? <p role="status" className="text-muted-foreground">{en.verify.checking}</p>
-        : check.data
-          ? <Found document={check.data} />
-          : isUnknownCode(check.error)
-            ? (
-                <Alert variant="problem">
-                  <AlertTitle>{en.verify.notFound}</AlertTitle>
-                  <AlertDescription>{en.verify.notFoundHelp}</AlertDescription>
-                </Alert>
-              )
-            : (
+        : check.isPaused
+          ? <p role="status">{en.verify.offline}</p>
+          : check.isSuccess
+            ? <Found document={check.data} />
+            : isUnknownCode(check.error)
+              ? (
+                  <Alert variant="problem">
+                    <AlertTitle>{en.verify.notFound}</AlertTitle>
+                    <AlertDescription>{en.verify.notFoundHelp}</AlertDescription>
+                  </Alert>
+                )
+              : (
                 <>
                   <p role="alert">{`${en.verify.notChecked} ${failureText(check.error)}`}</p>
                   <button type="button" onClick={() => check.refetch()} className={primaryAction}>{en.errors.tryAgain}</button>

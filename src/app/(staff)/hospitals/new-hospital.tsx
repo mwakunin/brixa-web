@@ -12,6 +12,7 @@ import { TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { WriteProblem } from "@/components/write-problem";
 import { hospitalsKey, readHospitals } from "@/hooks/use-hospitals";
+import { useKeptDraft } from "@/hooks/use-kept-draft";
 import { sentBody, useOnceDone, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { apiNow } from "@/lib/api/clock";
@@ -32,6 +33,7 @@ import {
   hospitalRefusal,
   PREFIX_MOST,
 } from "@/lib/hospitals";
+import { dropSentDraft } from "@/lib/kept-drafts";
 import { en } from "@/strings/en";
 
 import { LevelChoice } from "./level-choice";
@@ -65,41 +67,41 @@ async function addHospital(key: string, draft: HospitalDraft, signal: AbortSigna
   }
 }
 
-/** The right side: the form, then what was added and what happens next. */
-export function NewHospital() {
-  const [added, setAdded] = useState<Added | null>(null);
-  if (added)
-    return <HospitalAdded added={added} onAnother={() => setAdded(null)} />;
-  return <HospitalForm onAdded={setAdded} />;
-}
-
 /**
  * Adding a hospital (`POST /superadmin/facilities`): what it is, its first
  * administrator, who is emailed an invitation, and how its patients are
- * numbered. The administrator sets up everything else.
+ * numbered. The administrator sets up everything else. Then what was added,
+ * and what happens next. What was typed is kept while another page is open.
  */
-function HospitalForm({ onAdded }: { onAdded: (added: Added) => void }) {
+export function NewHospital() {
   const queryClient = useQueryClient();
   const work = useRef<HTMLDivElement>(null);
-  const [typed, setTyped] = useState<HospitalDraft>(() => sentBody<HospitalDraft>(ADD_HOSPITAL) ?? BLANK_HOSPITAL);
+  const { draft: typed, change, clear } = useKeptDraft<HospitalDraft>(ADD_HOSPITAL, () => sentBody<HospitalDraft>(ADD_HOSPITAL) ?? BLANK_HOSPITAL);
   const [problems, setProblems] = useState<HospitalProblems>({});
 
   const add = useRepeatSafe<HospitalDraft, Added>(ADD_HOSPITAL, async ({ key, body }, signal) => {
     try {
-      return await addHospital(key, body, signal);
+      const made = await addHospital(key, body, signal);
+      dropSentDraft(ADD_HOSPITAL, key);
+      return made;
     }
     finally {
       void queryClient.invalidateQueries({ queryKey: hospitalsKey });
     }
   });
   const { state } = add;
-  useOnceDone(state, onAdded);
+  // One added while this page was closed is said on opening it again, with whom the invitation went to.
+  const [added, setAdded] = useState(() => (add.unseen && state.kind === "done" ? state.result : null));
+  useOnceDone(state, (made) => {
+    clear(BLANK_HOSPITAL);
+    setAdded(made);
+  });
   const waiting = waitingIn(state);
   const held = waiting !== null;
   const draft = waiting?.body ?? typed;
 
   function edit(patch: Partial<HospitalDraft>) {
-    setTyped({ ...draft, ...patch });
+    change(() => ({ ...draft, ...patch }));
     setProblems({});
   }
 
@@ -116,6 +118,9 @@ function HospitalForm({ onAdded }: { onAdded: (added: Added) => void }) {
     }
     void add.press(draft);
   }
+
+  if (added)
+    return <HospitalAdded added={added} onAnother={() => setAdded(null)} />;
 
   /** What every typed field shares. */
   const field = (name: Exclude<keyof HospitalDraft, "level">) => ({

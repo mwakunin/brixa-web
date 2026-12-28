@@ -972,6 +972,34 @@ const changePasswordFlow: Flow = {
       }
     });
 
+    await step("told only to wait, nothing is in doubt: the session ending then sends them to sign in, not left on the form", async () => {
+      const ending = await browser.newContext({ viewport: { width: 1366, height: 768 }, storageState: await context.storageState() });
+      try {
+        ending.setDefaultTimeout(15_000);
+        const open = await ending.newPage();
+        await open.route(changeCall, route => (route.request().method() === "POST"
+          ? route.fulfill({ status: 429, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" }, json: { message: "Flows: wait a little" } })
+          : route.fallback()));
+        await open.goto(`${APP_URL}/change-password`);
+        await open.getByLabel("The password you use now").fill(second);
+        await open.getByLabel("New password").fill(third);
+        await open.getByLabel("Type it again").fill(third);
+        await open.getByRole("button", { name: "Change my password" }).click();
+        await alert(open, "Flows: wait a little").waitFor();
+        await ending.clearCookies();
+        // The session is looked at again as the window is.
+        await open.waitForTimeout(5_500);
+        await open.evaluate(() => {
+          window.dispatchEvent(new Event("online"));
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await open.waitForURL("**/sign-in**");
+      }
+      finally {
+        await ending.close();
+      }
+    });
+
     await step("changed again through a lost answer, what was sent is held, and the page stays though the session has ended; trying again says it probably changed", async () => {
       await page.locator("header").getByRole("link", { name: "Flows Newcomer: change your password" }).click();
       // Made from outside the browser, so the answer's new session never reaches it, as when the connection drops.
@@ -1390,6 +1418,24 @@ const frontDeskFlow: Flow = {
       await heading(page).filter({ hasText: name }).waitFor();
       expect("the record opened from the search", new URL(page.url()).search, `?patient=${patientId}`);
       expect("the row of the record kept, marked chosen", await match.getAttribute("aria-pressed"), "true");
+    });
+
+    await step("their own password page, opened from their name, leads back to the patient open, and to a registration half typed", async () => {
+      const ownName = page.locator("header").getByRole("link", { name: /: change your password$/ });
+      const back = page.getByRole("link", { name: "Go back without changing it" });
+      await ownName.click();
+      await back.click();
+      await heading(page).filter({ hasText: name }).waitFor();
+      expect("the patient open", new URL(page.url()).search, `?patient=${patientId}`);
+      await page.getByRole("button", { name: "Find the next patient" }).click();
+      await search.fill("Flowsnobody");
+      await page.getByRole("button", { name: "Not here? Register a new patient" }).click();
+      await page.getByLabel("First name").fill("Half");
+      await page.getByLabel("Family name").fill("Typed");
+      await ownName.click();
+      await back.click();
+      await heading(page).filter({ hasText: "New patient" }).waitFor();
+      expect("the names, as typed", [await page.getByLabel("First name").inputValue(), await page.getByLabel("Family name").inputValue()], ["Half", "Typed"]);
     });
 
     await step("the tests and the visits opened are cancelled, so no list keeps a made-up patient", async () => {
@@ -10919,6 +10965,42 @@ const labTestsFlow: Flow = {
       expect("saved as shown", [level.criticalLow, level.ranges[0].high], [6.5, 14.5]);
     });
 
+    await step("a limit saved while another test was open is not taken for the old one: typed back as it was, it is saved", async () => {
+      const calls = (url: URL) => url.pathname.startsWith("/lab-analytes/");
+      let release = () => {};
+      const held = new Promise<void>(resolve => (release = resolve));
+      await page.route(calls, async (route) => {
+        if (route.request().method() !== "PATCH")
+          return route.fallback();
+        const answered = await route.fetch();
+        await held;
+        await route.fulfill({ response: answered });
+      });
+      const editor = region("Flows level");
+      const limit = editor.getByLabel("Critical below");
+      try {
+        await panel.getByRole("button", { name: "Change Flows level" }).click();
+        await limit.fill("6");
+        await editor.getByRole("button", { name: "Save Flows level" }).click();
+        await page.getByRole("button", { name: "Open Full blood count" }).click();
+        await region("Full blood count").waitFor();
+      }
+      finally {
+        release();
+      }
+      await page.waitForResponse(response => calls(new URL(response.url())) && response.request().method() === "PATCH");
+      await page.unroute(calls);
+      await page.waitForTimeout(300);
+      await list("In use").getByRole("button", { name: `Open ${NAME}` }).click();
+      await panel.getByText("Critical below 6 g/dL").waitFor();
+      await panel.getByRole("button", { name: "Change Flows level" }).click();
+      expect("the limit, as saved", await limit.inputValue(), "6");
+      await limit.fill("6.5");
+      await editor.getByRole("button", { name: "Save Flows level" }).click();
+      await panel.getByText("Flows level is saved.").waitFor();
+      expect("the limit, back as it was", (await ours())[0].analytes[1].criticalLow, 6.5);
+    });
+
     await step("a result stopped waits under Results not in use; the one left is not offered to be stopped; the first is used again", async () => {
       await panel.getByRole("button", { name: "Change Flows film" }).click();
       await region("Flows film").getByRole("button", { name: "Stop using Flows film" }).click();
@@ -10947,9 +11029,22 @@ const labTestsFlow: Flow = {
     });
 
     await step("marked private, the list says so; taking the mark off warns first; stopped, doctors cannot order it, and it is used again", async () => {
-      await panel.getByRole("button", { name: "HIV, STIs and TB" }).click();
+      const hiv = panel.getByRole("button", { name: "HIV, STIs and TB" });
+      const notSaved = panel.getByText(`What you chose is not saved yet. Press Save ${NAME}.`);
+      await hiv.click();
+      await notSaved.waitFor();
+      // Kept, and said to be unsaved, though one of its results and then another test are opened first.
+      await panel.getByRole("button", { name: "Change Flows level" }).click();
+      await region("Flows level").getByRole("button", { name: `Back to ${NAME}` }).click();
+      await notSaved.waitFor();
+      await page.getByRole("button", { name: "Open Full blood count" }).click();
+      await region("Full blood count").waitFor();
+      await list("In use").getByRole("button", { name: `Open ${NAME}` }).click();
+      await notSaved.waitFor();
+      expect("the mark, still chosen", await hiv.getAttribute("aria-pressed"), "true");
       await panel.getByRole("button", { name: `Save ${NAME}` }).click();
       await panel.getByText(`${NAME} is saved.`).waitFor();
+      expect("said to be unsaved", await notSaved.count(), 0);
       await list("In use").getByRole("listitem").filter({ hasText: NAME }).getByText("Private: HIV, STIs and TB").waitFor();
       expect("the mark alone, saved", (await ours()).map(one => [one.sensitiveCategory, one.specimenType]), [["hiv", "blood"]]);
       await panel.getByRole("button", { name: "Not private" }).click();
@@ -11172,6 +11267,101 @@ const hospitalsFlow: Flow = {
       await page.getByRole("button", { name: "Close" }).click();
     });
 
+    await step("a correction refused while its form was closed is put right without undoing what someone else corrected meanwhile, and what is typed is kept while another form is open", async () => {
+      const row = list.getByRole("listitem").filter({ hasText: `${NAME} Mission` });
+      const open = row.getByRole("button", { name: `Correct the details of ${NAME} Mission` });
+      const correct = page.getByRole("region", { name: "Correct the hospital's details" });
+      const save = correct.getByRole("button", { name: "Save the correction" });
+      const typed = (label: string) => correct.getByLabel(label, { exact: true });
+      const calls = (url: URL) => /^\/superadmin\/facilities\/[^/]+$/.test(url.pathname);
+      let address = "";
+      let readAgain: Promise<unknown> = Promise.resolve();
+      let release = () => {};
+      const held = new Promise<void>(resolve => (release = resolve));
+      await page.route(calls, async (route) => {
+        if (route.request().method() !== "PATCH")
+          return route.fallback();
+        address = route.request().url();
+        const answered = await route.fetch();
+        await held;
+        await route.fulfill({ response: answered });
+      });
+      try {
+        await open.click();
+        await typed("KMHFR code").fill("DEV-00001");
+        await save.click();
+        await page.getByRole("button", { name: "Reset someone's two-step sign-in" }).click();
+        await correct.waitFor({ state: "detached" });
+        for (let tries = 0; address === "" && tries < 50; tries++)
+          await page.waitForTimeout(100);
+        expect("another of the support staff corrects the county", (await context.request.patch(address, { headers: { origin: APP_URL }, data: { county: "Kiambu" } })).status(), 200);
+        // The refusal, once it comes, has the list read again, with the county in it.
+        readAgain = page.waitForResponse(response => response.request().method() === "GET" && new URL(response.url()).pathname === "/superadmin/facilities");
+      }
+      finally {
+        release();
+      }
+      await readAgain;
+      await page.waitForTimeout(300);
+      await page.unroute(calls);
+      await open.click();
+      expect("the code as typed, over the county as it is now", [await typed("KMHFR code").inputValue(), await typed("County, if known").inputValue()], ["DEV-00001", "Kiambu"]);
+      await typed("KMHFR code").fill(`${CODE}-C`);
+      // Another form opened first: what was typed waits here.
+      await page.getByRole("button", { name: "Reset someone's two-step sign-in" }).click();
+      await correct.waitFor({ state: "detached" });
+      await open.click();
+      expect("the code, as it was left", await typed("KMHFR code").inputValue(), `${CODE}-C`);
+      const sent = page.waitForRequest(request => request.method() === "PATCH" && calls(new URL(request.url())));
+      await save.click();
+      expect("the code alone, sent", (await sent).postDataJSON(), { kmhfrCode: `${CODE}-C` });
+      await page.getByRole("heading", { name: "The hospital's details are corrected" }).waitFor();
+      await page.getByRole("button", { name: "Close" }).click();
+      // Left with Cancel, it is not kept.
+      await open.click();
+      await typed("KMHFR code").fill("LEFT");
+      await correct.getByRole("button", { name: "Cancel" }).click();
+      await open.click();
+      expect("the code, as it is", await typed("KMHFR code").inputValue(), `${CODE}-C`);
+      await correct.getByRole("button", { name: "Cancel" }).click();
+    });
+
+    await step("a hospital half typed is kept while another page is open, and one added meanwhile is said on coming back", async () => {
+      const ownName = page.locator("header").getByRole("link", { name: /: change your password$/ });
+      const back = page.getByRole("link", { name: "Go back without changing it" });
+      await field("Hospital's name").fill(`${NAME} Two`);
+      await field("KMHFR code").fill(`${CODE}-2`);
+      await ownName.click();
+      await back.click();
+      expect("the name and code, as typed", [await field("Hospital's name").inputValue(), await field("KMHFR code").inputValue()], [`${NAME} Two`, `${CODE}-2`]);
+      // Answered in the API's place, so no second hospital is made.
+      const calls = (url: URL) => url.pathname === "/superadmin/facilities";
+      let release = () => {};
+      const held = new Promise<void>(resolve => (release = resolve));
+      await page.route(calls, async (route) => {
+        if (route.request().method() !== "POST")
+          return route.fallback();
+        await held;
+        await route.fulfill({ status: 201, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" }, json: { id: "00000000-0000-4000-8000-000000000000", name: `${NAME} Two` } });
+      });
+      try {
+        await add.click();
+        await ownName.click();
+        await back.waitFor();
+      }
+      finally {
+        release();
+      }
+      await page.waitForResponse(response => calls(new URL(response.url())) && response.request().method() === "POST");
+      await page.waitForTimeout(300);
+      await page.unroute(calls);
+      await back.click();
+      await page.getByRole("heading", { name: `${NAME} Two is on Brixa` }).waitFor();
+      await page.getByText(`An invitation is on its way to Flows Administrator at ${EMAIL}.`).waitFor();
+      await page.getByRole("button", { name: "Add another hospital" }).click();
+      expect("the name, empty again", await field("Hospital's name").inputValue(), "");
+    });
+
     await step("someone who lost their phone and backup codes: how they were checked is asked for, an email nobody has is said, and once reset they are told by email and set up two-step sign-in again", async () => {
       const who = await newcomer("lost-phone");
       const resetSince = Date.now();
@@ -11256,6 +11446,9 @@ const mpesaFlow: Flow = {
     let tries = 0;
     const puts: { key: string | undefined; body: unknown }[] = [];
     let asked = 0;
+    /** The next save is done and its answer lost; sent again, it is answered as it was the first time. */
+    let loseNext = false;
+    const answeredFirst = new Map<string | undefined, unknown>();
     const tried = (error: string | null) => {
       const at = new Date(Date.now() + ++tries).toISOString();
       settings = { ...settings, lastRegistrationError: error, lastRegistrationAt: at, urlsRegisteredAt: error === null ? at : null };
@@ -11267,8 +11460,16 @@ const mpesaFlow: Flow = {
       const answer = () => route.fulfill({ status: 200, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" }, json: { settings } });
       if (call.method() === "PUT") {
         const body = call.postDataJSON() as { shortcode: string };
-        puts.push({ key: call.headers()["idempotency-key"], body });
+        const key = call.headers()["idempotency-key"];
+        puts.push({ key, body });
+        if (answeredFirst.has(key))
+          return route.fulfill({ status: 200, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true", "access-control-expose-headers": "Idempotent-Replayed", "idempotent-replayed": "true" }, json: { settings: answeredFirst.get(key) } });
         settings = { lastRegistrationError: null, lastRegistrationAt: null, callbackTokenRotatedAt: null, previousToken: null, ...settings, shortcode: body.shortcode, urlsRegisteredAt: null, callbackUrls: { confirmation: `${url}confirmation`, validation: `${url}validation`, stk: `${url}stk` } };
+        if (loseNext) {
+          loseNext = false;
+          answeredFirst.set(key, settings);
+          return route.abort("connectionreset");
+        }
         return puts.length === 1 ? route.abort("connectionreset") : answer();
       }
       if (call.method() === "POST")
@@ -11341,12 +11542,93 @@ const mpesaFlow: Flow = {
         expect(`${secret}, on the page`, shown.includes(secret), false);
     });
 
+    await step("changed through a lost answer, and accepted before it is tried again: it says connected at once, not the older answer's waiting", async () => {
+      await panel.getByRole("button", { name: "Change the paybill or its keys" }).click();
+      await typeAll();
+      loseNext = true;
+      await panel.getByRole("button", { name: "Connect M-Pesa" }).click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      tried(null);
+      await panel.getByRole("button", { name: "Try again" }).click();
+      // Sooner than the paybill is next looked at (5 s), which would put an older answer right by itself.
+      await panel.getByRole("status").filter({ hasText: "M-Pesa is connected. Safaricom accepted paybill 600100" }).waitFor({ timeout: 3_000 });
+      expect("waiting", await panel.getByText("Waiting for Safaricom to accept the paybill").count(), 0);
+    });
+
     await context.close();
     await admin.dispose();
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, changePasswordFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, staffFlow, setupFlow, mpesaFlow, labTestsFlow, pricesFlow, reportsFlow, samePersonFlow, leftFlow, leftShiftFlow, hospitalsFlow];
+const verifyFlow: Flow = {
+  name: "verify",
+  about: "the page a document's QR code opens, the flow answering in the API's place: offline it says it waits, then checks by itself; an earlier answer is never shown for a check that failed; an unknown code is said to be not found",
+  async run(browser, step) {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    context.setDefaultTimeout(15_000);
+    const page = await context.newPage();
+    const cors = { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" };
+    let answers: "genuine" | "nothing" | "unknown" = "nothing";
+    let checks = 0;
+    await page.route(url => url.origin === new URL(API_URL).origin && url.pathname.startsWith("/verify/"), async (route) => {
+      checks++;
+      if (answers === "nothing")
+        return route.abort("connectionreset");
+      if (answers === "unknown")
+        return route.fulfill({ status: 404, headers: cors, json: { message: "Not found" } });
+      return route.fulfill({ status: 200, headers: cors, json: { status: "valid", title: "Receipt", number: "FLOWS-1", issuedAt: "2026-12-01T09:00:00.000Z", issuer: { name: "Sample Hospital", kmhfrCode: "DEV-00001" } } });
+    });
+    const genuine = page.getByText("Genuine", { exact: true });
+    const offline = page.getByText("No connection, so this document has not been checked yet.");
+    /** Opens another code's page without loading the app again, so what it read before is still in memory. */
+    const go = (code: string) => page.evaluate(path => (window as unknown as { next: { router: { push: (path: string) => void } } }).next.router.push(path), `/verify/${code}`);
+
+    await step("the connection gone, it says the document is not checked yet, and checks it by itself once back", async () => {
+      await page.clock.install();
+      await page.goto(`${APP_URL}/verify/FLOWS-AAAA`);
+      await page.waitForFunction(() => "next" in window);
+      for (let tries = 0; checks === 0 && tries < 100; tries++)
+        await new Promise(resolve => setTimeout(resolve, 100));
+      await context.setOffline(true);
+      await page.clock.runFor(2_000);
+      await offline.waitFor();
+      expect("said to be our fault", await page.getByRole("alert").filter({ hasText: "This document has not been checked." }).count(), 0);
+      answers = "genuine";
+      await context.setOffline(false);
+      await page.clock.runFor(2_000);
+      await genuine.waitFor();
+      expect("said to be offline", await offline.count(), 0);
+    });
+
+    await step("a code nobody issued is said to be not found", async () => {
+      answers = "unknown";
+      await go("FLOWS-BBBB");
+      await page.clock.runFor(1_000);
+      await alert(page, "Not found").waitFor();
+    });
+
+    await step("opened again and the check failing, it says so and offers to try again, never the earlier answer", async () => {
+      answers = "nothing";
+      await page.clock.runFor(16_000);
+      await go("FLOWS-AAAA");
+      await page.getByRole("heading", { name: "Document check" }).waitFor();
+      for (let tries = 0; tries < 6; tries++) {
+        await page.clock.runFor(1_000);
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      await page.getByRole("alert").filter({ hasText: "This document has not been checked." }).waitFor();
+      expect("the earlier answer", await genuine.count(), 0);
+      answers = "genuine";
+      await page.getByRole("button", { name: "Try again" }).click();
+      await page.clock.runFor(1_000);
+      await genuine.waitFor();
+    });
+
+    await context.close();
+  },
+};
+
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, changePasswordFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, staffFlow, setupFlow, mpesaFlow, labTestsFlow, pricesFlow, reportsFlow, samePersonFlow, leftFlow, leftShiftFlow, hospitalsFlow, verifyFlow];
 
 // ---------------------------------------------------------------------------
 // The run

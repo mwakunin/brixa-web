@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import type { CorrectionBody, DetailsDraft, DetailsProblems, Hospital } from "@/lib/hospitals";
+import type { DraftOn } from "@/lib/kept-drafts";
 
 import { Foot, showFirstProblem, Work } from "@/components/desk-panel";
 import { OutcomeTitle } from "@/components/form-card";
@@ -12,11 +13,13 @@ import { TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
 import { WriteProblem } from "@/components/write-problem";
 import { hospitalsKey, keepHospital } from "@/hooks/use-hospitals";
+import { useKeptDraft } from "@/hooks/use-kept-draft";
 import { sentBody, useOnceDone, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/refusal";
 import { waitingIn } from "@/lib/api/repeat-safe";
 import { CODE_MOST, correctionBody, COUNTY_MOST, detailsOf, detailsProblems, HOSPITAL_NAME_MOST, hospitalRefusal } from "@/lib/hospitals";
+import { dropSentDraft, overRecord } from "@/lib/kept-drafts";
 import { en } from "@/strings/en";
 
 import { LevelChoice } from "./level-choice";
@@ -25,25 +28,28 @@ import { Panel, PanelHead } from "./panel";
 const words = en.hospitals.correct;
 const form = en.hospitals.form;
 
-interface Correcting { draft: DetailsDraft; body: CorrectionBody }
+interface Correcting { typed: DraftOn<DetailsDraft>; body: CorrectionBody }
 type Corrected = Pick<Hospital, "name" | "kmhfrCode" | "kephLevel" | "county">;
 
 /**
  * A hospital's name, KMHFR code, level and county put right
  * (`PATCH /superadmin/facilities/{id}`), sending only what was changed. Safe
- * to press again after no answer: it asks for the same values.
+ * to press again after no answer: it asks for the same values. What was typed
+ * is kept until it is saved or left with Cancel.
  */
 export function CorrectDetails({ hospital, onClose }: { hospital: Hospital; onClose: () => void }) {
   const queryClient = useQueryClient();
   const work = useRef<HTMLDivElement>(null);
   const action = `hospitals:correct:${hospital.id}`;
-  const [typed, setTyped] = useState<DetailsDraft>(() => sentBody<Correcting>(action)?.draft ?? detailsOf(hospital));
+  const now = detailsOf(hospital);
+  const { draft: typed, change, clear } = useKeptDraft<DraftOn<DetailsDraft>>(action, () => sentBody<Correcting>(action)?.typed ?? { draft: now, base: now });
   const [problems, setProblems] = useState<DetailsProblems>({});
   const [nothing, setNothing] = useState(false);
 
-  const correct = useRepeatSafe<Correcting, Corrected>(action, async ({ body }, signal) => {
+  const correct = useRepeatSafe<Correcting, Corrected>(action, async ({ key, body }, signal) => {
     try {
       const corrected = await unwrap(api.PATCH("/superadmin/facilities/{id}", { params: { path: { id: hospital.id } }, body: body.body, signal }));
+      dropSentDraft(action, key);
       await keepHospital(queryClient, hospital.id, corrected);
       return corrected;
     }
@@ -57,10 +63,11 @@ export function CorrectDetails({ hospital, onClose }: { hospital: Hospital; onCl
   useOnceDone(state, setCorrected);
   const waiting = waitingIn(state);
   const held = waiting !== null;
-  const draft = waiting?.body.draft ?? typed;
+  // Kept from before, it may be older than the hospital: only what was changed in it stands.
+  const draft = waiting?.body.typed.draft ?? overRecord(typed, now);
 
   function edit(patch: Partial<DetailsDraft>) {
-    setTyped({ ...draft, ...patch });
+    change(() => ({ draft: { ...draft, ...patch }, base: now }));
     setProblems({});
     setNothing(false);
   }
@@ -81,7 +88,7 @@ export function CorrectDetails({ hospital, onClose }: { hospital: Hospital; onCl
       setNothing(true);
       return;
     }
-    void correct.press({ draft, body });
+    void correct.press({ typed: { draft, base: now }, body });
   }
 
   if (corrected) {
@@ -96,6 +103,11 @@ export function CorrectDetails({ hospital, onClose }: { hospital: Hospital; onCl
         </Work>
       </Panel>
     );
+  }
+
+  function cancel() {
+    clear({ draft: now, base: now });
+    onClose();
   }
 
   const field = (name: Exclude<keyof DetailsDraft, "level">) => ({
@@ -122,7 +134,7 @@ export function CorrectDetails({ hospital, onClose }: { hospital: Hospital; onCl
         <WriteProblem state={state} say={hospitalRefusal} />
         {nothing && <p role="status" className="font-semibold">{words.nothing}</p>}
         <div className="flex flex-wrap gap-3">
-          <Button variant="second" disabled={held} onClick={onClose}>{en.hospitals.again.cancel}</Button>
+          <Button variant="second" disabled={held} onClick={cancel}>{en.hospitals.again.cancel}</Button>
           <Button className="flex-[1_1_300px]" disabled={state.kind === "sending"} onClick={press}>
             {state.kind === "sending" ? words.saving : state.kind === "no_answer" ? en.errors.tryAgain : words.save}
           </Button>

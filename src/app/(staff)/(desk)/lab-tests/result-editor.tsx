@@ -15,6 +15,7 @@ import { keepTest } from "@/hooks/use-lab-tests";
 import { sentBody, useOnceDone, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { ANSWER_WAIT_MS, IDEMPOTENCY_HEADER, unwrapReplayed, waitingIn } from "@/lib/api/repeat-safe";
+import { dropSentDraft } from "@/lib/kept-drafts";
 import { ALONE, emptyResult, labTestsRefusal, newResultChecked, problemsLeft, resultChange, resultTyped } from "@/lib/lab-tests";
 import { en } from "@/strings/en";
 
@@ -49,9 +50,15 @@ export function ResultEditor({ test, result, onLeave }: { test: LabTest; result:
   const save = useRepeatSafe<Sending, LabTest>(action, async ({ key, body }) => {
     const headers = (part: string) => ({ [IDEMPOTENCY_HEADER]: `${key}.${part}` });
     const signal = () => AbortSignal.timeout(ANSWER_WAIT_MS);
+    // Saved, though this may be closed by now: kept, the form would open again over the result as it was before, and a
+    // limit typed back to that would be taken for unchanged and never sent.
+    const saved = (now: LabTest) => {
+      dropSentDraft(action, key);
+      return now;
+    };
     try {
       if ("add" in body)
-        return await keepTest(queryClient, key, await unwrapReplayed(api.POST("/lab-tests/{id}/analytes", { params: { path: { id: body.testId } }, body: body.add, headers: headers("add"), signal: signal() })));
+        return saved(await keepTest(queryClient, key, await unwrapReplayed(api.POST("/lab-tests/{id}/analytes", { params: { path: { id: body.testId } }, body: body.add, headers: headers("add"), signal: signal() }))));
       const path = { id: body.resultId };
       let now = test;
       // The ranges first: refused, nothing is saved; and a name saved with old ranges would look finished.
@@ -59,7 +66,7 @@ export function ResultEditor({ test, result, onLeave }: { test: LabTest; result:
         now = await keepTest(queryClient, key, await unwrapReplayed(api.PUT("/lab-analytes/{id}/ranges", { params: { path }, body: { ranges: body.change.ranges }, headers: headers("ranges"), signal: signal() })));
       if (body.change.body)
         now = await keepTest(queryClient, key, await unwrapReplayed(api.PATCH("/lab-analytes/{id}", { params: { path }, body: body.change.body, headers: headers("result"), signal: signal() })));
-      return now;
+      return saved(now);
     }
     finally {
       void queryClient.invalidateQueries({ queryKey: labTestsKey });

@@ -12,6 +12,7 @@ import { api } from "@/lib/api/client";
 import { ApiError, failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, putAnswer, type WriteState } from "@/lib/api/repeat-safe";
 import { businessDate } from "@/lib/dates";
+import { dropSentDraft } from "@/lib/kept-drafts";
 import { type FoundPatient, fullName, type PatientRecord } from "@/lib/patients";
 import {
   birthYears,
@@ -31,6 +32,9 @@ import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
 import { FoundLine } from "./found-line";
+
+/** Registering a patient, as an action, and the form kept unsent. */
+export const REGISTER = "register";
 
 /** What follows registering: the visit started, an emergency, or nothing yet. */
 export type Then = "opd" | "emergency" | null;
@@ -140,8 +144,9 @@ export function RegisterPatient({ draft, onDraft, onBack, onRegistered, onOpen }
       body.current?.querySelector("[data-problem]")?.scrollIntoView({ block: "center" });
   }, [checked]);
 
-  const register = useRepeatSafe<Registering, Registered>("register", async ({ key, body }, signal) => {
+  const register = useRepeatSafe<Registering, Registered>(REGISTER, async ({ key, body }, signal) => {
     const record = await unwrap(api.POST("/patients", { body: body.request, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
+    dropSentDraft(REGISTER, key);
     // The answer is the whole record, shown at once as the patient's panel opens; that opening then reads it
     // again, as every opening of a record is read and recorded, with their visits.
     await putAnswer<PatientRecord>(queryClient, key, patientKey(record.id), record);

@@ -12,13 +12,12 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { WriteProblem } from "@/components/write-problem";
 import { sentBody, useOnceDone, useRepeatSafe } from "@/hooks/use-repeat-safe";
-import { mpesaKey } from "@/hooks/use-setup";
+import { keepMpesa } from "@/hooks/use-setup";
 import { api } from "@/lib/api/client";
 import { apiNow } from "@/lib/api/clock";
-import { unwrap } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER, putAnswer, waitingIn } from "@/lib/api/repeat-safe";
+import { IDEMPOTENCY_HEADER, unwrapReplayed, waitingIn } from "@/lib/api/repeat-safe";
 import { businessDate, printedDate, printedSince } from "@/lib/dates";
-import { BLANK_MPESA, keysRefused, mpesaBody, mpesaProblems, SECRET_MOST, settingsKept, standingOf } from "@/lib/mpesa-setup";
+import { BLANK_MPESA, keysRefused, mpesaBody, mpesaProblems, SECRET_MOST, standingOf } from "@/lib/mpesa-setup";
 import { en } from "@/strings/en";
 
 const words = en.setup.mpesa;
@@ -70,8 +69,7 @@ function Standing({ settings, asked, onAsked, onChange }: { settings: MpesaSetti
   const queryClient = useQueryClient();
   const standing = standingOf(settings, asked);
   const ask = useRepeatSafe<Asked, Asked>(ASK_AGAIN, async ({ key, body }, signal) => {
-    const answer = await unwrap(api.POST("/mpesa/settings/registration", { headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
-    await putAnswer<MpesaSettings | null>(queryClient, key, mpesaKey, settingsKept(answer.settings));
+    await keepMpesa(queryClient, key, await unwrapReplayed(api.POST("/mpesa/settings/registration", { headers: { [IDEMPOTENCY_HEADER]: key }, signal })), signal);
     return body;
   });
   const { state } = ask;
@@ -129,12 +127,8 @@ function MpesaForm({ settings, onSaved, onCancel }: { settings: MpesaSettings | 
   const [typed, setTyped] = useState<MpesaDraft>(() => sentBody<MpesaDraft>(SAVE_MPESA) ?? { ...BLANK_MPESA, shortcode: settings?.shortcode ?? "" });
   const [problems, setProblems] = useState<MpesaProblems>({});
 
-  const save = useRepeatSafe<MpesaDraft, MpesaSettings>(SAVE_MPESA, async ({ key, body }, signal) => {
-    const answer = await unwrap(api.PUT("/mpesa/settings", { body: mpesaBody(body), headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
-    const kept = settingsKept(answer.settings);
-    await putAnswer<MpesaSettings | null>(queryClient, key, mpesaKey, kept);
-    return kept;
-  });
+  const save = useRepeatSafe<MpesaDraft, MpesaSettings>(SAVE_MPESA, async ({ key, body }, signal) =>
+    keepMpesa(queryClient, key, await unwrapReplayed(api.PUT("/mpesa/settings", { body: mpesaBody(body), headers: { [IDEMPOTENCY_HEADER]: key }, signal })), signal));
   const { state } = save;
   useOnceDone(state, saved => onSaved(saved.lastRegistrationAt));
   const waiting = waitingIn(state);
