@@ -35,7 +35,7 @@ interface Adding { draft: NewMedicineDraft; row: NewMedicineRow }
  */
 export function NewMedicineForm({ draft, items, held: pricesHeld, setDraft, onAdded, onLeave }: {
   draft: NewMedicineDraft;
-  /** The price list, once read: to say a code is taken. */
+  /** The price list, once read: to say a code is taken. Until then nothing is added: the API would keep the name on the list, not the one typed. */
   items: PricedItem[] | null;
   /** While the new prices wait for their answer: shown, not changed. */
   held: boolean;
@@ -82,7 +82,9 @@ export function NewMedicineForm({ draft, items, held: pricesHeld, setDraft, onAd
       void add.press(waiting.body);
       return;
     }
-    const checked = newMedicineChecked(draft, items ?? []);
+    if (items === null)
+      return;
+    const checked = newMedicineChecked(draft, items);
     if ("problems" in checked) {
       setProblems(checked.problems);
       return;
@@ -142,7 +144,7 @@ export function NewMedicineForm({ draft, items, held: pricesHeld, setDraft, onAd
       </div>
       <WriteProblem state={state} say={medicineRefusal} />
       <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-        <Button variant="quiet" disabled={state.kind === "sending" || pricesHeld} onClick={press}>
+        <Button variant="quiet" disabled={state.kind === "sending" || pricesHeld || (waiting === null && items === null)} onClick={press}>
           {state.kind === "sending" ? words.adding : state.kind === "no_answer" ? words.tryAgain : words.add}
         </Button>
         {!held && <Button variant="link" onClick={onLeave}>{en.prices.newItem.leave}</Button>}

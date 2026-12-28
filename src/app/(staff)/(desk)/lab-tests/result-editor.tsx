@@ -34,7 +34,8 @@ interface UseBody { resultId: string; isActive: boolean }
 
 /**
  * One of a test's results, changed, stopped or used again; or one more,
- * added last. What was typed is kept until it is saved or left with Back.
+ * added last. What was typed is kept until it is saved or left with Back,
+ * also while the result is stopped and used again.
  */
 export function ResultEditor({ test, result, onLeave }: { test: LabTest; result: Result | null; /** Back to the test, with what was done to say there, if anything was. */ onLeave: (said: string | null) => void }) {
   const queryClient = useQueryClient();
@@ -58,14 +59,14 @@ export function ResultEditor({ test, result, onLeave }: { test: LabTest; result:
     };
     try {
       if ("add" in body)
-        return saved(await keepTest(queryClient, key, await unwrapReplayed(api.POST("/lab-tests/{id}/analytes", { params: { path: { id: body.testId } }, body: body.add, headers: headers("add"), signal: signal() }))));
+        return saved(await keepTest(queryClient, key, await unwrapReplayed(api.POST("/lab-tests/{id}/analytes", { params: { path: { id: body.testId } }, body: body.add, headers: headers("add"), signal: signal() })), signal()));
       const path = { id: body.resultId };
       let now = test;
       // The ranges first: refused, nothing is saved; and a name saved with old ranges would look finished.
       if (body.change.ranges)
-        now = await keepTest(queryClient, key, await unwrapReplayed(api.PUT("/lab-analytes/{id}/ranges", { params: { path }, body: { ranges: body.change.ranges }, headers: headers("ranges"), signal: signal() })));
+        now = await keepTest(queryClient, key, await unwrapReplayed(api.PUT("/lab-analytes/{id}/ranges", { params: { path }, body: { ranges: body.change.ranges }, headers: headers("ranges"), signal: signal() })), signal());
       if (body.change.body)
-        now = await keepTest(queryClient, key, await unwrapReplayed(api.PATCH("/lab-analytes/{id}", { params: { path }, body: body.change.body, headers: headers("result"), signal: signal() })));
+        now = await keepTest(queryClient, key, await unwrapReplayed(api.PATCH("/lab-analytes/{id}", { params: { path }, body: body.change.body, headers: headers("result"), signal: signal() })), signal());
       return saved(now);
     }
     finally {
@@ -73,7 +74,7 @@ export function ResultEditor({ test, result, onLeave }: { test: LabTest; result:
     }
   });
   const use = useRepeatSafe<UseBody, LabTest>(stopResultAction(result?.id ?? "none"), async ({ key, body }, signal) => {
-    const kept = await keepTest(queryClient, key, await unwrapReplayed(api.PATCH("/lab-analytes/{id}", { params: { path: { id: body.resultId } }, body: { isActive: body.isActive }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
+    const kept = await keepTest(queryClient, key, await unwrapReplayed(api.PATCH("/lab-analytes/{id}", { params: { path: { id: body.resultId } }, body: { isActive: body.isActive }, headers: { [IDEMPOTENCY_HEADER]: key }, signal })), signal);
     void queryClient.invalidateQueries({ queryKey: labTestsKey });
     return kept;
   });
@@ -92,7 +93,7 @@ export function ResultEditor({ test, result, onLeave }: { test: LabTest; result:
     onLeave(said);
   }
   useOnceDone(save.state, () => leave(en.labTests.test.saved(draft.name.trim())));
-  useOnceDone(use.state, now => leave(now.analytes.find(one => one.id === result?.id)?.isActive ? en.labTests.test.usedAgain(name) : en.labTests.test.resultStopped(name)));
+  useOnceDone(use.state, now => onLeave(now.analytes.find(one => one.id === result?.id)?.isActive ? en.labTests.test.usedAgain(name) : en.labTests.test.resultStopped(name)));
 
   function press() {
     setNothing(false);
@@ -132,7 +133,8 @@ export function ResultEditor({ test, result, onLeave }: { test: LabTest; result:
   return (
     <section aria-label={name} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card">
       <div className="flex flex-none flex-col items-start border-b border-secondary px-6 py-2">
-        {!held && <Button variant="link" onClick={() => leave(null)}>{words.back(test.name)}</Button>}
+        {/* Not in use, what was typed is not on the screen: Back does not drop it unseen. */}
+        {!held && <Button variant="link" onClick={() => (retired ? onLeave(null) : leave(null))}>{words.back(test.name)}</Button>}
         <h1 ref={head} tabIndex={-1} className="pb-1.5 text-name font-bold">{name}</h1>
       </div>
       <Work workRef={work}>

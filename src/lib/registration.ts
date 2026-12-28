@@ -124,9 +124,11 @@ export function ageYears(text: string): number | null {
 
 /**
  * The date of birth typed, or the age, or what must be put right first: one
- * or the other is needed, never both.
+ * or the other is needed, never both. An age of 0 asks for a date instead:
+ * the API would take a baby of ten months as born today, and doses and usual
+ * ranges go by the age. `babyOnFile` lets it stand, for a record that has it.
  */
-export function dateOrAge(draft: Pick<RegistrationDraft, "day" | "month" | "year" | "age">, today: string): { dateOfBirth: string } | { age: number } | { problem: { field: "dateOfBirth" | "age"; says: string } } {
+export function dateOrAge(draft: Pick<RegistrationDraft, "day" | "month" | "year" | "age">, today: string, babyOnFile = false): { dateOfBirth: string } | { age: number } | { problem: { field: "dateOfBirth" | "age"; says: string } } {
   const typedDate = [draft.day, draft.month, draft.year].some(filled);
   if (typedDate && filled(draft.age))
     return { problem: { field: "dateOfBirth", says: words.notBoth } };
@@ -137,7 +139,9 @@ export function dateOrAge(draft: Pick<RegistrationDraft, "day" | "month" | "year
   if (!filled(draft.age))
     return { problem: { field: "dateOfBirth", says: words.dateOrAge } };
   const age = ageYears(draft.age);
-  return age === null ? { problem: { field: "age", says: words.age } } : { age };
+  if (age === null)
+    return { problem: { field: "age", says: words.age } };
+  return age === 0 && !babyOnFile ? { problem: { field: "age", says: words.baby } } : { age };
 }
 
 /**

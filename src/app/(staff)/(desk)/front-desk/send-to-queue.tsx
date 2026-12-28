@@ -85,11 +85,14 @@ export function SendToQueue({ patientId, name, visit, readFailure, onReadAgain, 
     if (state.kind === "done")
       onDone(state.result);
   }, [state, onDone]);
-  // The button that pressed may be gone once an answer comes: the main one takes the keyboard's place.
+  // Nowhere to send them from: no visit is open, or they joined a queue meanwhile.
+  const nowhere = !shown || shown.queue !== null;
+  // The button that pressed may be gone once an answer comes, or once the visit read again after a refusal says they are
+  // in a queue: the main one takes the keyboard's place.
   useEffect(() => {
     if (state.kind === "no_answer" || state.kind === "refused")
       main.current?.focus();
-  }, [state.kind]);
+  }, [state.kind, nowhere]);
 
   // Refused, as when another desk queued them first: the visit is read again, to say where they are.
   useEffect(() => {
@@ -104,8 +107,7 @@ export function SendToQueue({ patientId, name, visit, readFailure, onReadAgain, 
     </Alert>
   );
 
-  // Nowhere to send them from: no visit is open, or they joined a queue meanwhile.
-  if (!shown || shown.queue) {
+  if (nowhere) {
     return (
       <>
         <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">

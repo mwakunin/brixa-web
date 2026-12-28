@@ -138,6 +138,12 @@ describe("what must be put right before registering", () => {
     });
   });
 
+  it("is a date of birth for a baby given as 0 years, which would be taken as born today; one unidentified is still registered", () => {
+    expect(registrationBody({ ...adult, age: "0" }, today)).toEqual({ ok: false, problems: { age: "For a baby under 1 year, leave the age empty and choose a date of birth, even a rough one." } });
+    expect(registrationBody({ ...adult, age: "1" }, today)).toMatchObject({ ok: true, body: { estimatedAgeYears: 1 } });
+    expect(registrationBody({ ...emptyDraft, unidentified: true, age: "0" }, today)).toMatchObject({ ok: true, body: { estimatedAgeYears: 0 } });
+  });
+
   it("is an unidentified patient's age, the one detail asked for", () => {
     expect(registrationBody({ ...emptyDraft, unidentified: true }, today)).toEqual({ ok: false, problems: { age: expect.any(String) } });
   });

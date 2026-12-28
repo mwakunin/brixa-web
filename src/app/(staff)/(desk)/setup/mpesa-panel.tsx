@@ -15,8 +15,10 @@ import { sentBody, useOnceDone, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { keepMpesa } from "@/hooks/use-setup";
 import { api } from "@/lib/api/client";
 import { apiNow } from "@/lib/api/clock";
-import { IDEMPOTENCY_HEADER, unwrapReplayed, waitingIn } from "@/lib/api/repeat-safe";
+import { unwrap } from "@/lib/api/refusal";
+import { IDEMPOTENCY_HEADER, madeHere, waitingIn } from "@/lib/api/repeat-safe";
 import { businessDate, printedDate, printedSince } from "@/lib/dates";
+import { keepDraft, keptDraft } from "@/lib/kept-drafts";
 import { BLANK_MPESA, keysRefused, mpesaBody, mpesaProblems, SECRET_MOST, standingOf } from "@/lib/mpesa-setup";
 import { en } from "@/strings/en";
 
@@ -29,6 +31,13 @@ const ASK_AGAIN = "setup:mpesa:ask";
 /** The last try there had been when Safaricom was last asked from here. */
 interface Asked { lastTry: string | null }
 
+/** Kept while something else is open on Setup: the old refusal is not shown again as the new answer. By the send itself, as the panel may be closed by then. */
+const ASKED = "setup:mpesa:asked";
+function keepAsked(key: string, asked: Asked) {
+  if (madeHere(key))
+    keepDraft(ASKED, asked);
+}
+
 /**
  * M-Pesa: the hospital's paybill connected, by its number and the three
  * secrets Safaricom gives with it (`PUT /mpesa/settings`), and whether
@@ -38,7 +47,7 @@ interface Asked { lastTry: string | null }
 export function MpesaPanel({ settings }: { settings: MpesaSettings | null }) {
   const head = useRef<HTMLHeadingElement>(null);
   const [changing, setChanging] = useState(() => sentBody(SAVE_MPESA) !== null);
-  const [asked, setAsked] = useState<Asked | null>(null);
+  const [asked, setAsked] = useState(() => keptDraft<Asked>(ASKED));
   useEffect(() => head.current?.focus(), []);
 
   return (
@@ -69,7 +78,8 @@ function Standing({ settings, asked, onAsked, onChange }: { settings: MpesaSetti
   const queryClient = useQueryClient();
   const standing = standingOf(settings, asked);
   const ask = useRepeatSafe<Asked, Asked>(ASK_AGAIN, async ({ key, body }, signal) => {
-    await keepMpesa(queryClient, key, await unwrapReplayed(api.POST("/mpesa/settings/registration", { headers: { [IDEMPOTENCY_HEADER]: key }, signal })), signal);
+    await keepMpesa(queryClient, key, await unwrap(api.POST("/mpesa/settings/registration", { headers: { [IDEMPOTENCY_HEADER]: key }, signal })), signal);
+    keepAsked(key, body);
     return body;
   });
   const { state } = ask;
@@ -127,8 +137,11 @@ function MpesaForm({ settings, onSaved, onCancel }: { settings: MpesaSettings | 
   const [typed, setTyped] = useState<MpesaDraft>(() => sentBody<MpesaDraft>(SAVE_MPESA) ?? { ...BLANK_MPESA, shortcode: settings?.shortcode ?? "" });
   const [problems, setProblems] = useState<MpesaProblems>({});
 
-  const save = useRepeatSafe<MpesaDraft, MpesaSettings>(SAVE_MPESA, async ({ key, body }, signal) =>
-    keepMpesa(queryClient, key, await unwrapReplayed(api.PUT("/mpesa/settings", { body: mpesaBody(body), headers: { [IDEMPOTENCY_HEADER]: key }, signal })), signal));
+  const save = useRepeatSafe<MpesaDraft, MpesaSettings>(SAVE_MPESA, async ({ key, body }, signal) => {
+    const saved = await keepMpesa(queryClient, key, await unwrap(api.PUT("/mpesa/settings", { body: mpesaBody(body), headers: { [IDEMPOTENCY_HEADER]: key }, signal })), signal);
+    keepAsked(key, { lastTry: saved.lastRegistrationAt });
+    return saved;
+  });
   const { state } = save;
   useOnceDone(state, saved => onSaved(saved.lastRegistrationAt));
   const waiting = waitingIn(state);

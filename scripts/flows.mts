@@ -902,6 +902,12 @@ const changePasswordFlow: Flow = {
       expect("the keyboard, at the current password", await focused(page.getByLabel("The password you use now")), true);
     });
 
+    await step("a current password too long to be one is not blamed on the new one", async () => {
+      await authRoom(1);
+      await type("x".repeat(129), second);
+      await alert(page, "One of the passwords is too long").waitFor();
+    });
+
     await step("it is changed: the other device is signed out, and this one goes back to its desk, signed in until the browser closes", async () => {
       await authRoom(1);
       await type(person.password, second);
@@ -927,13 +933,18 @@ const changePasswordFlow: Flow = {
         made = (await context.request.post(route.request().url(), { data: route.request().postDataJSON(), headers: { origin: APP_URL } })).status();
         await route.abort();
       });
-      await authRoom(3);
+      await authRoom(5);
       await type(second, third);
       await alert(page, "may or may not have changed").waitFor();
       expect("the change, made at the API", made, 200);
       person.password = third;
       await page.unroute(changeCall);
       await page.getByRole("button", { name: "Try again" }).click();
+      await alert(page, "The first try may have changed it already").waitFor();
+      // Another new one, refused for its length, says nothing of that first try: it is still said.
+      await type(second, "short");
+      await alert(page, "Choose a password of at least 10 characters.").waitFor();
+      await type(second, third);
       await alert(page, "The first try may have changed it already").waitFor();
       await type(third, second);
       await page.getByRole("heading", { name: "Your password is changed" }).waitFor();
@@ -1537,7 +1548,11 @@ const registerFlow: Flow = {
       const age = page.getByLabel("Or about how old, in years");
       await typeInFull("the age", age, "  340");
       await submit.click();
-      await problem("Give the age in whole years, from 0 to 120.").waitFor();
+      await problem("Give the age in whole years, up to 120.").waitFor();
+      // A baby: taken as born today, if the age were sent.
+      await age.fill("0");
+      await submit.click();
+      await problem("For a baby under 1 year, leave the age empty and choose a date of birth, even a rough one.").waitFor();
       await age.fill("");
       expect("registrations sent", posted(), 0);
     });
@@ -3424,6 +3439,13 @@ const triageFlow: Flow = {
       await page.getByRole("alert").filter({ hasText: /^Not saved/ }).waitFor();
       await page.getByText("No reading could be this: check it for a typing slip.").waitFor();
       expect("what was typed, kept", [await page.getByLabel(`What brings ${name} in today`).inputValue(), await page.getByLabel("Pulse, per minute").inputValue()], ["Flows: fever for two days", "96"]);
+    });
+
+    await step("what is typed is kept while the nurse opens the password page and comes back", async () => {
+      await page.locator("header").getByRole("link", { name: /: change your password$/ }).click();
+      await page.getByRole("link", { name: "Go back without changing it" }).click();
+      await heading(page).filter({ hasText: name }).waitFor();
+      expect("the complaint and the pulse, as typed", [await page.getByLabel(`What brings ${name} in today`).inputValue(), await page.getByLabel("Pulse, per minute").inputValue()], ["Flows: fever for two days", "96"]);
     });
 
     await step("a refusal shows at its field when the nurse left for another patient while it was sent, whether it came before or after they came back", async () => {
@@ -7709,7 +7731,9 @@ const leftFlow: Flow = {
       await page.getByRole("button", { name: `Send ${named("Wairimu")} to Triage` }).click();
       await alert(page, "The patient is already in a queue").waitFor();
       await page.getByText(`${named("Wairimu")} is in a queue now: waiting for ${clinic}.`, { exact: true }).waitFor();
-      await page.getByRole("button", { name: `Back to ${named("Wairimu")}'s record` }).click();
+      const toRecord = page.getByRole("button", { name: `Back to ${named("Wairimu")}'s record` });
+      expect("the keyboard, at the button left", await focused(toRecord), true);
+      await toRecord.click();
       await link.click();
       await page.getByRole("button", { name: "Queued by mistake" }).click();
       await page.getByRole("button", { name: `Take ${named("Wairimu")} out of the ${clinic} queue` }).click();
@@ -10237,10 +10261,28 @@ const pricesFlow: Flow = {
       try {
         theirs.setDefaultTimeout(15_000);
         const desk = await theirs.newPage();
-        await desk.goto(`${APP_URL}/prices`);
         const prices = desk.getByRole("region", { name: "New prices", exact: true });
         const adding = prices.getByRole("group", { name: "A new medicine" });
         const openMedicine = prices.getByRole("button", { name: "A new medicine, not on the list" });
+        // Until the price list is read, a code already on it could not be said to be taken: nothing is added.
+        const list = (url: URL) => url.pathname === "/billable-items";
+        let release = () => {};
+        const held = new Promise<void>(resolve => (release = resolve));
+        await desk.route(list, async (route) => {
+          await held;
+          await route.continue();
+        });
+        try {
+          await desk.goto(`${APP_URL}/prices`);
+          await openMedicine.click();
+          expect("Add, while the price list is read", await adding.getByRole("button", { name: "Add the medicine" }).isDisabled(), true);
+        }
+        finally {
+          release();
+        }
+        await adding.locator("button:enabled", { hasText: "Add the medicine" }).waitFor();
+        await desk.unroute(list);
+        await adding.getByRole("button", { name: "Cancel" }).click();
         const openItem = prices.getByRole("button", { name: "A new item, not on the list" });
         const itemForm = prices.getByRole("group", { name: "A new item" });
         await openMedicine.click();
@@ -11001,6 +11043,61 @@ const labTestsFlow: Flow = {
       expect("the limit, back as it was", (await ours())[0].analytes[1].criticalLow, 6.5);
     });
 
+    await step("a limit saved through a lost answer, the tests not read again meanwhile, is shown as saved once it says so: typed back as it was, it is saved", async () => {
+      const reads = (url: URL) => url.href === `${API_URL}/lab-tests`;
+      let read: "dropped" | "slow" | "at once" = "dropped";
+      // Left in place: a read still slowed when it was taken away would be answered twice.
+      await page.route(reads, async (route) => {
+        if (route.request().method() !== "GET" || read === "at once")
+          return route.fallback();
+        if (read === "dropped")
+          return route.abort("connectionreset");
+        await new Promise(resolve => setTimeout(resolve, 1_000));
+        await route.fallback();
+      });
+      const { sent, stop } = await loseAnswer(url => url.pathname.startsWith("/lab-analytes/"), "PATCH");
+      const editor = region("Flows level");
+      const limit = editor.getByLabel("Critical below");
+      await panel.getByRole("button", { name: "Change Flows level" }).click();
+      await limit.fill("6");
+      await editor.getByRole("button", { name: "Save Flows level" }).click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      read = "slow";
+      await editor.getByRole("button", { name: "Try again" }).click();
+      await panel.getByText("Flows level is saved.").waitFor();
+      expect("the limit shown, as soon as it is said to be saved", await panel.getByText("Critical below 6 g/dL").count(), 1);
+      expect("one key", [sent.length, new Set(sent.map(one => one.key)).size], [2, 1]);
+      await stop();
+      read = "at once";
+      await panel.getByRole("button", { name: "Change Flows level" }).click();
+      await limit.fill("6.5");
+      await editor.getByRole("button", { name: "Save Flows level" }).click();
+      await panel.getByText("Flows level is saved.").waitFor();
+      expect("the limit, back as it was", (await ours())[0].analytes[1].criticalLow, 6.5);
+    });
+
+    await step("what is typed in a result and not saved is kept while the result is stopped and used again, and dropped by Back", async () => {
+      const film = region("Flows film");
+      const measures = film.getByLabel("What it measures");
+      const open = () => panel.getByRole("button", { name: "Change Flows film" }).click();
+      const back = film.getByRole("button", { name: `Back to ${NAME}` });
+      await open();
+      await measures.fill("Flows film, thick");
+      await film.getByRole("button", { name: "Stop using Flows film" }).click();
+      await panel.getByText("Flows film is no longer in use.").waitFor();
+      await open();
+      await back.click();
+      await open();
+      await film.getByRole("button", { name: "Use Flows film again" }).click();
+      await panel.getByText("Flows film is in use again.").waitFor();
+      await open();
+      expect("the name, as typed", await measures.inputValue(), "Flows film, thick");
+      await back.click();
+      await open();
+      expect("the name, once left with Back", await measures.inputValue(), "Flows film");
+      await back.click();
+    });
+
     await step("a result stopped waits under Results not in use; the one left is not offered to be stopped; the first is used again", async () => {
       await panel.getByRole("button", { name: "Change Flows film" }).click();
       await region("Flows film").getByRole("button", { name: "Stop using Flows film" }).click();
@@ -11162,6 +11259,19 @@ const hospitalsFlow: Flow = {
         const answer = await route.fetch();
         statuses.push(answer.status());
         return statuses.length === 1 ? route.abort() : route.fulfill({ response: answer });
+      });
+      // This computer slept, and its clock is five minutes fast: the hospital must not be taken for one added before the press.
+      await page.evaluate(() => {
+        const RealDate = Date;
+        window.Date = class extends RealDate {
+          constructor(...given: unknown[]) {
+            super(...(given.length === 0 ? [RealDate.now() + 300_000] : given) as [number]);
+          }
+
+          static now() {
+            return RealDate.now() + 300_000;
+          }
+        } as DateConstructor;
       });
       await add.click();
       await alert(page, "No answer: the connection dropped").waitFor();
@@ -11448,6 +11558,8 @@ const mpesaFlow: Flow = {
     let asked = 0;
     /** The next save is done and its answer lost; sent again, it is answered as it was the first time. */
     let loseNext = false;
+    /** The next save is done, and its answer held until this ends. */
+    let holdNext: Promise<void> | null = null;
     const answeredFirst = new Map<string | undefined, unknown>();
     const tried = (error: string | null) => {
       const at = new Date(Date.now() + ++tries).toISOString();
@@ -11469,6 +11581,12 @@ const mpesaFlow: Flow = {
           loseNext = false;
           answeredFirst.set(key, settings);
           return route.abort("connectionreset");
+        }
+        if (holdNext) {
+          const [held, first] = [holdNext, settings];
+          holdNext = null;
+          await held;
+          return route.fulfill({ status: 200, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" }, json: { settings: first } });
         }
         return puts.length === 1 ? route.abort("connectionreset") : answer();
       }
@@ -11534,6 +11652,11 @@ const mpesaFlow: Flow = {
       await panel.getByRole("button", { name: "Ask Safaricom again" }).click();
       await panel.getByText("Waiting for Safaricom to accept the paybill").waitFor();
       expect("asked once", asked, 1);
+      await page.getByRole("button", { name: "Open Triage" }).click();
+      await page.getByRole("region", { name: "Triage", exact: true }).waitFor();
+      await page.getByRole("button", { name: "Open M-Pesa" }).click();
+      await panel.getByText("Waiting for Safaricom to accept the paybill").waitFor();
+      expect("the old refusal, once M-Pesa is opened again", await panel.getByRole("alert").count(), 0);
       tried(null);
       await panel.getByRole("status").filter({ hasText: "M-Pesa is connected. Safaricom accepted paybill 600100" }).waitFor();
       await page.getByText("Paybill 600100 · connected").waitFor();
@@ -11551,6 +11674,21 @@ const mpesaFlow: Flow = {
       tried(null);
       await panel.getByRole("button", { name: "Try again" }).click();
       // Sooner than the paybill is next looked at (5 s), which would put an older answer right by itself.
+      await panel.getByRole("status").filter({ hasText: "M-Pesa is connected. Safaricom accepted paybill 600100" }).waitFor({ timeout: 3_000 });
+      expect("waiting", await panel.getByText("Waiting for Safaricom to accept the paybill").count(), 0);
+    });
+
+    await step("changed with its answer slow to come, and accepted before it does: it says connected, not the older answer's waiting", async () => {
+      await panel.getByRole("button", { name: "Change the paybill or its keys" }).click();
+      await typeAll();
+      let release = () => {};
+      holdNext = new Promise<void>(resolve => (release = resolve));
+      const before = puts.length;
+      await panel.getByRole("button", { name: "Connect M-Pesa" }).click();
+      for (let tries = 0; puts.length === before && tries < 100; tries++)
+        await new Promise(resolve => setTimeout(resolve, 50));
+      tried(null);
+      release();
       await panel.getByRole("status").filter({ hasText: "M-Pesa is connected. Safaricom accepted paybill 600100" }).waitFor({ timeout: 3_000 });
       expect("waiting", await panel.getByText("Waiting for Safaricom to accept the paybill").count(), 0);
     });
@@ -11622,6 +11760,21 @@ const verifyFlow: Flow = {
       await page.getByRole("button", { name: "Try again" }).click();
       await page.clock.runFor(1_000);
       await genuine.waitFor();
+    });
+
+    await step("opened again within seconds, it is checked again, not said to be genuine from before", async () => {
+      answers = "unknown";
+      await go("FLOWS-BBBB");
+      await page.clock.runFor(1_000);
+      await alert(page, "Not found").waitFor();
+      const before = checks;
+      await go("FLOWS-AAAA");
+      await page.clock.runFor(1_000);
+      for (let tries = 0; checks === before && tries < 50; tries++)
+        await new Promise(resolve => setTimeout(resolve, 100));
+      expect("checked again", checks > before, true);
+      await alert(page, "Not found").waitFor();
+      expect("the earlier answer", await genuine.count(), 0);
     });
 
     await context.close();

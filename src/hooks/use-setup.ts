@@ -6,7 +6,7 @@ import type { MpesaSettings } from "@/lib/mpesa-setup";
 
 import { api } from "@/lib/api/client";
 import { ApiError, EmptyAnswer, unwrap } from "@/lib/api/refusal";
-import { putAnswer, readAfresh } from "@/lib/api/repeat-safe";
+import { readAfresh } from "@/lib/api/repeat-safe";
 import { settingsKept } from "@/lib/mpesa-setup";
 
 import { storesKey } from "./use-stores";
@@ -38,23 +38,18 @@ async function readMpesa(signal?: AbortSignal): Promise<MpesaSettings | null> {
 }
 
 /**
- * Puts the paybill as a write answered it into what the desk shows, and
- * gives it. An answer given again, from the first time its key was sent, may
- * be older than what Safaricom has said since: the paybill is read afresh
- * instead. A read refused leaves the write's outcome awaited, as one with no
- * answer does: Try again sends the same key and reads again.
+ * Reads the paybill afresh once a write is answered, and gives it as that
+ * write answered it. The answer itself is not shown: slow to come, or given
+ * again from the first time its key was sent, it may be older than what
+ * Safaricom has said since. A read refused leaves the write's outcome
+ * awaited, as one with no answer does: Try again sends the same key and
+ * reads again.
  */
-export async function keepMpesa(queryClient: QueryClient, key: string, { data, replayed }: { data: { settings: Parameters<typeof settingsKept>[0] }; replayed: boolean }, signal: AbortSignal): Promise<MpesaSettings> {
-  const answered = settingsKept(data.settings);
-  if (replayed) {
-    await readAfresh(queryClient, key, mpesaKey, () => readMpesa(signal)).catch((error: unknown) => {
-      throw error instanceof ApiError ? new EmptyAnswer(error.status ?? 200) : error;
-    });
-  }
-  else {
-    await putAnswer<MpesaSettings | null>(queryClient, key, mpesaKey, answered);
-  }
-  return answered;
+export async function keepMpesa(queryClient: QueryClient, key: string, data: { settings: Parameters<typeof settingsKept>[0] }, signal: AbortSignal): Promise<MpesaSettings> {
+  await readAfresh(queryClient, key, mpesaKey, () => readMpesa(signal)).catch((error: unknown) => {
+    throw error instanceof ApiError ? new EmptyAnswer(error.status ?? 200) : error;
+  });
+  return settingsKept(data.settings);
 }
 
 /** The hospital's M-Pesa paybill, or null when none is connected (`GET /mpesa/settings`): read again until Safaricom has accepted it. */

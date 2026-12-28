@@ -11,9 +11,9 @@ describe("what a failed password change says", () => {
     expect(changeFailure(wrong, { answerLost: true })).toEqual({ kind: "current", text: en.changePassword.currentAfterLost });
   });
 
-  it("explains a new password the API refused as too short, or as too long", () => {
+  it("explains a new password the API refused as too short, or either of the two as too long", () => {
     expect(changeFailure({ status: 400, code: "PASSWORD_TOO_SHORT", message: "Password too short" })).toEqual({ kind: "new", text: en.newPassword.rules });
-    expect(changeFailure({ status: 400, code: "PASSWORD_TOO_LONG", message: "Password too long" })).toEqual({ kind: "new", text: en.newPassword.tooLong });
+    expect(changeFailure({ status: 400, code: "PASSWORD_TOO_LONG", message: "Password too long" })).toEqual({ kind: "new", text: en.changePassword.tooLong });
   });
 
   it("says it may have changed when no answer came, or the server failed after it may have saved", () => {

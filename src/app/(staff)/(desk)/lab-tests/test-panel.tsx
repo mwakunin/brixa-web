@@ -77,7 +77,7 @@ function TestShown({ test, item, noPrice, said, onChange, onAdd }: { test: LabTe
   useEffect(() => head.current?.focus(), [test.isActive]);
 
   const patch = async (key: string, testId: string, body: TestBody, signal: AbortSignal) => {
-    const saved = await keepTest(queryClient, key, await unwrapReplayed(api.PATCH("/lab-tests/{id}", { params: { path: { id: testId } }, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })));
+    const saved = await keepTest(queryClient, key, await unwrapReplayed(api.PATCH("/lab-tests/{id}", { params: { path: { id: testId } }, body, headers: { [IDEMPOTENCY_HEADER]: key }, signal })), signal);
     void queryClient.invalidateQueries({ queryKey: labTestsKey });
     return saved;
   };

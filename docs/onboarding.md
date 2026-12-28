@@ -95,7 +95,7 @@ The administrator is emailed a link that works for 7 days. Until they join, the 
 2. **One triage point.** Press **Add a triage point or clinic** and choose Triage. Every new visit starts there. Without one, new patients join no queue.
 3. **Each clinic.** Add them one at a time, named as staff say it. Without a clinic, triage has nowhere to send patients. Leave the fee for step 7.
 4. **The emergency area**, if there is one. Open that clinic and mark it **Emergency area**. Emergencies then go straight there. Only one clinic can have this mark.
-5. **Private clinics**, such as an HIV clinic. Open the clinic and choose under **Private records**. Only staff given those records will see what is written there. Decide this before opening: once a patient has been seen there, the mark stays.
+5. **Private clinics**, such as an HIV clinic. Open the clinic and choose under **Private records**. Only staff given those records will see what is written there. In an emergency, a clinician without them can still open a patient's private records by giving a reason: those who wrote them are told, and every opening is recorded and reviewed. Decide this before opening: once a patient has been seen there, the mark stays.
 6. **The pharmacy store.** Press **Set up the pharmacy store**. The opening stock is loaded into it.
 
 ### 4. Invite the staff
@@ -357,7 +357,7 @@ It holds up to 10,000 patients, in one file. If the register is longer, speak to
 | What happened | What to do |
 |---|---|
 | New patients do not appear in triage | On Setup, check that exactly one triage point is in use |
-| Patients cannot be sent to a clinic, because its fee has no price today | Get the price approved. To keep patients moving meanwhile, set the clinic to **No fee** on Setup |
+| Patients cannot be sent to a clinic, because its fee has no price today | Get the price approved. To keep patients moving meanwhile, set the clinic to **No fee** on Setup. **Once the price is approved and has started, choose the fee again on Setup and save it.** Until then, patients there are not charged |
 | A medicine cannot be given out because it has no price | Ask for its price on the Prices desk, starting today, and have it approved |
 | The doctor cannot find a lab test | On Lab tests, look under **Not set up yet** and **Not in use**. See step 8 |
 | The doctor cannot order a lab test because it has no price | Ask for its price on the Prices desk, starting today, and have it approved |
@@ -365,4 +365,4 @@ It holds up to 10,000 patients, in one file. If the register is longer, speak to
 | The hospital's name, KMHFR code, level or county is wrong | Ask Brixa support, who press **Correct the details** on Hospitals. Receipts already printed keep the old ones |
 | Setup says Safaricom does not recognise the consumer key or secret | Press **Change the paybill or its keys** and paste them again. If they are right, ask Brixa support whether the system is switched to live M-Pesa |
 | Setup says Safaricom has not accepted the paybill | If another system used this paybill before, delete its registration on the Daraja portal, then press **Ask Safaricom again** |
-| An M-Pesa payment does not show on the patient's bill | The cashier finds it among the payments waiting to be matched, and chooses it |
+| An M-Pesa payment does not show on the patient's bill | If the patient paid to the paybill themselves, the cashier finds it among the payments waiting to be matched, and chooses it. If they paid from a prompt sent to their phone and it is not there, call Brixa support with the M-Pesa code. Do not ask the patient to pay again |

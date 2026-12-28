@@ -15,7 +15,7 @@ import { hospitalsKey, readHospitals } from "@/hooks/use-hospitals";
 import { useKeptDraft } from "@/hooks/use-kept-draft";
 import { sentBody, useOnceDone, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
-import { apiNow } from "@/lib/api/clock";
+import { apiNow, apiTime } from "@/lib/api/clock";
 import { unwrap } from "@/lib/api/refusal";
 import { waitingIn } from "@/lib/api/repeat-safe";
 import {
@@ -53,8 +53,12 @@ const firstSent = new Map<string, Date>();
 async function addHospital(key: string, draft: HospitalDraft, signal: AbortSignal): Promise<Added> {
   const body = hospitalBody(draft);
   const sentBefore = firstSent.get(key);
-  if (!sentBefore)
+  if (!sentBefore) {
+    // Not known after the computer slept: any answer says it, and this computer's own clock may be wrong.
+    if (apiTime.now() === null)
+      await readHospitals(signal);
     firstSent.set(key, apiNow());
+  }
   try {
     return { hospital: await unwrap(api.POST("/superadmin/facilities", { body, signal })), admin: body.admin };
   }

@@ -28,6 +28,8 @@ export function DocumentCheck({ code }: { code: string }) {
   const check = useQuery({
     queryKey: ["verify", code],
     queryFn: ({ signal }) => unwrap(api.GET("/verify/{code}", { params: { path: { code } }, signal })),
+    // Asked again each time the page is opened, however lately it was checked.
+    staleTime: 0,
     // The hospital's audit trail records each check: coming back to the tab is not another one.
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,

@@ -111,16 +111,11 @@ function ChangePasswordForm({ person, next, onSent }: { person: Person; next: st
     }
     else if (failure.kind === "current" || failure.kind === "new") {
       setHolding(false);
-      // The current password refused after a lost answer leaves it unknown, and the page stays to say so.
-      if (failure.kind === "new" || !answerLost) {
-        setAnswerLost(false);
-        onSent(false);
-      }
     }
-    else if (failure.kind === "wait" && !answerLost) {
-      // Refused outright, so nothing is in doubt: should the session end now, the page goes to sign in as any other does.
+    // Refused outright, so nothing is in doubt: should the session end now, the page goes to sign in as any other does.
+    // After a lost answer, a refusal leaves unknown whether that try was made, and the page stays to say so.
+    if (failure.kind !== "lost" && failure.kind !== "signed-out" && !answerLost)
       onSent(false);
-    }
     if (failure.kind === "current") {
       setCurrent("");
       // Once it can be typed in again.
