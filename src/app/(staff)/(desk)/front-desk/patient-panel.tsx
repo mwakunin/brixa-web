@@ -32,6 +32,7 @@ import { Appointments, appointmentsPending } from "./appointments";
 import { type Corrected, CorrectDetails, dropCorrection } from "./correct-details";
 import { leaveAction, type LeaveDone, LeaveVisit } from "./leave-visit";
 import { OutsideTests, sentOutsideTests, type WalkInOrder } from "./outside-tests";
+import { SendToQueue, sendAction } from "./send-to-queue";
 import { type Marked, SameAsNote, SamePerson, useUndoSame } from "./same-person";
 import { WaitingNow } from "./waiting-now";
 
@@ -73,7 +74,8 @@ function startedText(name: string, visit: Visit): string {
  * "Tests only, from an outside doctor's request" fills the panel with that
  * form until the tests are entered, or the clerk goes back; so do
  * "Appointments", "Correct the details", "Registered twice", and, for a
- * patient here, "Left, or here by mistake". Correcting the phone number
+ * patient here, "Left, or here by mistake" and, while they are in no queue,
+ * "Send to a queue". Correcting the phone number
  * from the appointments comes back to them.
  */
 export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNext, onOpenKept, onOpenMarked }: {
@@ -101,11 +103,13 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
   const today = businessDate();
   // An outside request still waiting for its answer opens again where it was left, with Try again; one
   // answered while nobody watched opens to show its answer, so nobody enters the same tests again.
-  const [mode, setMode] = useState<"record" | "outside-tests" | "correct" | "same-person" | "leave" | "appointments">(() => {
+  const [mode, setMode] = useState<"record" | "outside-tests" | "correct" | "same-person" | "leave" | "queue" | "appointments">(() => {
     if (hasAction(`outside-tests:${id}`))
       return "outside-tests";
     if (hasAction(leaveAction(id)))
       return "leave";
+    if (hasAction(sendAction(id)))
+      return "queue";
     if (hasAction(`correct:${id}`))
       return "correct";
     if (hasAction(`same-person:${id}`))
@@ -167,10 +171,18 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
     setMode("record");
   }, []);
 
-  function openMode(next: "outside-tests" | "correct" | "same-person" | "leave" | "appointments", other: FoundPatient | null = null) {
+  // The queue the patient was sent to, for the Done message.
+  const [sentTo, setSentTo] = useState<string | null>(null);
+  const sentNow = useCallback((point: string) => {
+    setSentTo(point);
+    setMode("record");
+  }, []);
+
+  function openMode(next: "outside-tests" | "correct" | "same-person" | "leave" | "queue" | "appointments", other: FoundPatient | null = null) {
     setSaved(null);
     setUndone(null);
     setLeft(null);
+    setSentTo(null);
     setBooked(null);
     setAfterCorrect("record");
     dropDraft(correctReturns(id));
@@ -210,9 +222,9 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
   useEffect(() => {
     const back = mode === "record" && modeShown.current !== "record";
     modeShown.current = mode;
-    if (back || state.kind === "done" || state.kind === "no_answer" || entered || saved || marked || left || undone || booked)
+    if (back || state.kind === "done" || state.kind === "no_answer" || entered || saved || marked || left || sentTo || undone || booked)
       main.current?.focus();
-  }, [mode, state.kind, entered, saved, marked, left, undone, booked]);
+  }, [mode, state.kind, entered, saved, marked, left, sentTo, undone, booked]);
 
   // The record once read, as it may have been corrected since the search found it.
   const name = record.data ? fullName(record.data) : found ? fullName(found) : null;
@@ -240,6 +252,8 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
   const alreadyHere = visits.data !== undefined && hasOpenOutpatientVisit(visits.data);
   const openVisitId = visits.data?.find(known => known.status === "open" && known.kind === "opd")?.id ?? null;
   const here = visits.data ? visitHere(visits.data) : null;
+  // Open, but waiting nowhere: the clerk may send them to a queue.
+  const inNoQueue = here !== null && here.queue === null;
   const sending = state.kind === "sending" ? state.action.body.kind : null;
   const kept = state.kind === "refused" ? keptRecordOf(state.error) : null;
   // The visit started here is said Done while, as far as is known, it is open and in the queue it was put in: one
@@ -250,8 +264,17 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
 
   function footer() {
     const words = en.frontDesk;
-    if (state.kind === "done" || entered || left)
-      return <Button ref={main} onClick={onNext}>{words.next}</Button>;
+    const toQueue = inNoQueue && !entered && (
+      <Button variant="second" disabled={sending !== null} onClick={() => openMode("queue")} className="flex-[1_1_200px]">{en.sendToQueue.open}</Button>
+    );
+    if (state.kind === "done" || entered || left) {
+      return (
+        <div className="flex flex-wrap gap-3">
+          <Button ref={main} onClick={onNext} className="flex-[999_1_300px]">{words.next}</Button>
+          {toQueue}
+        </div>
+      );
+    }
     if (state.kind === "no_answer") {
       return (
         <>
@@ -286,6 +309,7 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
                   {sending === "opd" ? words.starting : words.start}
                 </Button>
               )}
+          {toQueue}
           {record.data?.sameAs
             // A visit open before the mark carries on: the record kept is still a press away.
             ? alreadyHere && <Button variant="second" onClick={() => record.data?.sameAs && onOpenKept(record.data.sameAs.id)} className="flex-[1_1_240px]">{words.openKept(record.data.sameAs.opNumber)}</Button>
@@ -295,7 +319,7 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
                 </Button>
               )}
         </div>
-        <p className="text-sm text-muted-foreground">{alreadyHere && name ? words.alreadyHere(name) : record.data?.sameAs ? en.samePerson.isMarkedHelp : words.startHint}</p>
+        <p className="text-sm text-muted-foreground">{alreadyHere && name ? (inNoQueue ? en.sendToQueue.alreadyHere(name) : words.alreadyHere(name)) : record.data?.sameAs ? en.samePerson.isMarkedHelp : words.startHint}</p>
       </>
     );
   }
@@ -350,6 +374,17 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
           onBack={() => setMode("record")}
         />
       )}
+      {mode === "queue" && (
+        <SendToQueue
+          patientId={id}
+          name={name ?? en.frontDesk.patient}
+          visit={visits.data ? here : undefined}
+          readFailure={visits.data ? null : visits.error}
+          onReadAgain={() => void visits.refetch()}
+          onDone={sentNow}
+          onBack={() => setMode("record")}
+        />
+      )}
       {mode === "record" && (
             <>
               <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
@@ -393,6 +428,11 @@ export function PatientPanel({ id, found, foundAs, arrival, onArrivalSent, onNex
                           </>
                         )
                       : <AlertTitle>{left.how === "queued" ? en.leftUnseen.queuedOut(name ?? en.frontDesk.patient, left.point) : en.leftUnseen.cancelled(name ?? en.frontDesk.patient)}</AlertTitle>}
+                  </Alert>
+                )}
+                {sentTo && (
+                  <Alert variant="done">
+                    <AlertTitle>{en.sendToQueue.sent(name ?? en.frontDesk.patient, sentTo)}</AlertTitle>
                   </Alert>
                 )}
                 {state.kind === "done" && startedOpen && !left

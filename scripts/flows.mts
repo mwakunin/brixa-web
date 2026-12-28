@@ -7413,7 +7413,7 @@ const pharmacyFlow: Flow = {
 
 const leftFlow: Flow = {
   name: "left",
-  about: "the clerk sees when a waiting patient came and where they wait, marks one who left through a lost answer, held as sent while another is chosen, takes one out of a queue joined by mistake while the visits are read again, cancels a visit opened by mistake with why, keeps a reason typed while another patient is open, puts right why a patient has no ID with one press, and is refused for a patient called in meanwhile; at closing the visits still open are grouped, and those never called in are closed in one press through a lost answer, each under a key of its own and each given its own time to answer, saying the one called in meanwhile; triage and the doctor mark a patient called in who had gone, after one more call, refused once something was recorded; and a visit cancelled while the clerk is on another patient is said Done on coming back, the next visit's form opening afresh",
+  about: "the clerk sees when a waiting patient came and where they wait, marks one who left through a lost answer, held as sent while another is chosen, takes one out of a queue joined by mistake while the visits are read again, sends them to a clinic's queue from their open visit through a lost answer, and is refused when another desk queued them first, cancels a visit opened by mistake with why, keeps a reason typed while another patient is open, puts right why a patient has no ID with one press, and is refused for a patient called in meanwhile; at closing the visits still open are grouped, and those never called in are closed in one press through a lost answer, each under a key of its own and each given its own time to answer, saying the one called in meanwhile; triage and the doctor mark a patient called in who had gone, after one more call, refused once something was recorded; and a visit cancelled while the clerk is on another patient is said Done on coming back, the next visit's form opening afresh",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -7436,7 +7436,7 @@ const leftFlow: Flow = {
       expect(what, answered.status(), status);
       return answered.json();
     };
-    interface Kept { status: string; closedHow: string | null; cancelReason: string | null; queue: { entryId: string; servicePointName: string; status: string } | null }
+    interface Kept { status: string; closedHow: string | null; cancelReason: string | null; queue: { entryId: string; servicePointId: string; servicePointName: string; status: string } | null }
     const visitOf = async (given: string) => await ok(`reading ${given}'s visit`, clerk.get(`${API_URL}/encounters/${visitIds.get(given)}`, { headers: as() })) as Kept;
     const callIn = async (given: string) => {
       const entryId = (await visitOf(given)).queue?.entryId ?? "";
@@ -7564,6 +7564,54 @@ const leftFlow: Flow = {
       expect("the reason, as the clerk left it", [await other.getAttribute("aria-pressed"), await note.inputValue()], ["true", "Flows: kept while away"]);
       await page.getByRole("button", { name: "Leave the visit as it is" }).click();
       await link.waitFor();
+    });
+
+    await step("one in no queue is sent to a clinic from the open visit, somewhere chosen first, through a lost answer and once only; Send to a queue goes while they wait, and is refused when another desk queued them first", async () => {
+      const send = page.getByRole("button", { name: "Send to a queue", exact: true });
+      const where = page.getByRole("group", { name: "Where should they go?" });
+      const call = (url: URL) => url.pathname === `/encounters/${visitIds.get("Wairimu")}/queue`;
+      await page.getByText(`${named("Wairimu")} has a visit open already, in no queue.`, { exact: true }).waitFor();
+      await send.click();
+      await page.getByText(`If ${named("Wairimu")} is waiting for test results, do not send them.`, { exact: true }).waitFor();
+      await page.getByRole("button", { name: `Send ${named("Wairimu")} to a queue` }).click();
+      await page.getByRole("alert").filter({ hasText: "Choose where they should go." }).waitFor();
+      await where.getByRole("button", { name: new RegExp(`^${clinic} \\(\\d+ waiting\\)$`) }).click();
+
+      // Sent, but its answer never comes.
+      const keys: string[] = [];
+      await page.route(call, async (route) => {
+        if (route.request().method() !== "POST")
+          return route.continue();
+        keys.push(route.request().headers()["idempotency-key"] ?? "");
+        const answered = await route.fetch();
+        return keys.length === 1 ? route.abort("connectionreset") : route.fulfill({ response: answered });
+      });
+      await page.getByRole("button", { name: `Send ${named("Wairimu")} to ${clinic}` }).click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      await page.getByRole("button", { name: `Try again: send ${named("Wairimu")} to ${clinic}` }).click();
+      await page.getByRole("status").filter({ hasText: `${named("Wairimu")} is sent to the ${clinic} queue.` }).waitFor();
+      await page.unroute(call);
+      expect("one key, sent twice", [keys.length, keys[0] !== "" && keys[0] === keys[1]], [2, true]);
+      const sent = (await visitOf("Wairimu")).queue;
+      expect("the queue, as the API keeps it", [sent?.servicePointName, sent?.status], [clinic, "waiting"]);
+      await page.getByText(`${named("Wairimu")} has a visit open already.`, { exact: true }).waitFor();
+      expect("Send to a queue, while they wait", await send.count(), 0);
+
+      // Out again, which offers the queue again; another desk is quicker this time.
+      await link.click();
+      await page.getByRole("button", { name: "Queued by mistake" }).click();
+      await page.getByRole("button", { name: `Take ${named("Wairimu")} out of the ${clinic} queue` }).click();
+      await send.click();
+      await where.getByRole("button", { name: /^Triage/ }).click();
+      await ok("another desk sending Wairimu to the clinic", clerk.post(`${API_URL}/encounters/${visitIds.get("Wairimu")}/queue`, { headers: as(), data: { servicePointId: sent?.servicePointId } }), 201);
+      await page.getByRole("button", { name: `Send ${named("Wairimu")} to Triage` }).click();
+      await alert(page, "The patient is already in a queue").waitFor();
+      await page.getByText(`${named("Wairimu")} is in a queue now: waiting for ${clinic}.`, { exact: true }).waitFor();
+      await page.getByRole("button", { name: `Back to ${named("Wairimu")}'s record` }).click();
+      await link.click();
+      await page.getByRole("button", { name: "Queued by mistake" }).click();
+      await page.getByRole("button", { name: `Take ${named("Wairimu")} out of the ${clinic} queue` }).click();
+      await page.getByRole("status").filter({ hasText: `${named("Wairimu")} is out of the ${clinic} queue. The visit stays open.` }).waitFor();
     });
 
     await step("a patient with no ID says why at Correct the details: the reason is put right with one press, and never taken off", async () => {

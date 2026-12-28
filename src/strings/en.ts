@@ -465,6 +465,29 @@ export const en = {
     foundAsHelp: "If they are not the same person, open it to undo the mark.",
     openMarked: (marked: string | null) => `Open ${marked ?? "the record chosen"}`,
   },
+  /** A patient whose visit is open but who is in no queue, sent to triage or a clinic from the front desk. */
+  sendToQueue: {
+    open: "Send to a queue",
+    alreadyHere: (name: string) => `${name} has a visit open already, in no queue.`,
+    where: "Where should they go?",
+    choice: (point: string, waiting: number) => `${point} (${waiting} waiting)`,
+    choose: "Choose where they should go.",
+    reading: "Reading the queues…",
+    nowhere: "No triage point or clinic is in use. An administrator adds them on Setup.",
+    results: (name: string) => `If ${name} is waiting for test results, do not send them.`,
+    resultsHelp: "They go back to the doctor by themselves once every result is ready, and joining another queue first can stop that.",
+    press: (name: string, point: string) => `Send ${name} to ${point}`,
+    pressNone: (name: string) => `Send ${name} to a queue`,
+    sending: "Sending…",
+    under: "They wait there on the visit already open. No new visit is started.",
+    inQueue: (name: string, where: string) => `${name} is in a queue now: ${where.charAt(0).toLowerCase()}${where.slice(1)}.`,
+    how: [
+      "For someone who needs to be seen again today, or who was taken out of a queue by mistake.",
+      "A clinic's fee is charged once for each visit: going back to the same clinic is not charged again, and another clinic adds its own.",
+      "Once the visit has closed, Start today's visit begins a new one instead.",
+    ],
+    sent: (name: string, point: string) => `${name} is sent to the ${point} queue.`,
+  },
   /** A patient who has gone, or who is here by mistake (boards 12c and 12d): the front desk, triage and the clinician. */
   leftUnseen: {
     link: "Left, or here by mistake",
