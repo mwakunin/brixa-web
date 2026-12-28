@@ -147,6 +147,8 @@ export const en = {
   header: {
     switchFacility: "Switch facility",
     yourDesks: "Your desks",
+    /** Read out in place of the name alone, which does not say where it leads. */
+    yourPassword: (name: string) => `${name}: change your password`,
   },
   /** Each desk by the job done there. */
   desks: {
@@ -278,6 +280,21 @@ export const en = {
     mayHaveChanged: "It has expired or has already been used. If an earlier try here lost its connection, your password may have changed then: try signing in with the password you typed in that try. If it does not work, ask for a new link.",
     askAgain: "Ask for a new link",
     failed: "That did not work, on our side. Try again in a moment.",
+  },
+  /** Someone signed in, changing their own password. */
+  changePassword: {
+    title: "Change your password",
+    intro: (name: string, email: string) => `You are signed in as ${name}, ${email}.`,
+    current: "The password you use now",
+    others: "You stay signed in here. Any other device where you are signed in is signed out.",
+    wrongCurrent: "That is not the password you use now. Type it again.",
+    lost: "No answer came back, so your password may or may not have changed. Try again to find out.",
+    signedOutTitle: "You are signed out",
+    mayHaveChangedTitle: "Your password has probably changed",
+    mayHaveChanged: "The first try lost its connection, and you have been signed out since, which happens when a password changes. Sign in with the new password you typed. If it does not work, use the old one.",
+    done: "Use the new one the next time you sign in. Any other device where you were signed in has been signed out.",
+    back: "Back to your work",
+    leave: "Go back without changing it",
   },
   acceptInvitation: {
     pageTitle: "Accept your invitation",

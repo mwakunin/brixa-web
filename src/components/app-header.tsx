@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { HeaderLogo } from "@/components/brand";
 import { useWorking } from "@/components/facility-gate";
 import { SignOutButton } from "@/components/sign-out-button";
-import { useSession } from "@/lib/auth-client";
+import { YourName } from "@/components/your-name";
 import { deskAt, desksFor } from "@/lib/desks";
 import { canSwitch } from "@/lib/facility";
 import { FACILITIES_PATH } from "@/lib/navigation";
@@ -15,14 +15,13 @@ import { en } from "@/strings/en";
 
 /**
  * The bar across every desk: where you are working, the desk you are at,
- * and who you are; a way to another facility when there is one, and sign
- * out. Someone with several desks switches between them here, without
+ * and who you are, which leads to changing your password; a way to another
+ * facility when there is one, and sign out. Someone with several desks switches between them here, without
  * signing in again. It is white, so a desk's main button is the one dark
  * thing on the screen.
  */
 export function AppHeader() {
   const { facility, facilities } = useWorking();
-  const { data: session } = useSession();
   const pathname = usePathname();
   const desks = desksFor(facility.roles, facility.standingIn);
   const here = deskAt(pathname);
@@ -54,7 +53,7 @@ export function AppHeader() {
             <span className="font-bold">{en.desks[here.id]}</span>
           </>
         )}
-      <span className="ml-auto text-muted-foreground">{session?.user.name}</span>
+      <YourName />
       {canSwitch(facilities) && (
         <Link href={FACILITIES_PATH} className="flex min-h-11 items-center text-link underline underline-offset-2">
           {en.header.switchFacility}

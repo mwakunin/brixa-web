@@ -12,6 +12,7 @@ export const FACILITIES_PATH = "/facilities";
 export const HOSPITALS_PATH = "/hospitals";
 export const FORGOT_PASSWORD_PATH = "/forgot-password";
 export const SET_UP_SIGN_IN_PATH = "/set-up-sign-in";
+export const CHANGE_PASSWORD_PATH = "/change-password";
 
 /** A stand-in origin: a path that resolves anywhere else leaves the app. */
 const HERE = "http://brixa.invalid";
@@ -60,6 +61,11 @@ export function forgotPasswordHref(from: string | null | undefined): string {
 /** Setting up two-step sign-in, then on to where they were heading. */
 export function setUpSignInHref(from: string | null | undefined): string {
   return withNext(SET_UP_SIGN_IN_PATH, from);
+}
+
+/** Changing their own password, then back to the desk they were at. */
+export function changePasswordHref(from: string | null | undefined): string {
+  return withNext(CHANGE_PASSWORD_PATH, from);
 }
 
 export function facilitiesHref(from: string): string {

@@ -8,6 +8,7 @@ import type { AwaitedAdmin, Hospital } from "@/lib/hospitals";
 import { HeaderLogo } from "@/components/brand";
 import { CenteredPage } from "@/components/centered-page";
 import { SignOutButton } from "@/components/sign-out-button";
+import { YourName } from "@/components/your-name";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -63,7 +64,7 @@ export function Hospitals() {
       <header className="flex flex-none flex-wrap items-center gap-x-4 gap-y-1 border-b border-border bg-card px-6 py-2">
         <HeaderLogo />
         <span className="text-muted-foreground">{words.support}</span>
-        <span className="ml-auto text-muted-foreground">{session?.user.name}</span>
+        <YourName />
         <SignOutButton className="text-link" />
       </header>
       <main className="flex min-h-0 w-full flex-1 gap-5 px-6 py-4">

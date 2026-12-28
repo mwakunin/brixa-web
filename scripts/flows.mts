@@ -850,6 +850,117 @@ const resetFlow: Flow = {
   },
 };
 
+const changePasswordFlow: Flow = {
+  name: "change-password",
+  about: "someone changes their password from their name in the header: told of two that differ and of a wrong one; it is changed, signing out their other device and not this one; changed again through a lost answer, they are told it probably changed, and the new one signs in",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    const elsewhere = await (await freshContext(browser)).context.newPage();
+    let account = invitedAccount;
+    const second = "changed-password-1";
+    const third = "changed-password-2";
+    const changeCall = (url: URL) => url.pathname === "/api/auth/change-password";
+    const type = async (now: string, chosen: string, again = chosen) => {
+      await page.getByLabel("The password you use now").fill(now);
+      await page.getByLabel("New password").fill(chosen);
+      await page.getByLabel("Type it again").fill(again);
+      await page.getByRole("button", { name: "Change my password" }).click();
+    };
+
+    await step("someone whose password to change: the newcomer from the invitation flow, or one invited now", async () => {
+      account ??= await newcomer("change-password");
+    });
+    if (!account)
+      return;
+    const person = account;
+    const { email, secret } = person;
+
+    await step("signed in here and on another device, they open it from their name in the header, and it says who they are", async () => {
+      await authRoom(2);
+      await signInAs(elsewhere, email, person.password, secret);
+      await atFrontDesk(elsewhere);
+      await signInAs(page, email, person.password, secret);
+      await atFrontDesk(page);
+      await page.locator("header").getByRole("link", { name: "Flows Newcomer: change your password" }).click();
+      await page.getByRole("heading", { name: "Change your password" }).waitFor();
+      await page.getByText(`You are signed in as Flows Newcomer, ${email}.`).waitFor();
+    });
+
+    await step("two different new passwords are caught before anything is sent; a wrong current one is refused, and the new one typed is kept", async () => {
+      let sent = 0;
+      page.on("request", made => (sent += made.method() === "POST" && changeCall(new URL(made.url())) ? 1 : 0));
+      await type(person.password, second, "something-else-1");
+      await alert(page, "not the same").waitFor();
+      expect("sent", sent, 0);
+      await authRoom(1);
+      await type("not-the-password", second);
+      await alert(page, "not the password you use now").waitFor();
+      expect("the current password", await page.getByLabel("The password you use now").inputValue(), "");
+      expect("the new password", await page.getByLabel("New password").inputValue(), second);
+      await page.waitForTimeout(100);
+      expect("the keyboard, at the current password", await focused(page.getByLabel("The password you use now")), true);
+    });
+
+    await step("it is changed: the other device is signed out, and this one goes back to its desk, signed in until the browser closes", async () => {
+      await authRoom(1);
+      await type(person.password, second);
+      await page.getByRole("heading", { name: "Your password is changed" }).waitFor();
+      person.password = second;
+      await elsewhere.reload();
+      await elsewhere.waitForURL("**/sign-in**");
+      await page.getByRole("link", { name: "Back to your work" }).click();
+      await atFrontDesk(page);
+      await page.reload();
+      await atFrontDesk(page);
+      const cookie = (await context.cookies(API_URL)).find(found => found.name.endsWith("session_token"));
+      expect("the session's cookie, gone when the browser closes", cookie?.expires, -1);
+    });
+
+    await step("changed again through a lost answer, what was sent is held, and the page stays though the session has ended; trying again says it probably changed", async () => {
+      await page.locator("header").getByRole("link", { name: "Flows Newcomer: change your password" }).click();
+      // Made from outside the browser, so the answer's new session never reaches it, as when the connection drops.
+      const outside = await request.newContext({ storageState: await context.storageState() });
+      let made = 0;
+      await page.route(changeCall, async (route) => {
+        if (route.request().method() !== "POST")
+          return route.fallback();
+        made = (await outside.post(route.request().url(), { data: route.request().postDataJSON(), headers: { origin: APP_URL } })).status();
+        await route.abort();
+      });
+      await authRoom(2);
+      await type(second, third);
+      await alert(page, "may or may not have changed").waitFor();
+      expect("the change, made at the API", made, 200);
+      person.password = third;
+      await page.unroute(changeCall);
+      await outside.dispose();
+      expect("the new password, held", await page.getByLabel("New password").getAttribute("readonly") !== null, true);
+      // The page looks at the session again as the connection comes back: it must not send them away unsaid.
+      await page.evaluate(() => {
+        window.dispatchEvent(new Event("online"));
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      await page.waitForTimeout(1_500);
+      await page.getByRole("button", { name: "Try again" }).click();
+      await page.getByRole("heading", { name: "Your password has probably changed" }).waitFor();
+    });
+
+    await step("from there, the old password is refused, and the new one signs in", async () => {
+      await page.getByRole("button", { name: "Sign in" }).click();
+      await page.waitForURL("**/sign-in**");
+      await authRoom(2);
+      await fillSignIn(page, email, second);
+      await alert(page, "do not match").waitFor();
+      await signInAs(page, email, third, secret);
+      await atFrontDesk(page);
+    });
+
+    await context.close();
+    await elsewhere.context().close();
+  },
+};
+
 const frontDeskFlow: Flow = {
   name: "front-desk",
   about: "the clerk finds a patient, starts their visit through a dropped answer, sends them on as an emergency, keeps an outside request typed while another patient is open, enters an outside request's tests, checks in a booking, and is led from a record registered twice to the one kept, whether it was read before the mark or after",
@@ -11046,7 +11157,7 @@ const mpesaFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, staffFlow, setupFlow, mpesaFlow, labTestsFlow, pricesFlow, reportsFlow, samePersonFlow, leftFlow, leftShiftFlow, hospitalsFlow];
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, changePasswordFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, staffFlow, setupFlow, mpesaFlow, labTestsFlow, pricesFlow, reportsFlow, samePersonFlow, leftFlow, leftShiftFlow, hospitalsFlow];
 
 // ---------------------------------------------------------------------------
 // The run

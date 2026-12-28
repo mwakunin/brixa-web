@@ -4,7 +4,7 @@ What each flow of `pnpm flows` (`CLAUDE.md` §7) makes, changes and cleans up in
 
 ## Every flow
 
-Flows sign in as seeded staff without changing them. They invite made-up people (`flows-…@sample-hospital.test`), who set up two-step sign-in, whose passwords the `reset` flow changes, and whom a re-seed clears.
+Flows sign in as seeded staff without changing them. They invite made-up people (`flows-…@sample-hospital.test`), who set up two-step sign-in, whose passwords the `reset` and `change-password` flows change, and whom a re-seed clears.
 
 ## Each flow
 
