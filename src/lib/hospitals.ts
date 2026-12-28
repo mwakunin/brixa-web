@@ -1,6 +1,7 @@
 /**
- * The Hospitals page, Brixa support's: the hospitals on Brixa, and adding one
- * with its first administrator's invitation. What is checked here only saves
+ * The Hospitals page, Brixa support's: the hospitals on Brixa, adding one
+ * with its first administrator's invitation, correcting what one is, and
+ * resetting the two-step sign-in of someone locked out of it. What is checked here only saves
  * a trip: the API decides, and refuses.
  */
 import type { paths } from "@/lib/api/schema";
@@ -13,6 +14,8 @@ export type Hospital = HospitalsPath["get"]["responses"][200]["content"]["applic
 /** A hospital's first administrator, invited and not joined yet. */
 export type AwaitedAdmin = NonNullable<Hospital["awaitedAdmin"]>;
 type HospitalBody = HospitalsPath["post"]["requestBody"]["content"]["application/json"];
+export type CorrectionBody = paths["/superadmin/facilities/{id}"]["patch"]["requestBody"]["content"]["application/json"];
+export type ResetBody = paths["/superadmin/two-factor-resets"]["post"]["requestBody"]["content"]["application/json"];
 
 /** Whether this person is Brixa support, by their account's role, not a hospital's. Hiding the page is a convenience: the API checks every call. */
 export function isSupport(user: { role?: string | null } | undefined): boolean {
@@ -25,6 +28,8 @@ export const CODE_MOST = 20;
 export const COUNTY_MOST = 100;
 export const ADMIN_NAME_MOST = 100;
 export const EMAIL_MOST = 254;
+export const REASON_MOST = 500;
+const REASON_LEAST = 10;
 export const PREFIX_MOST = 12;
 const NEXT_NUMBER_MOST = 100_000_000;
 
@@ -77,12 +82,14 @@ function mixedUp(a: string, b: string): boolean {
 export type AdminDraft = Pick<HospitalDraft, "adminName" | "adminEmail">;
 export type AdminProblems = Partial<Record<keyof AdminDraft, string>>;
 
+const emailOk = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+
 export function adminProblems(draft: AdminDraft): AdminProblems {
   const words = en.hospitals.form.problems;
   const problems: AdminProblems = {};
   if (draft.adminName.trim().length < 2)
     problems.adminName = words.adminName;
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(draft.adminEmail.trim()))
+  if (!emailOk(draft.adminEmail))
     problems.adminEmail = words.adminEmail;
   return problems;
 }
@@ -104,9 +111,13 @@ function nextNumber(typed: string): number | null {
   return number >= 1 && number <= NEXT_NUMBER_MOST ? number : null;
 }
 
-export function hospitalProblems(draft: HospitalDraft): HospitalProblems {
+/** What a hospital is, as either form types it. */
+export type DetailsDraft = Pick<HospitalDraft, "name" | "code" | "level" | "county">;
+export type DetailsProblems = Partial<Record<keyof DetailsDraft, string>>;
+
+export function detailsProblems(draft: DetailsDraft): DetailsProblems {
   const words = en.hospitals.form.problems;
-  const problems: HospitalProblems = {};
+  const problems: DetailsProblems = {};
   if (draft.name.trim().length < 2)
     problems.name = words.name;
   if (!/^[0-9A-Z-]{1,20}$/i.test(draft.code.trim()))
@@ -115,7 +126,36 @@ export function hospitalProblems(draft: HospitalDraft): HospitalProblems {
     problems.level = words.level;
   if (draft.county.trim().length === 1)
     problems.county = words.county;
-  Object.assign(problems, adminProblems(draft));
+  return problems;
+}
+
+/** A hospital's details as the form to correct them starts. */
+export function detailsOf(hospital: Hospital): DetailsDraft {
+  return { name: hospital.name, code: hospital.kmhfrCode, level: hospital.kephLevel, county: hospital.county ?? "" };
+}
+
+/**
+ * The correction to send, from a draft with no problems: only what differs
+ * from the hospital as it was opened, so nothing someone else corrected
+ * meanwhile is put back. Null when nothing does.
+ */
+export function correctionBody(hospital: Hospital, draft: DetailsDraft): CorrectionBody | null {
+  const name = draft.name.trim();
+  const kmhfrCode = draft.code.trim().toUpperCase();
+  const kephLevel = Number(draft.level);
+  const county = draft.county.trim() || null;
+  const body: CorrectionBody = {
+    ...(name === hospital.name ? {} : { name }),
+    ...(kmhfrCode === hospital.kmhfrCode ? {} : { kmhfrCode }),
+    ...(kephLevel === hospital.kephLevel ? {} : { kephLevel }),
+    ...(county === hospital.county ? {} : { county }),
+  };
+  return Object.keys(body).length === 0 ? null : body;
+}
+
+export function hospitalProblems(draft: HospitalDraft): HospitalProblems {
+  const words = en.hospitals.form.problems;
+  const problems: HospitalProblems = { ...detailsProblems(draft), ...adminProblems(draft) };
   for (const field of ["outpatientPrefix", "inpatientPrefix", "paperPrefix"] as const) {
     if (!prefixOk(draft[field]))
       problems[field] = words.prefix;
@@ -183,4 +223,26 @@ export function hospitalRefusal(error: unknown): string {
   if (error instanceof ApiError && error.refusal.kind === "invalid" && error.refusal.issues.some(issue => issue.path === "admin.email" || issue.path === "email"))
     return en.hospitals.form.problems.adminEmail;
   return failureText(error);
+}
+
+/** Whose two-step sign-in is reset, and how they were checked, as typed. */
+export interface ResetDraft { email: string; reason: string }
+export type ResetProblems = Partial<Record<keyof ResetDraft, string>>;
+
+/** The reset as the API takes it: how they were checked, on one line. */
+export function resetBody(draft: ResetDraft): ResetBody {
+  return { email: draft.email.trim(), reason: draft.reason.trim().replace(/\s+/g, " ") };
+}
+
+export function resetProblems(draft: ResetDraft): ResetProblems {
+  const words = en.hospitals.reset.problems;
+  return {
+    ...(emailOk(draft.email) ? {} : { email: words.email }),
+    ...(resetBody(draft).reason.length >= REASON_LEAST ? {} : { reason: words.reason }),
+  };
+}
+
+/** What a refused reset says. */
+export function resetRefusal(error: unknown): string {
+  return error instanceof ApiError && error.refusal.kind === "not_found" ? en.hospitals.reset.noAccount : failureText(error);
 }

@@ -6,7 +6,7 @@ import { flushSync } from "react-dom";
 
 import type { Hospital, HospitalDraft, HospitalProblems } from "@/lib/hospitals";
 
-import { Foot, Pressed, showFirstProblem, Work } from "@/components/desk-panel";
+import { Foot, showFirstProblem, Work } from "@/components/desk-panel";
 import { OutcomeTitle } from "@/components/form-card";
 import { TextField } from "@/components/text-field";
 import { Button } from "@/components/ui/button";
@@ -30,11 +30,11 @@ import {
   hospitalBody,
   hospitalProblems,
   hospitalRefusal,
-  LEVELS,
   PREFIX_MOST,
 } from "@/lib/hospitals";
 import { en } from "@/strings/en";
 
+import { LevelChoice } from "./level-choice";
 import { Panel } from "./panel";
 
 const words = en.hospitals.form;
@@ -174,19 +174,6 @@ function Group({ title, help, children }: { title: string; help: string; childre
       <p className="text-secondary-foreground">{help}</p>
       {children}
     </section>
-  );
-}
-
-function LevelChoice({ level, problem, disabled, onChange }: { level: number | null; problem?: string; disabled: boolean; onChange: (level: number) => void }) {
-  const id = useId();
-  return (
-    <div role="group" aria-labelledby={id} aria-describedby={problem ? `${id}-problem` : undefined} className="flex flex-col gap-1.5">
-      <span id={id} className="font-semibold">{words.level}</span>
-      <div className="flex flex-wrap gap-2">
-        {LEVELS.map(one => <Pressed key={one} pressed={one === level} disabled={disabled} onClick={() => onChange(one)}>{words.levelOf(one)}</Pressed>)}
-      </div>
-      {problem && <p id={`${id}-problem`} data-problem className="text-sm font-semibold text-problem-foreground">{problem}</p>}
-    </div>
   );
 }
 

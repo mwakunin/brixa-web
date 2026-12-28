@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Part } from "@/components/work-list";
 import { useHospitals } from "@/hooks/use-hospitals";
+import { sentBody } from "@/hooks/use-repeat-safe";
 import { apiNow } from "@/lib/api/clock";
 import { failureText } from "@/lib/api/refusal";
 import { useSession } from "@/lib/auth-client";
@@ -21,23 +22,31 @@ import { isSupport, linkLapsed } from "@/lib/hospitals";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
+import { CorrectDetails } from "./correct-details";
 import { InviteAgain } from "./invite-again";
 import { NewHospital } from "./new-hospital";
+import { RESET_TWO_STEP, ResetTwoStep } from "./reset-two-step";
 
 const words = en.hospitals;
 
-/** The hospital whose first administrator is being invited again, as the list had it when opened. */
-interface Inviting { hospital: Hospital; awaited: AwaitedAdmin }
+/** What was opened from the list, with the hospital as the list had it then; nothing leaves the form that adds one. */
+type Opened
+  = | { kind: "invite"; hospital: Hospital; awaited: AwaitedAdmin }
+    | { kind: "correct"; hospital: Hospital }
+    | { kind: "reset" }
+    | null;
 
 /**
- * Hospitals: those on Brixa on the left; on the right adding one, or inviting
- * again the first administrator of one nobody has joined. It is
- * Brixa support's, who work at no hospital, so it stands outside the desks
+ * Hospitals: those on Brixa on the left; on the right adding one, correcting
+ * one's details, inviting again the first administrator of one nobody has
+ * joined, or resetting someone's two-step sign-in. It is Brixa support's, who work at no hospital, so it stands outside the desks
  * and names no facility. Anyone else is told so, and the API refuses them.
  */
 export function Hospitals() {
   const { data: session } = useSession();
-  const [inviting, setInviting] = useState<Inviting | null>(null);
+  // A reset left waiting for its answer is shown again for its Try again.
+  const [opened, setOpened] = useState<Opened>(() => (sentBody(RESET_TWO_STEP) !== null ? { kind: "reset" } : null));
+  const close = () => setOpened(null);
   if (!isSupport(session?.user)) {
     return (
       <CenteredPage>
@@ -61,22 +70,32 @@ export function Hospitals() {
         <SignOutButton className="text-link" />
       </header>
       <main className="flex min-h-0 w-full flex-1 gap-5 px-6 py-4">
-        <HospitalList invitingId={inviting?.hospital.id ?? null} onInvite={setInviting} />
-        {inviting && <InviteAgain key={inviting.hospital.id} {...inviting} onClose={() => setInviting(null)} />}
+        <HospitalList opened={opened} onOpen={setOpened} />
+        {opened?.kind === "invite" && <InviteAgain key={opened.hospital.id} hospital={opened.hospital} awaited={opened.awaited} onClose={close} />}
+        {opened?.kind === "correct" && <CorrectDetails key={opened.hospital.id} hospital={opened.hospital} onClose={close} />}
+        {opened?.kind === "reset" && <ResetTwoStep onClose={close} />}
         {/* Put away, not taken down, so what was typed in it is still there. */}
-        <div className={inviting ? "hidden" : "contents"}><NewHospital /></div>
+        <div className={opened ? "hidden" : "contents"}><NewHospital /></div>
       </main>
     </div>
   );
 }
 
-function HospitalList({ invitingId, onInvite }: { invitingId: string | null; onInvite: (inviting: Inviting) => void }) {
+function HospitalList({ opened, onOpen }: { opened: Opened; onOpen: (opened: Opened) => void }) {
   const { data: hospitals, error, refetch } = useHospitals();
   return (
     <section aria-label={words.list} className="flex min-h-0 w-[300px] shrink-0 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-5 lg:w-[340px] xl:w-[360px] 2xl:w-[400px]">
+      <Button
+        variant="quiet"
+        aria-pressed={opened?.kind === "reset"}
+        className="flex-none self-start aria-pressed:border-2 aria-pressed:border-selected aria-pressed:bg-selected-tint"
+        onClick={() => onOpen({ kind: "reset" })}
+      >
+        {words.reset.title}
+      </Button>
       {hospitals && (
         <Part title={words.list} count={hospitals.length}>
-          {hospitals.map(hospital => <HospitalRow key={hospital.id} hospital={hospital} chosen={hospital.id === invitingId} onInvite={onInvite} />)}
+          {hospitals.map(hospital => <HospitalRow key={hospital.id} hospital={hospital} opened={opened !== null && opened.kind !== "reset" && opened.hospital.id === hospital.id ? opened.kind : null} onOpen={onOpen} />)}
         </Part>
       )}
       {!hospitals && !error && <p role="status" className="text-muted-foreground">{words.reading}</p>}
@@ -90,8 +109,9 @@ function HospitalList({ invitingId, onInvite }: { invitingId: string | null; onI
   );
 }
 
-function HospitalRow({ hospital, chosen, onInvite }: { hospital: Hospital; chosen: boolean; onInvite: (inviting: Inviting) => void }) {
+function HospitalRow({ hospital, opened, onOpen }: { hospital: Hospital; /** What is open on the right about this one. */ opened: "invite" | "correct" | null; onOpen: (opened: Opened) => void }) {
   const awaited = hospital.awaitedAdmin;
+  const chosen = opened !== null;
   return (
     <li
       aria-current={chosen ? "true" : undefined}
@@ -109,8 +129,11 @@ function HospitalRow({ hospital, chosen, onInvite }: { hospital: Hospital; chose
         </span>
       )}
       {/* The API invites nobody to a suspended hospital. */}
-      {awaited && hospital.status === "active" && !chosen && (
-        <Button variant="quiet" className="mt-1.5" aria-label={words.again.openOne(hospital.name)} onClick={() => onInvite({ hospital, awaited })}>{words.again.open}</Button>
+      {awaited && hospital.status === "active" && opened !== "invite" && (
+        <Button variant="quiet" className="mt-1.5" aria-label={words.again.openOne(hospital.name)} onClick={() => onOpen({ kind: "invite", hospital, awaited })}>{words.again.open}</Button>
+      )}
+      {opened !== "correct" && (
+        <Button variant="quiet" className="mt-1.5" aria-label={words.correct.openOne(hospital.name)} onClick={() => onOpen({ kind: "correct", hospital })}>{words.correct.open}</Button>
       )}
     </li>
   );

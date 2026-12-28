@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import type { AdminDraft, AdminProblems, AwaitedAdmin, Hospital } from "@/lib/hospitals";
@@ -19,7 +19,7 @@ import { waitingIn } from "@/lib/api/repeat-safe";
 import { ADMIN_NAME_MOST, adminBody, adminProblems, EMAIL_MOST, hospitalRefusal } from "@/lib/hospitals";
 import { en } from "@/strings/en";
 
-import { Panel } from "./panel";
+import { Panel, PanelHead } from "./panel";
 
 const words = en.hospitals.again;
 
@@ -32,12 +32,10 @@ const words = en.hospitals.again;
 export function InviteAgain({ hospital, awaited, onClose }: { hospital: Pick<Hospital, "id" | "name">; awaited: AwaitedAdmin; onClose: () => void }) {
   const queryClient = useQueryClient();
   const work = useRef<HTMLDivElement>(null);
-  const head = useRef<HTMLHeadingElement>(null);
   const action = `hospitals:invite:${hospital.id}`;
   const [typed, setTyped] = useState<AdminDraft>(() => sentBody<AdminDraft>(action) ?? { adminName: awaited.name, adminEmail: awaited.email });
   const [problems, setProblems] = useState<AdminProblems>({});
   const [sent, setSent] = useState<AwaitedAdmin | null>(null);
-  useEffect(() => head.current?.focus(), []);
 
   const invite = useRepeatSafe<AdminDraft, AwaitedAdmin>(action, async ({ body }, signal) => {
     try {
@@ -91,10 +89,7 @@ export function InviteAgain({ hospital, awaited, onClose }: { hospital: Pick<Hos
 
   return (
     <Panel label={words.title}>
-      <div className="flex-none border-b border-secondary px-6 py-3.5">
-        <h1 ref={head} tabIndex={-1} className="text-name font-bold">{words.title}</h1>
-        <p className="text-secondary-foreground">{hospital.name}</p>
-      </div>
+      <PanelHead title={words.title} about={hospital.name} />
       <Work workRef={work}>
         <p>{words.help}</p>
         <div className="grid items-start gap-4 lg:grid-cols-2">

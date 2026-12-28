@@ -3,7 +3,27 @@ import { describe, expect, it } from "vitest";
 import { ApiError, refusalOf } from "@/lib/api/refusal";
 import { en } from "@/strings/en";
 
-import { addedByFirstPress, adminBody, adminProblems, BLANK_HOSPITAL, codeTaken, firstNumber, type Hospital, hospitalBody, type HospitalDraft, hospitalProblems, hospitalRefusal, isSupport, linkLapsed } from "./hospitals";
+import {
+  addedByFirstPress,
+  adminBody,
+  adminProblems,
+  BLANK_HOSPITAL,
+  codeTaken,
+  correctionBody,
+  detailsOf,
+  detailsProblems,
+  firstNumber,
+  type Hospital,
+  hospitalBody,
+  type HospitalDraft,
+  hospitalProblems,
+  hospitalRefusal,
+  isSupport,
+  linkLapsed,
+  resetBody,
+  resetProblems,
+  resetRefusal,
+} from "./hospitals";
 
 const words = en.hospitals.form.problems;
 const draft: HospitalDraft = { ...BLANK_HOSPITAL, name: " Mfano Hospital ", code: "mf-100", level: 4, adminName: "Asha Mfano", adminEmail: "asha@mfano.test" };
@@ -80,7 +100,7 @@ describe("the first number a patient is given", () => {
 describe("a code already on Brixa", () => {
   const taken = new ApiError(refusalOf(409, { message: "A facility with that KMHFR code already exists" }), 409);
   const pressed = new Date("2026-12-28T09:00:00Z");
-  const hospital: Hospital = { id: "1", name: "Mfano Hospital", kmhfrCode: "MF-100", kephLevel: 4, status: "active", createdAt: "2026-12-28T09:00:02Z", awaitedAdmin: null };
+  const hospital: Hospital = { id: "1", name: "Mfano Hospital", kmhfrCode: "MF-100", kephLevel: 4, county: null, status: "active", createdAt: "2026-12-28T09:00:02Z", awaitedAdmin: null };
 
   it("is told from other refusals, and said in words", () => {
     expect(codeTaken(taken)).toBe(true);
@@ -99,6 +119,46 @@ describe("a code already on Brixa", () => {
     expect(addedByFirstPress([{ ...hospital, createdAt: "2026-12-27T09:00:00Z" }], draft, pressed)).toBeNull();
     expect(addedByFirstPress([{ ...hospital, name: "Another Hospital" }], draft, pressed)).toBeNull();
     expect(addedByFirstPress([], draft, pressed)).toBeNull();
+  });
+});
+
+describe("correcting a hospital's details", () => {
+  const hospital: Hospital = { id: "1", name: "Mfano Hospital", kmhfrCode: "MF-100", kephLevel: 4, county: "Nakuru", status: "active", createdAt: "2026-12-28T09:00:02Z", awaitedAdmin: null };
+  const as = detailsOf(hospital);
+
+  it("starts from what the hospital has, and sends nothing while nothing differs", () => {
+    expect(as).toEqual({ name: "Mfano Hospital", code: "MF-100", level: 4, county: "Nakuru" });
+    expect(correctionBody(hospital, as)).toBeNull();
+    expect(correctionBody(hospital, { ...as, name: " Mfano Hospital ", code: "mf-100" })).toBeNull();
+    expect(correctionBody({ ...hospital, county: null }, detailsOf({ ...hospital, county: null }))).toBeNull();
+  });
+
+  it("sends only what was changed, and takes an emptied county off", () => {
+    expect(correctionBody(hospital, { ...as, code: "mf-101" })).toEqual({ kmhfrCode: "MF-101" });
+    expect(correctionBody(hospital, { ...as, name: "Mfano Mission Hospital", level: 5, county: " " })).toEqual({ name: "Mfano Mission Hospital", kephLevel: 5, county: null });
+  });
+
+  it("asks for a name and a code, as when the hospital was added", () => {
+    expect(detailsProblems({ ...as, name: " ", code: "MF 100", county: "N" })).toEqual({ name: words.name, code: words.code, county: words.county });
+    expect(detailsProblems(as)).toEqual({});
+  });
+});
+
+describe("resetting someone's two-step sign-in", () => {
+  const reset = en.hospitals.reset;
+
+  it("asks for an email and how they were checked, in more than a word", () => {
+    expect(resetProblems({ email: "asha", reason: "called   \n  " })).toEqual({ email: reset.problems.email, reason: reset.problems.reason });
+    expect(resetProblems({ email: "asha@mfano.test", reason: "Called the hospital" })).toEqual({});
+  });
+
+  it("sends the reason on one line, as the API takes it", () => {
+    expect(resetBody({ email: " asha@mfano.test ", reason: " Called the hospital.\nSpoke to Asha. " })).toEqual({ email: "asha@mfano.test", reason: "Called the hospital. Spoke to Asha." });
+  });
+
+  it("says when nobody has that email, and any other refusal in the API's words", () => {
+    expect(resetRefusal(new ApiError(refusalOf(404, { message: "No account with that email" }), 404))).toBe(reset.noAccount);
+    expect(resetRefusal(new ApiError(refusalOf(409, { code: "own_account", message: "Not your own." }), 409))).toBe("Not your own.");
   });
 });
 

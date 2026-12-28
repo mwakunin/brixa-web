@@ -19,7 +19,7 @@ Words in **bold** are the ones on the screen. Every name, number and price here 
 | 6 | Approve the prices | Finance manager, or a second administrator | Approvals |
 | 7 | Choose each clinic's consultation fee | Administrator | Setup |
 | 8 | Set up each lab test | Lab supervisor, or the administrator | Lab tests |
-| 9 | Connect M-Pesa | Brixa support, with the administrator | No screen yet |
+| 9 | Connect M-Pesa, if the hospital takes it | Administrator | Setup |
 | 10 | Load the patient list, once | Administrator | Load the sheets |
 | 11 | Load the opening stock, once, just before opening | Administrator | Load the sheets |
 | 12 | Check everything, then open | Everyone | Each person's desk |
@@ -50,7 +50,7 @@ Collect these first. Missing licence numbers and unfinished sheets are what hold
 - for each clinical member of staff: licence number and the last day it is valid
 - the lab's own list of tests: for each, what is taken from the patient, what is measured and in which unit, the usual ranges by sex and age, and the limits it treats as critical
 - the three sheets, described in [The three sheets](#the-three-sheets)
-- if the hospital takes M-Pesa: its paybill number. The paybill must be this hospital's alone
+- if the hospital takes M-Pesa: its paybill number, and the consumer key, consumer secret and passkey for it from Safaricom's Daraja portal. The paybill must be this hospital's alone. **Start on these early: Safaricom gives them out, not Brixa**
 
 **For each person:** a phone with an authenticator app, such as Google Authenticator or Microsoft Authenticator. Everyone signs in as themselves. Nobody shares an account.
 
@@ -71,7 +71,7 @@ This is done once for the whole system, by whoever runs the server. The commands
 2. Under **Add a hospital**, type the hospital's name, KMHFR code, county and level.
 3. Type the first administrator's full name and email.
 4. Look at **Patient numbers**. A new hospital can leave them as they are. One moving from paper types the next number after the highest it has used: if the last outpatient was 4210, type 4211.
-5. **Check everything.** After this, only the administrator's name and email can be corrected here.
+5. **Check the patient numbers.** Once the hospital is added, they cannot be changed. The rest can be corrected here later.
 6. Press **Add the hospital and invite its administrator**.
 
 The administrator is emailed a link that works for 7 days. Until they join, the hospital's row says who it is waiting for.
@@ -182,12 +182,20 @@ For each one, press **Set up**, then:
 
 ### 9. Connect M-Pesa
 
-*Brixa support's technical team, with the administrator*
+*The administrator, on Setup*
 
-**This has no screen in Brixa yet.** It is done through the API, and only from the administrator's own account, not from a Brixa support account. Agree a time to do it together. Nobody should send anyone a password or an authenticator code.
+Skip this if the hospital does not take M-Pesa. Until it is done, the cashier can still take cash, card and bank payments.
 
-- **The paybill.** This needs the paybill number and three secret values from Safaricom's Daraja portal: the consumer key, the consumer secret and the passkey. Until it is done, the cashier can still take cash, card and bank payments.
-- **The name on text messages.** Brixa support can set this, if the hospital has its own registered sender name. Otherwise messages go out under the system's name.
+**Ask Brixa support first whether the system is switched to live M-Pesa.** Until it is, real keys are refused. Whoever runs the server switches it once, when the first hospital goes live (`MPESA_ENV` in `docs/deployment.md`, in the `brixa-api` repository).
+
+1. Open **M-Pesa**.
+2. Type the **Paybill number**. Paste the **Consumer key**, **Consumer secret** and **Passkey** from Safaricom's Daraja portal. Each one is hidden and is never shown again, so nobody needs to send them to anyone, Brixa support included.
+3. Press **Connect M-Pesa**, then wait for Safaricom's answer. The screen checks by itself.
+4. When it says **M-Pesa is connected**, it is done.
+
+The passkey is only tried when the cashier first sends a prompt to a phone. If prompts fail on the first day, type all four again.
+
+**The name on text messages.** If the hospital has its own registered sender name, tell Brixa support. It has no screen yet, so it goes to the technical team. Otherwise messages go out under the system's name.
 
 ### 10. Load the patient list
 
@@ -219,7 +227,7 @@ Then check the live hospital without creating anyone:
 - [ ] Each clinic shows the right fee
 - [ ] Lab tests shows nothing under **Not set up yet**, and every range has been checked by a second person
 - [ ] Stock shows what was counted
-- [ ] If M-Pesa is used, Brixa support has confirmed the paybill is connected
+- [ ] If M-Pesa is used, Setup says it is connected
 - [ ] The printer works at each desk that prints
 - [ ] Everyone's backup codes are kept somewhere safe
 
@@ -321,7 +329,7 @@ It holds up to 10,000 patients, in one file. If the register is longer, speak to
 | A staff invitation was lost, expired or sent to the wrong address | On Staff, open the invitation. Press **Withdraw invitation** if it still works, then send a new one |
 | Someone forgot their password | They press the forgotten password link on the sign-in page. The email's link works for one hour |
 | Someone lost their phone | They press **Use a backup code instead** when asked for a code |
-| Someone lost their phone and their backup codes | Brixa support can reset their two-step sign-in. This has no screen yet, so it goes to the technical team. Make sure it is really that person asking |
+| Someone lost their phone and their backup codes | They ask Brixa support, who first call a number they already have, to be sure it is really them. Then on Hospitals, support presses **Reset someone's two-step sign-in**. The person signs in with their password and sets up the app again |
 | The code from the app is refused | Set the phone to get its time automatically, then type the code showing now |
 | "Too many wrong codes" | Wait 15 minutes, then try again |
 | Someone signs in but a desk is missing | On Staff, open them and check their roles |
@@ -351,4 +359,7 @@ It holds up to 10,000 patients, in one file. If the register is longer, speak to
 | The doctor cannot find a lab test | On Lab tests, look under **Not set up yet** and **Not in use**. See step 8 |
 | The doctor cannot order a lab test because it has no price | Ask for its price on the Prices desk, starting today, and have it approved |
 | A usual range or critical limit is wrong | On Lab tests, open the test and press **Change**. Results already given keep the range they were judged by, so have the lab look at those again |
-| The hospital's name, KMHFR code, level or county is wrong | Ask Brixa support. None of these can be changed on a screen |
+| The hospital's name, KMHFR code, level or county is wrong | Ask Brixa support, who press **Correct the details** on Hospitals. Receipts already printed keep the old ones |
+| Setup says Safaricom does not recognise the consumer key or secret | Press **Change the paybill or its keys** and paste them again. If they are right, ask Brixa support whether the system is switched to live M-Pesa |
+| Setup says Safaricom has not accepted the paybill | If another system used this paybill before, delete its registration on the Daraja portal, then press **Ask Safaricom again** |
+| An M-Pesa payment does not show on the patient's bill | The cashier finds it among the payments waiting to be matched, and chooses it |

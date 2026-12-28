@@ -213,6 +213,7 @@ export interface paths {
                                 name: string;
                                 kmhfrCode: string;
                                 kephLevel: number;
+                                county: string | null;
                                 /** @enum {string} */
                                 status: "active" | "suspended";
                                 createdAt: string;
@@ -311,6 +312,7 @@ export interface paths {
                             name: string;
                             kmhfrCode: string;
                             kephLevel: number;
+                            county: string | null;
                             /** @enum {string} */
                             status: "active" | "suspended";
                             createdAt: string;
@@ -413,6 +415,143 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/superadmin/facilities/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Correct a facility's name, KMHFR code, level or county
+         * @description For what was typed wrong at onboarding, or has changed since. Only the fields sent are changed. A document already issued keeps what it was issued with; the next one prints the correction. Audited in the facility's log, with the old and new values.
+         */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            /** @description What to correct */
+            requestBody: {
+                content: {
+                    "application/json": {
+                        name?: string;
+                        kmhfrCode?: string;
+                        kephLevel?: number;
+                        county?: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description Corrected */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** Format: uuid */
+                            id: string;
+                            name: string;
+                            kmhfrCode: string;
+                            kephLevel: number;
+                            county: string | null;
+                            /** @enum {string} */
+                            status: "active" | "suspended";
+                            createdAt: string;
+                        };
+                    };
+                };
+                /** @description Not signed in */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Not platform staff */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description No such facility */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Duplicate KMHFR code */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            message: string;
+                        };
+                    };
+                };
+                /** @description Invalid request */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example false */
+                            success: boolean;
+                            /**
+                             * @example {
+                             *       "name": "ZodError",
+                             *       "issues": [
+                             *         {
+                             *           "code": "custom",
+                             *           "path": [],
+                             *           "message": "Give at least one field to correct"
+                             *         }
+                             *       ]
+                             *     }
+                             */
+                            error: {
+                                issues: {
+                                    code: string;
+                                    path: (string | number)[];
+                                    message?: string;
+                                }[];
+                                name: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
         trace?: never;
     };
     "/superadmin/facilities/{id}/admin-invitation": {
@@ -43468,6 +43607,7 @@ export interface paths {
                                 shortcode: string;
                                 urlsRegisteredAt: string | null;
                                 lastRegistrationError: string | null;
+                                lastRegistrationAt: string | null;
                                 callbackUrls: {
                                     confirmation: string;
                                     validation: string;
@@ -43581,6 +43721,7 @@ export interface paths {
                                 shortcode: string;
                                 urlsRegisteredAt: string | null;
                                 lastRegistrationError: string | null;
+                                lastRegistrationAt: string | null;
                                 callbackUrls: {
                                     confirmation: string;
                                     validation: string;
@@ -43767,6 +43908,7 @@ export interface paths {
                                 shortcode: string;
                                 urlsRegisteredAt: string | null;
                                 lastRegistrationError: string | null;
+                                lastRegistrationAt: string | null;
                                 callbackUrls: {
                                     confirmation: string;
                                     validation: string;
@@ -43931,6 +44073,7 @@ export interface paths {
                                 shortcode: string;
                                 urlsRegisteredAt: string | null;
                                 lastRegistrationError: string | null;
+                                lastRegistrationAt: string | null;
                                 callbackUrls: {
                                     confirmation: string;
                                     validation: string;

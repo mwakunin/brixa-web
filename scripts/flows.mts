@@ -217,8 +217,10 @@ async function holdRead(on: Page, call: (url: URL) => boolean): Promise<{ answer
   };
 }
 
-/** The newest link to `linkPath` emailed to `to` since `since`, from the development API's mail folder. */
-async function emailedLink(to: string, linkPath: string, since: number): Promise<string> {
+interface Mail { to: string; subject: string; body: string; at: string }
+
+/** What `find` finds in the newest email to `to` since `since` that has it, from the development API's mail folder. */
+async function inEmail(to: string, since: number, what: string, find: (mail: Mail) => string | undefined): Promise<string> {
   for (let tries = 0; tries < 40; tries++) {
     let names: string[] = [];
     try {
@@ -228,16 +230,21 @@ async function emailedLink(to: string, linkPath: string, since: number): Promise
       // Not made yet: the API has kept no email so far.
     }
     for (const name of names) {
-      const mail = JSON.parse(await readFile(path.join(DEV_MAIL_DIR, name), "utf8")) as { to: string; body: string; at: string };
+      const mail = JSON.parse(await readFile(path.join(DEV_MAIL_DIR, name), "utf8")) as Mail;
       if (Date.parse(mail.at) < since)
         break;
-      const link = mail.to === to ? mail.body.match(new RegExp(`https?://\\S+${linkPath}\\?token=[\\w-]+`))?.[0] : undefined;
-      if (link)
-        return link;
+      const found = mail.to === to ? find(mail) : undefined;
+      if (found)
+        return found;
     }
     await new Promise(resolve => setTimeout(resolve, 500));
   }
-  throw new Error(`no email to ${to} with a ${linkPath} link in ${DEV_MAIL_DIR}. Is the API running in development, with no mail provider?`);
+  throw new Error(`no email to ${to} with ${what} in ${DEV_MAIL_DIR}. Is the API running in development, with no mail provider?`);
+}
+
+/** The newest link to `linkPath` emailed to `to` since `since`. */
+function emailedLink(to: string, linkPath: string, since: number): Promise<string> {
+  return inEmail(to, since, `a ${linkPath} link`, mail => mail.body.match(new RegExp(`https?://\\S+${linkPath}\\?token=[\\w-]+`))?.[0]);
 }
 
 async function fillSignIn(page: Page, email: string, password: string): Promise<void> {
@@ -10725,7 +10732,7 @@ const labTestsFlow: Flow = {
 
 const hospitalsFlow: Flow = {
   name: "hospitals",
-  about: "Brixa support adds a hospital and its first administrator is invited; nobody else is let in",
+  about: "Brixa support adds a hospital and its first administrator is invited, again to a corrected email; corrects its name and code through a lost answer; resets the two-step sign-in of someone who lost their phone, who then sets it up again; nobody else is let in",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -10855,11 +10862,191 @@ const hospitalsFlow: Flow = {
       expect("the name typed", await field("Hospital's name").inputValue(), `${NAME} again`);
     });
 
+    await step("its details are corrected: nothing changed says so, a code already on Brixa is refused, and only what was changed is sent, through a lost answer", async () => {
+      const row = list.getByRole("listitem").filter({ hasText: NAME });
+      await row.getByRole("button", { name: `Correct the details of ${NAME}` }).click();
+      const correct = page.getByRole("region", { name: "Correct the hospital's details" });
+      const save = correct.getByRole("button", { name: "Save the correction" });
+      const typed = (label: string) => correct.getByLabel(label, { exact: true });
+      expect("the code, as it is", await typed("KMHFR code").inputValue(), CODE);
+      await save.click();
+      await correct.getByText("Nothing has changed.").waitFor();
+      await typed("KMHFR code").fill("DEV-00001");
+      await save.click();
+      await alert(page, "A hospital with this KMHFR code is on Brixa already").waitFor();
+      await typed("KMHFR code").fill(`${CODE}-B`);
+      await typed("Hospital's name").fill(`${NAME} Mission`);
+      const calls = (url: URL) => /^\/superadmin\/facilities\/[^/]+$/.test(url.pathname);
+      const bodies: unknown[] = [];
+      await page.route(calls, async (route) => {
+        if (route.request().method() !== "PATCH")
+          return route.fallback();
+        bodies.push(route.request().postDataJSON());
+        const answer = await route.fetch();
+        return bodies.length === 1 ? route.abort() : route.fulfill({ response: answer });
+      });
+      await save.click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("the name, held as sent", await typed("Hospital's name").isDisabled(), true);
+      await correct.getByRole("button", { name: "Try again" }).click();
+      await page.getByRole("heading", { name: "The hospital's details are corrected" }).waitFor();
+      await page.unroute(calls);
+      const sent = { name: `${NAME} Mission`, kmhfrCode: `${CODE}-B` };
+      expect("only what was changed, sent twice alike", bodies, [sent, sent]);
+      await list.getByRole("listitem").filter({ hasText: `${NAME} Mission` }).getByText(`KMHFR ${CODE}-B · Level 4`).waitFor();
+      await page.getByRole("button", { name: "Close" }).click();
+    });
+
+    await step("someone who lost their phone and backup codes: how they were checked is asked for, an email nobody has is said, and once reset they are told by email and set up two-step sign-in again", async () => {
+      const who = await newcomer("lost-phone");
+      const resetSince = Date.now();
+      await page.getByRole("button", { name: "Reset someone's two-step sign-in" }).click();
+      const reset = page.getByRole("region", { name: "Reset someone's two-step sign-in" });
+      const send = reset.getByRole("button", { name: "Reset their two-step sign-in" });
+      await send.click();
+      await reset.getByText("Type an email address, like name@example.com.").waitFor();
+      await reset.getByText("Say how you checked, in a sentence.").waitFor();
+      await reset.getByLabel("Their email").fill(madeUp("nobody"));
+      await reset.getByLabel("How you checked who they are").fill("Flows: called the hospital's own number.\nSpoke to them.");
+      await send.click();
+      await alert(page, "No account uses this email.").waitFor();
+      await reset.getByLabel("Their email").fill(who.email);
+      await send.click();
+      await page.getByRole("heading", { name: "Their two-step sign-in is reset" }).waitFor();
+      await page.getByText(`${who.email} is signed out everywhere, and is told by email.`).waitFor();
+      await inEmail(who.email, resetSince, "word of the reset", mail => (mail.subject === "Your Brixa HMIS two-step sign-in was reset" ? mail.subject : undefined));
+      const theirs = await browser.newContext();
+      try {
+        const their = await theirs.newPage();
+        await authRoom(1);
+        await their.goto(`${APP_URL}/sign-in`);
+        await their.getByLabel("Email").fill(who.email);
+        await their.getByLabel("Password").fill(who.password);
+        await their.getByRole("button", { name: "Sign in" }).click();
+        await their.waitForURL("**/set-up-sign-in**");
+      }
+      finally {
+        await theirs.close();
+      }
+    });
+
     await context.close();
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, staffFlow, setupFlow, labTestsFlow, pricesFlow, reportsFlow, samePersonFlow, leftFlow, leftShiftFlow, hospitalsFlow];
+const mpesaFlow: Flow = {
+  name: "mpesa",
+  about: "the administrator connects M-Pesa on Setup, the flow answering in the API's place so nothing reaches Safaricom: told what is missing, sent through a lost answer under one key; a refused key is said in words; changed, Safaricom refuses the paybill, is asked again, and accepts it; no secret or callback address stays on the screen",
+  async run(browser, step) {
+    const admin = await elsewhereAs("admin");
+    const context = await browser.newContext({ storageState: await admin.storageState() });
+    const page = await context.newPage();
+    const SECRETS = { consumerKey: "flows-made-up-key", consumerSecret: "flows-made-up-secret", passkey: "flows-made-up-passkey" };
+    const panel = page.getByRole("region", { name: "M-Pesa", exact: true });
+    const typeAll = async () => {
+      await panel.getByLabel("Consumer key").fill(SECRETS.consumerKey);
+      await panel.getByLabel("Consumer secret").fill(` ${SECRETS.consumerSecret} `);
+      await panel.getByLabel("Passkey").fill(SECRETS.passkey);
+    };
+
+    // Saving for real would ask Safaricom, and replace a paybill whose secrets nobody can read back: the flow answers instead.
+    const TOKEN = "flows-callback-token";
+    const url = `https://api.example.test/webhooks/mpesa/${TOKEN}/`;
+    let settings: Record<string, unknown> | null = null;
+    let tries = 0;
+    const puts: { key: string | undefined; body: unknown }[] = [];
+    let asked = 0;
+    const tried = (error: string | null) => {
+      const at = new Date(Date.now() + ++tries).toISOString();
+      settings = { ...settings, lastRegistrationError: error, lastRegistrationAt: at, urlsRegisteredAt: error === null ? at : null };
+    };
+    await page.route(target => target.pathname.startsWith("/mpesa/settings"), async (route) => {
+      const call = route.request();
+      if (call.method() === "OPTIONS")
+        return route.fallback();
+      const answer = () => route.fulfill({ status: 200, headers: { "access-control-allow-origin": APP_URL, "access-control-allow-credentials": "true" }, json: { settings } });
+      if (call.method() === "PUT") {
+        const body = call.postDataJSON() as { shortcode: string };
+        puts.push({ key: call.headers()["idempotency-key"], body });
+        settings = { lastRegistrationError: null, lastRegistrationAt: null, callbackTokenRotatedAt: null, previousToken: null, ...settings, shortcode: body.shortcode, urlsRegisteredAt: null, callbackUrls: { confirmation: `${url}confirmation`, validation: `${url}validation`, stk: `${url}stk` } };
+        return puts.length === 1 ? route.abort("connectionreset") : answer();
+      }
+      if (call.method() === "POST")
+        asked++;
+      return answer();
+    });
+
+    await step("the API answers the administrator alone about M-Pesa", async () => {
+      const facilityId = ((await (await admin.get(`${API_URL}/me/facilities`)).json()).facilities as { id: string; name: string }[]).find(one => one.name === "Sample Hospital")!.id;
+      const answered = await admin.get(`${API_URL}/mpesa/settings`, { headers: { "x-facility-id": facilityId } });
+      expect("the administrator", [answered.status(), Object.keys(await answered.json())], [200, ["settings"]]);
+      const finance = await elsewhereAs("finance");
+      expect("finance", (await finance.get(`${API_URL}/mpesa/settings`, { headers: { "x-facility-id": facilityId } })).status(), 403);
+      await finance.dispose();
+    });
+
+    await step("Setup says M-Pesa is not connected; an empty form says what is missing, and takes the keyboard to the first", async () => {
+      await page.goto(`${APP_URL}/setup`);
+      const row = page.getByRole("listitem").filter({ hasText: "Not connected" });
+      await row.getByRole("button", { name: "Open M-Pesa" }).click();
+      await panel.getByRole("button", { name: "Connect M-Pesa" }).click();
+      await panel.getByText("Type the paybill number: 5 to 7 digits.").waitFor();
+      expect("the three secrets, asked for", await panel.getByText("Paste the whole value from the Daraja portal").count(), 3);
+      expect("the keyboard, at the paybill", await focused(panel.getByLabel("Paybill number")), true);
+      expect("nothing sent", puts.length, 0);
+    });
+
+    await step("connected through a lost answer under one key, it waits for Safaricom, and the row says so", async () => {
+      await panel.getByLabel("Paybill number").fill("600 100");
+      await typeAll();
+      expect("the secret, hidden as typed", await panel.getByLabel("Consumer secret").getAttribute("type"), "password");
+      await panel.getByRole("button", { name: "Connect M-Pesa" }).click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("the paybill, held as sent", await panel.getByLabel("Paybill number").isDisabled(), true);
+      await panel.getByRole("button", { name: "Try again" }).click();
+      await panel.getByText("Waiting for Safaricom to accept the paybill").waitFor();
+      expect("one key", [puts.length, new Set(puts.map(one => one.key)).size, puts[0].key !== undefined], [2, 1, true]);
+      expect("what was sent, without the spaces pasted", puts[0].body, { shortcode: "600100", ...SECRETS });
+      await page.getByText("Paybill 600100 · not accepted by Safaricom yet").waitFor();
+    });
+
+    await step("a key Safaricom does not know is said by itself, in words", async () => {
+      tried("DarajaError | Daraja token request failed (400)");
+      await alert(page, "Safaricom does not recognise the consumer key or the consumer secret.").waitFor();
+      expect("asking again, which cannot help", await panel.getByRole("button", { name: "Ask Safaricom again" }).count(), 0);
+    });
+
+    await step("changed, all four are asked for again, the secrets empty; the old refusal is not shown as the new one", async () => {
+      await panel.getByRole("button", { name: "Change the paybill or its keys" }).click();
+      expect("the paybill, as it is", await panel.getByLabel("Paybill number").inputValue(), "600100");
+      for (const label of ["Consumer key", "Consumer secret", "Passkey"])
+        expect(label, await panel.getByLabel(label).inputValue(), "");
+      await typeAll();
+      await panel.getByRole("button", { name: "Connect M-Pesa" }).click();
+      await panel.getByText("Waiting for Safaricom to accept the paybill").waitFor();
+      expect("another key", new Set(puts.map(one => one.key)).size, 2);
+    });
+
+    await step("a paybill refused says what to do, and is asked again; accepted, it says so on both sides", async () => {
+      tried("DarajaError | Made up by pnpm flows");
+      await alert(page, "delete its old registration on the Daraja portal").waitFor();
+      await panel.getByRole("button", { name: "Ask Safaricom again" }).click();
+      await panel.getByText("Waiting for Safaricom to accept the paybill").waitFor();
+      expect("asked once", asked, 1);
+      tried(null);
+      await panel.getByRole("status").filter({ hasText: "M-Pesa is connected. Safaricom accepted paybill 600100" }).waitFor();
+      await page.getByText("Paybill 600100 · connected").waitFor();
+      const shown = await page.content();
+      for (const secret of [...Object.values(SECRETS), TOKEN])
+        expect(`${secret}, on the page`, shown.includes(secret), false);
+    });
+
+    await context.close();
+    await admin.dispose();
+  },
+};
+
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, staffFlow, setupFlow, mpesaFlow, labTestsFlow, pricesFlow, reportsFlow, samePersonFlow, leftFlow, leftShiftFlow, hospitalsFlow];
 
 // ---------------------------------------------------------------------------
 // The run
