@@ -18,10 +18,11 @@ Words in **bold** are the ones on the screen. Every name, number and price here 
 | 5 | Load the item list, with prices | Administrator | Load the sheets |
 | 6 | Approve the prices | Finance manager, or a second administrator | Approvals |
 | 7 | Choose each clinic's consultation fee | Administrator | Setup |
-| 8 | Set up lab tests and M-Pesa | Brixa support, with the administrator | No screen yet |
-| 9 | Load the patient list, once | Administrator | Load the sheets |
-| 10 | Load the opening stock, once, just before opening | Administrator | Load the sheets |
-| 11 | Check everything, then open | Everyone | Each person's desk |
+| 8 | Set up each lab test | Lab supervisor, or the administrator | Lab tests |
+| 9 | Connect M-Pesa | Brixa support, with the administrator | No screen yet |
+| 10 | Load the patient list, once | Administrator | Load the sheets |
+| 11 | Load the opening stock, once, just before opening | Administrator | Load the sheets |
+| 12 | Check everything, then open | Everyone | Each person's desk |
 
 The order matters in three places:
 
@@ -47,6 +48,7 @@ Collect these first. Missing licence numbers and unfinished sheets are what hold
 - the list of clinics, and the consultation fee at each
 - for each member of staff: full name, their own email address, and what they do
 - for each clinical member of staff: licence number and the last day it is valid
+- the lab's own list of tests: for each, what is taken from the patient, what is measured and in which unit, the usual ranges by sex and age, and the limits it treats as critical
 - the three sheets, described in [The three sheets](#the-three-sheets)
 - if the hospital takes M-Pesa: its paybill number. The paybill must be this hospital's alone
 
@@ -116,13 +118,14 @@ For each person:
 | Nurse | Triage | NCK |
 | Doctor | Consultation, results to review | KMPDC |
 | Clinical officer | Consultation, results to review | COC |
-| Lab technician, Lab supervisor | Laboratory | KMLTTB |
+| Lab technician | Laboratory | KMLTTB |
+| Lab supervisor | Laboratory, lab tests | KMLTTB |
 | Pharmacist | Pharmacy, stock, controlled drugs | PPB |
 | Pharmacy technician | Pharmacy, stock | PPB |
 | Storekeeper | Stock | |
 | Finance manager | Approvals, money, prices, reports | |
 | Auditor | Reports, to read only | |
-| Administrator | Staff, setup, approvals, money, prices, reports, stock, controlled drugs | |
+| Administrator | Staff, setup, lab tests, approvals, money, prices, reports, stock, controlled drugs | |
 
 "Stock" here means the stock, deliveries, counts and write-offs desks.
 
@@ -158,17 +161,35 @@ Open each clinic that charges, choose its **Consultation fee**, and save. The fe
 
 **Do this once the prices have started.** While a clinic's fee has no price in use, patients cannot be sent to that clinic. A clinic that charges nothing is left at **No fee**.
 
-### 8. Set up lab tests and M-Pesa
+### 8. Set up each lab test
+
+*The lab supervisor, or the administrator, on Lab tests*
+
+The item list gives a test its name and price. **Doctors cannot order it until it is also set up here.** Tests still to do wait under **Not set up yet**.
+
+For each one, press **Set up**, then:
+
+1. Choose **What is taken from the patient**, such as blood or urine.
+2. For a test such as HIV, choose under **Private records**. Only staff given those records will see its orders and results.
+3. Say what it measures, and how the result is given: **A number**, **One of a list** (such as Negative or Positive), or **In words**.
+4. For a number, type its unit and its **Usual ranges**. Add a range for each sex or age the lab treats differently. "Under age 12 years" stops on the day the patient turns 12. No two ranges may cover the same patients.
+5. Type the **Critical limits**, if the lab has any. Beyond them, the lab must record who was told before the result goes out.
+6. For one of a list, type the answers and tick those that are not normal.
+7. For a test that gives several results, such as a full blood count, press **Add another result**. Put them in the order the result slip should print them: this cannot be changed later.
+8. Press **Set up**.
+
+**Use the hospital's own reference list, and have a second person from the lab read every range back from the screen.** Brixa fills in none, and a wrong limit can hide a dangerous result.
+
+### 9. Connect M-Pesa
 
 *Brixa support's technical team, with the administrator*
 
-**These have no screen in Brixa yet.** They are set up through the API, and only from an account that works at the hospital, not from a Brixa support account. Agree a time to do it together. Nobody should send anyone a password or an authenticator code.
+**This has no screen in Brixa yet.** It is done through the API, and only from the administrator's own account, not from a Brixa support account. Agree a time to do it together. Nobody should send anyone a password or an authenticator code.
 
-- **Lab tests.** Loading a test on the item list gives it a price. Doctors cannot order it until it is also set up as a lab test, with its sample type, what is measured and the normal ranges. The administrator or the lab supervisor can do this. Have the lab's own list of ranges ready, and ask the lab supervisor to check them.
-- **M-Pesa.** This needs the paybill number and three secret values from Safaricom's Daraja portal: the consumer key, the consumer secret and the passkey. Only the administrator can do this. Until it is done, the cashier can still take cash, card and bank payments.
+- **The paybill.** This needs the paybill number and three secret values from Safaricom's Daraja portal: the consumer key, the consumer secret and the passkey. Until it is done, the cashier can still take cash, card and bank payments.
 - **The name on text messages.** Brixa support can set this, if the hospital has its own registered sender name. Otherwise messages go out under the system's name.
 
-### 9. Load the patient list
+### 10. Load the patient list
 
 *The administrator, on Load the sheets*
 
@@ -176,7 +197,7 @@ Do this only if the hospital has a paper register to bring in. [Sheet 3](#sheet-
 
 **It loads once.** Read the check carefully before you press load, above all the numbers and the rows marked **may be the same person**. Anyone it misses is registered at the front desk.
 
-### 10. Load the opening stock
+### 11. Load the opening stock
 
 *The administrator, on Load the sheets*
 
@@ -185,7 +206,7 @@ Do this only if the hospital has a paper register to bring in. [Sheet 3](#sheet-
 
 **It loads once.** After that, a wrong quantity is put right by a count or a write-off. Expired stock goes on the sheet as counted. Brixa never lets it be given out, and the pharmacist or storekeeper then asks to write it off.
 
-### 11. Check, then open
+### 12. Check, then open
 
 **Practise somewhere else.** Nothing is ever deleted from Brixa, so a made-up patient in the live hospital stays in its records, reports and takings. Ask Brixa support for a separate practice system, and take one made-up patient through every desk there: front desk, triage, consultation, lab, pharmacy and cashier.
 
@@ -196,7 +217,7 @@ Then check the live hospital without creating anyone:
 - [ ] Setup shows no warning about triage, clinics or the pharmacy store
 - [ ] On Prices, a few items show the right price today
 - [ ] Each clinic shows the right fee
-- [ ] The lab's tests can be found when ordering, and their ranges have been checked
+- [ ] Lab tests shows nothing under **Not set up yet**, and every range has been checked by a second person
 - [ ] Stock shows what was counted
 - [ ] If M-Pesa is used, Brixa support has confirmed the paybill is connected
 - [ ] The printer works at each desk that prints
@@ -327,5 +348,7 @@ It holds up to 10,000 patients, in one file. If the register is longer, speak to
 | New patients do not appear in triage | On Setup, check that exactly one triage point is in use |
 | Patients cannot be sent to a clinic, because its fee has no price today | Get the price approved. To keep patients moving meanwhile, set the clinic to **No fee** on Setup |
 | A medicine cannot be given out because it has no price | Ask for its price on the Prices desk, starting today, and have it approved |
-| The doctor cannot find a lab test | It is on the price list but not yet set up as a lab test. See step 8 |
+| The doctor cannot find a lab test | On Lab tests, look under **Not set up yet** and **Not in use**. See step 8 |
+| The doctor cannot order a lab test because it has no price | Ask for its price on the Prices desk, starting today, and have it approved |
+| A usual range or critical limit is wrong | On Lab tests, open the test and press **Change**. Results already given keep the range they were judged by, so have the lab look at those again |
 | The hospital's name, KMHFR code, level or county is wrong | Ask Brixa support. None of these can be changed on a screen |

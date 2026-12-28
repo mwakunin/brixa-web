@@ -76,19 +76,26 @@ export function useOpenVisits() {
 
 export const priceListKey = ["billable-items"] as const;
 
+export const labTestsKey = ["lab-tests"] as const;
+
+/** Whether a desk reads a list afresh each time it is opened, for one that changes it, rather than use what was read minutes ago. */
+interface Reading { afresh?: boolean }
+
 /** The lab's tests (`GET /lab-tests`), and the item catalogue with today's cash prices (`GET /billable-items`). */
-export function useLabTests() {
+export function useLabTests({ afresh = false }: Reading = {}) {
   return useQuery({
-    queryKey: ["lab-tests"],
+    queryKey: labTestsKey,
     queryFn: async () => (await unwrap(api.GET("/lab-tests"))).tests,
     staleTime: 5 * 60_000,
+    refetchOnMount: afresh ? "always" : true,
   });
 }
 
-export function usePriceList() {
+export function usePriceList({ afresh = false }: Reading = {}) {
   return useQuery({
     queryKey: priceListKey,
     queryFn: async () => (await unwrap(api.GET("/billable-items"))).items,
     staleTime: 5 * 60_000,
+    refetchOnMount: afresh ? "always" : true,
   });
 }

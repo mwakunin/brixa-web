@@ -10535,6 +10535,194 @@ const setupFlow: Flow = {
   },
 };
 
+const labTestsFlow: Flow = {
+  name: "lab-tests",
+  about: "the lab supervisor sets up a lab item as a test: told what is missing and which ranges meet, what was typed kept while another test is open, set up once through a lost answer; changes a result's range and limit by one press through a lost answer; stops a result and uses it again, the only one in use never offered; marks the test private; stops the test and uses it again",
+  async run(browser, step) {
+    const { context } = await freshContext(browser);
+    const page = await context.newPage();
+    let admin: APIRequestContext | null = null;
+    let facilityId = "";
+    interface Shown { code: string; name: string; resultType: string; unit: string | null; choices: string[] | null; abnormalChoices: string[] | null; criticalLow: number | null; criticalHigh: number | null; isActive: boolean; ranges: unknown[] }
+    interface Test { id: string; name: string; specimenType: string; isActive: boolean; sensitiveCategory: string | null; analytes: Shown[] }
+    const NAME = `Flows test ${RUN}`;
+    const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
+    const ours = async () => (((await (await admin!.get(`${API_URL}/lab-tests`, { headers: as() })).json()).tests) as Test[]).filter(one => one.name === NAME);
+    const region = (name: string) => page.getByRole("region", { name, exact: true });
+    const list = (title: string) => page.getByRole("list", { name: new RegExp(`^${title} \\d+$`) });
+    const panel = region(NAME);
+    /** The first write to an address `call` matches is done by the API and its answer lost; the method, key and body of every such write. */
+    const loseAnswer = async (call: (url: URL) => boolean, method: string) => {
+      const sent: { method: string; key: string | undefined; body: unknown }[] = [];
+      let lost = false;
+      await page.route(call, async (route) => {
+        const request = route.request();
+        if (request.method() === "GET" || request.method() === "OPTIONS")
+          return route.fallback();
+        sent.push({ method: request.method(), key: request.headers()["idempotency-key"], body: request.postDataJSON() });
+        if (lost || request.method() !== method)
+          return route.continue();
+        lost = true;
+        await route.fetch();
+        await route.abort("connectionreset");
+      });
+      return { sent, stop: () => page.unroute(call) };
+    };
+
+    await step("a lab item on the price list that is no test yet waits under Not set up yet for the lab supervisor, with no price", async () => {
+      admin = await elsewhereAs("admin");
+      facilityId = ((await (await admin.get(`${API_URL}/me/facilities`)).json()).facilities as { id: string; name: string }[]).find(one => one.name === "Sample Hospital")!.id;
+      expect("the item, added", (await admin.post(`${API_URL}/billable-items`, { headers: as(), data: { code: `FLT-${RUN}`.toUpperCase(), name: NAME, category: "lab" } })).status(), 201);
+      await authRoom(1);
+      await signInAs(page, seeded("labsupervisor"), SEED_PASSWORD);
+      await page.waitForURL("**/lab");
+      await page.locator("header").getByRole("link", { name: "Lab tests", exact: true }).click();
+      await page.waitForURL("**/lab-tests");
+      await region("No test open").waitFor();
+      await list("Not set up yet").getByRole("listitem").filter({ hasText: NAME }).getByText("No price yet").waitFor();
+      await list("In use").getByRole("listitem").filter({ hasText: "Full blood count" }).getByText("Blood · 3 results").waitFor();
+    });
+
+    await step("empty, it says what is missing; two ranges for the same patients are refused by name, and nothing is sent", async () => {
+      await page.getByRole("button", { name: `Set up ${NAME}` }).click();
+      const press = panel.getByRole("button", { name: `Set up ${NAME}` });
+      await press.click();
+      await panel.getByText("Choose what is taken from the patient.").waitFor();
+      await panel.getByText("Choose how it is given.").waitFor();
+      await panel.getByRole("button", { name: "Blood", exact: true }).click();
+      expect("what was put right, no longer said", await panel.getByText("Choose what is taken from the patient.").count(), 0);
+      expect("named as the test", await panel.getByLabel("What it measures").inputValue(), NAME);
+      await panel.getByLabel("What it measures").fill("Flows level");
+      await panel.getByRole("button", { name: "A number" }).click();
+      await panel.getByLabel("Unit", { exact: true }).fill("g/dL");
+      const range = (place: number) => panel.getByRole("group", { name: `Range ${place}`, exact: true });
+      await range(1).getByRole("button", { name: "Female", exact: true }).click();
+      await range(1).getByLabel("From age", { exact: true }).fill("12");
+      await range(1).getByLabel("Lowest usual").fill("12");
+      await range(1).getByLabel("Highest usual").fill("16");
+      await panel.getByRole("button", { name: "Add a range" }).click();
+      await range(2).getByLabel("Lowest usual").fill("1,000");
+      await press.click();
+      await range(2).getByText("Type it without a comma").waitFor();
+      await range(2).getByLabel("Lowest usual").fill("11");
+      await press.click();
+      await range(2).getByText("This covers some of the same patients as range 1.").waitFor();
+      await range(2).getByLabel("Under age", { exact: true }).fill("12");
+      expect("what was put right, no longer said", await range(2).getByText("This covers some of the same patients").count(), 0);
+      await panel.getByLabel("Critical below").fill("7");
+      expect("not set up", (await ours()).length, 0);
+    });
+
+    await step("another result is added and moved first; what was typed is kept while another test is open; through a lost answer under one key, it is set up once, in that order", async () => {
+      await panel.getByRole("button", { name: "Add another result" }).click();
+      const second = panel.getByRole("group", { name: "Result 2", exact: true });
+      await second.getByLabel("What it measures").fill("Flows film");
+      await second.getByRole("button", { name: "One of a list" }).click();
+      await second.getByLabel("Answer 1", { exact: true }).fill("Not seen");
+      await second.getByLabel("Answer 2", { exact: true }).fill("Seen");
+      await second.getByLabel("Mark answer 2 as not normal").check();
+      await panel.getByRole("button", { name: "Move result 2 up" }).click();
+      await page.getByRole("button", { name: "Open Full blood count" }).click();
+      await region("Full blood count").getByText("Critical below 7 g/dL").waitFor();
+      await page.getByRole("button", { name: `Set up ${NAME}` }).click();
+      expect("the first result, as typed", await panel.getByRole("group", { name: "Result 1", exact: true }).getByLabel("What it measures").inputValue(), "Flows film");
+      const { sent, stop } = await loseAnswer(url => url.href === `${API_URL}/lab-tests`, "POST");
+      await panel.getByRole("button", { name: `Set up ${NAME}` }).click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      await panel.getByRole("button", { name: "Try again" }).click();
+      await panel.getByText(`${NAME} is set up. It has no price yet, so doctors cannot order it: ask for one on Prices.`).waitFor();
+      await stop();
+      expect("sent twice under one key", [sent.length, new Set(sent.map(one => one.key)).size, sent[0].key !== undefined], [2, 1, true]);
+      expect("set up once, as typed", (await ours()).map(one => [one.specimenType, one.isActive, one.sensitiveCategory, one.analytes.map(({ code, choices, abnormalChoices, criticalLow, ranges }) => ({ code, choices, abnormalChoices, criticalLow, ranges }))]), [["blood", true, null, [
+        { code: "FLOWS-FILM", choices: ["Not seen", "Seen"], abnormalChoices: ["Seen"], criticalLow: null, ranges: [] },
+        { code: "FLOWS-LEVEL", choices: null, abnormalChoices: null, criticalLow: 7, ranges: [{ sex: "any", ageFromDays: 0, ageToDays: 4383, low: 11, high: null }, { sex: "female", ageFromDays: 4383, ageToDays: null, low: 12, high: 16 }] },
+      ]]]);
+      await panel.getByText("Female, 12 years and over: 12 to 16 g/dL").waitFor();
+      await panel.getByText("Not normal: Seen").waitFor();
+      await list("In use").getByRole("listitem").filter({ hasText: NAME }).waitFor();
+    });
+
+    await step("a result changed: nothing changed says so; a range and a limit saved by one press, the limit's answer lost, each under its own key", async () => {
+      await panel.getByRole("button", { name: "Change Flows level" }).click();
+      const editor = region("Flows level");
+      const save = editor.getByRole("button", { name: "Save Flows level" });
+      await save.click();
+      await editor.getByText("Nothing has changed.").waitFor();
+      await editor.getByRole("group", { name: "Range 1", exact: true }).getByLabel("Highest usual").fill("14.5");
+      await editor.getByLabel("Critical below").fill("6.5");
+      const { sent, stop } = await loseAnswer(url => url.pathname.startsWith("/lab-analytes/"), "PATCH");
+      await save.click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("no way back while it is awaited", await editor.getByRole("button", { name: `Back to ${NAME}` }).count(), 0);
+      await editor.getByRole("button", { name: "Try again" }).click();
+      await panel.getByText("Flows level is saved.").waitFor();
+      await stop();
+      expect("the ranges, then the limit alone, both sent again under their keys", [sent.map(one => one.method), new Set(sent.map(one => one.key)).size, sent[1].body], [["PUT", "PATCH", "PUT", "PATCH"], 2, { criticalLow: 6.5 }]);
+      const level = (await ours())[0].analytes[1];
+      expect("both saved", [level.criticalLow, level.ranges], [6.5, [{ sex: "any", ageFromDays: 0, ageToDays: 4383, low: 11, high: 14.5 }, { sex: "female", ageFromDays: 4383, ageToDays: null, low: 12, high: 16 }]]);
+      await panel.getByText("Critical below 6.5 g/dL").waitFor();
+    });
+
+    await step("a result stopped waits under Results not in use; the one left is not offered to be stopped; the first is used again", async () => {
+      await panel.getByRole("button", { name: "Change Flows film" }).click();
+      await region("Flows film").getByRole("button", { name: "Stop using Flows film" }).click();
+      await panel.getByText("Flows film is no longer in use.").waitFor();
+      await panel.getByRole("list", { name: "Results not in use" }).getByText("Flows film").waitFor();
+      await panel.getByRole("button", { name: "Change Flows level" }).click();
+      await region("Flows level").getByText("This is the test's only result in use.").waitFor();
+      expect("not offered", await region("Flows level").getByRole("button", { name: "Stop using Flows level" }).count(), 0);
+      await region("Flows level").getByRole("button", { name: `Back to ${NAME}` }).click();
+      await panel.getByRole("button", { name: "Change Flows film" }).click();
+      await region("Flows film").getByRole("button", { name: "Use Flows film again" }).click();
+      await panel.getByText("Flows film is in use again.").waitFor();
+      expect("both in use", (await ours())[0].analytes.map(one => one.isActive), [true, true]);
+    });
+
+    await step("a result added empty says what is missing; in words, it goes last", async () => {
+      await panel.getByRole("button", { name: "Add a result" }).click();
+      const add = region("Add a result");
+      await add.getByRole("button", { name: "Add the result" }).click();
+      await add.getByText("Type what it measures.").waitFor();
+      await add.getByLabel("What it measures").fill("Flows note");
+      await add.getByRole("button", { name: "In words" }).click();
+      await add.getByRole("button", { name: "Add the result" }).click();
+      await panel.getByText("Flows note is saved.").waitFor();
+      expect("last", (await ours())[0].analytes.map(one => one.code), ["FLOWS-FILM", "FLOWS-LEVEL", "FLOWS-NOTE"]);
+    });
+
+    await step("marked private, the list says so; taking the mark off warns first; stopped, doctors cannot order it, and it is used again", async () => {
+      await panel.getByRole("button", { name: "HIV, STIs and TB" }).click();
+      await panel.getByRole("button", { name: `Save ${NAME}` }).click();
+      await panel.getByText(`${NAME} is saved.`).waitFor();
+      await list("In use").getByRole("listitem").filter({ hasText: NAME }).getByText("Private: HIV, STIs and TB").waitFor();
+      expect("the mark alone, saved", (await ours()).map(one => [one.sensitiveCategory, one.specimenType]), [["hiv", "blood"]]);
+      await panel.getByRole("button", { name: "Not private" }).click();
+      await panel.getByText("Taking the mark off shows this test's past orders and results").waitFor();
+      await panel.getByRole("button", { name: "HIV, STIs and TB" }).click();
+      await panel.getByRole("button", { name: `Stop using ${NAME}` }).click();
+      await panel.getByText(`${NAME} is no longer in use. Doctors cannot order it.`).waitFor();
+      await list("Not in use").getByRole("listitem").filter({ hasText: NAME }).waitFor();
+      expect("retired", (await ours()).map(one => one.isActive), [false]);
+      await panel.getByRole("button", { name: `Use ${NAME} again` }).click();
+      await panel.getByText(`${NAME} is in use again.`).waitFor();
+      expect("in use", (await ours()).map(one => one.isActive), [true]);
+    });
+
+    await step("a nurse is refused by the API, and the test made stops being used; it stays until a re-seed", async () => {
+      if (admin && facilityId !== "") {
+        const nurse = await elsewhereAs("triage");
+        for (const one of await ours()) {
+          expect("a nurse, refused", (await nurse.patch(`${API_URL}/lab-tests/${one.id}`, { headers: as(), data: { isActive: false } })).status(), 403);
+          expect("retiring the test", (await admin.patch(`${API_URL}/lab-tests/${one.id}`, { headers: as(), data: { isActive: false } })).status(), 200);
+        }
+        await nurse.dispose();
+      }
+      await admin?.dispose();
+      await context.close();
+    }, { always: true });
+  },
+};
+
 const hospitalsFlow: Flow = {
   name: "hospitals",
   about: "Brixa support adds a hospital and its first administrator is invited; nobody else is let in",
@@ -10671,7 +10859,7 @@ const hospitalsFlow: Flow = {
   },
 };
 
-const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, staffFlow, setupFlow, pricesFlow, reportsFlow, samePersonFlow, leftFlow, leftShiftFlow, hospitalsFlow];
+const FLOWS = [signInFlow, pickerFlow, invitationFlow, twoStepFlow, resetFlow, frontDeskFlow, registerFlow, detailsFlow, appointmentsFlow, triageFlow, consultationFlow, labFlow, rejectFlow, correctionFlow, resultsFlow, reviewFlow, cancelFlow, glassFlow, pharmacyFlow, cashierFlow, approvalsFlow, moneyFlow, storesFlow, countsFlow, writeOffsFlow, controlledFlow, loadSheetsFlow, staffFlow, setupFlow, labTestsFlow, pricesFlow, reportsFlow, samePersonFlow, leftFlow, leftShiftFlow, hospitalsFlow];
 
 // ---------------------------------------------------------------------------
 // The run
