@@ -115,6 +115,11 @@ describe("a code already on Brixa", () => {
     expect(addedByFirstPress([hospital], draft, pressed)).toBe(hospital);
   });
 
+  it("is its own still when its code was corrected since", () => {
+    const corrected = { ...hospital, kmhfrCode: "MF-101" };
+    expect(addedByFirstPress([corrected], draft, pressed)).toBe(corrected);
+  });
+
   it("is another's when it was here before, has another name, or waits for another administrator", () => {
     expect(addedByFirstPress([{ ...hospital, awaitedAdmin: { ...hospital.awaitedAdmin!, email: "colleague@mfano.test" } }], draft, pressed)).toBeNull();
     expect(addedByFirstPress([{ ...hospital, awaitedAdmin: null }], draft, pressed)).toBeNull();

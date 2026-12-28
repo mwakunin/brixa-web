@@ -46,7 +46,9 @@ function keepAsked(key: string, asked: Asked) {
  */
 export function MpesaPanel({ settings }: { settings: MpesaSettings | null }) {
   const head = useRef<HTMLHeadingElement>(null);
-  const [changing, setChanging] = useState(() => sentBody(SAVE_MPESA) !== null);
+  // Nothing connected yet is the form too, until it is saved: a first save whose answer was lost keeps its Try again
+  // when the paybill it connected is read meanwhile.
+  const [changing, setChanging] = useState(() => settings === null || sentBody(SAVE_MPESA) !== null);
   const [asked, setAsked] = useState(() => keptDraft<Asked>(ASKED));
   useEffect(() => head.current?.focus(), []);
 
