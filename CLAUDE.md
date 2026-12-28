@@ -35,7 +35,7 @@ Decided 2026-11-17 (`../api/ROADMAP.md` §1): the frontend is the next piece of 
 | Server state | TanStack Query, in memory only (section 4) |
 | API client | `openapi-fetch`, typed from `src/lib/api/schema.d.ts` |
 | Auth | Better Auth's React client, with its two-factor plugin. Invite-only: sign-in and accepting an invitation, no sign-up. Every sign-in asks for a code from an authenticator app after the password |
-| Styling | Tailwind 4, shadcn/ui (`radix-nova`, neutral), with each component's variants set once from the mockup's Rules board (44 px targets, its five type sizes). System fonts: nothing to download on a slow connection |
+| Styling | Tailwind 4, shadcn/ui (`radix-nova`, neutral), with each component's variants set once from the mockup's Rules board (44 px targets, its five type sizes). System fonts: nothing to download on a slow connection. The logo is `src/components/brand.tsx`, from `public/logo.svg` and `public/logo-tagline.svg`; the icon is `icon.svg`, the same file in `src/app/` and `public/` |
 | Tests | Vitest, on plain functions (`src/**/*.test.ts`) |
 | PWA | A manifest now. The service worker and offline support come with P6 |
 

@@ -1,21 +1,18 @@
+import Image from "next/image";
+
 import { en } from "@/strings/en";
 
-/** The mark alone: in the desks' header, and in front of the name. */
-export function BrandMark({ size }: { size: number }) {
-  return (
-    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 40 40">
-      <rect width="40" height="40" rx="8" fill="var(--primary)" />
-      <path d="M17 9h6v8h8v6h-8v8h-6v-8H9v-6h8z" fill="var(--primary-foreground)" />
-    </svg>
-  );
+/** The logo at the left of the desks' header. Pulled left by the margin inside its file, so its B lines up with the desk below. */
+export function HeaderLogo() {
+  return <Image src="/logo.svg" alt={en.app.name} width={157} height={40} loading="eager" className="-ml-1.5 flex-none" />;
 }
 
-/** The mark and the product's name, above the sign-in form and the pages like it. */
+/** The logo above an invitation, a password reset and the pages like them. */
 export function Brand() {
-  return (
-    <div className="flex items-center gap-3">
-      <BrandMark size={40} />
-      <span className="text-name font-bold tracking-[-0.01em]">{en.app.name}</span>
-    </div>
-  );
+  return <Image src="/logo.svg" alt={en.app.name} width={300} height={76} loading="eager" />;
+}
+
+/** The logo with what the letters stand for, above the sign-in form alone: smaller than this, the line cannot be read. */
+export function BrandWithTagline() {
+  return <Image src="/logo-tagline.svg" alt={en.app.nameInFull} width={420} height={144} loading="eager" className="h-auto max-w-full" />;
 }

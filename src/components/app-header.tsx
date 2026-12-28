@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-import { BrandMark } from "@/components/brand";
+import { HeaderLogo } from "@/components/brand";
 import { useWorking } from "@/components/facility-gate";
 import { SignOutButton } from "@/components/sign-out-button";
 import { useSession } from "@/lib/auth-client";
@@ -28,10 +28,7 @@ export function AppHeader() {
   const here = deskAt(pathname);
   return (
     <header className="flex flex-none flex-wrap items-center gap-x-4 gap-y-1 border-b border-border bg-card px-6 py-2">
-      <span className="flex items-center gap-2.5">
-        <BrandMark size={28} />
-        <span className="text-lg font-bold">{en.app.name}</span>
-      </span>
+      <HeaderLogo />
       <span className="text-muted-foreground">{facility.name}</span>
       {desks.length > 1
         ? (

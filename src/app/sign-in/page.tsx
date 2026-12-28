@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 
-import { Brand } from "@/components/brand";
+import { BrandWithTagline } from "@/components/brand";
 import { CenteredPage } from "@/components/centered-page";
 import { firstParam, safeNext } from "@/lib/navigation";
 import { en } from "@/strings/en";
@@ -18,7 +18,7 @@ export default async function SignInPage({ searchParams }: PageProps<"/sign-in">
   const { next } = await searchParams;
   return (
     <CenteredPage>
-      <Brand />
+      <BrandWithTagline />
       <SignInForm next={safeNext(firstParam(next))} />
       <p className="max-w-[420px] text-center text-muted-foreground">{en.signIn.byInvitation}</p>
     </CenteredPage>

@@ -11,6 +11,7 @@ import type { MembershipRole } from "@/lib/facility";
 export const en = {
   app: {
     name: "Brixa HMIS",
+    nameInFull: "Brixa HMIS, Hospital Management Information System",
     description: "The hospital's daily work, one screen per job.",
   },
   home: {

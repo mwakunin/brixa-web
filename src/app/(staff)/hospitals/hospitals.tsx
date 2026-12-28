@@ -5,7 +5,7 @@ import { useState } from "react";
 
 import type { AwaitedAdmin, Hospital } from "@/lib/hospitals";
 
-import { BrandMark } from "@/components/brand";
+import { HeaderLogo } from "@/components/brand";
 import { CenteredPage } from "@/components/centered-page";
 import { SignOutButton } from "@/components/sign-out-button";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -61,10 +61,7 @@ export function Hospitals() {
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
       <header className="flex flex-none flex-wrap items-center gap-x-4 gap-y-1 border-b border-border bg-card px-6 py-2">
-        <span className="flex items-center gap-2.5">
-          <BrandMark size={28} />
-          <span className="text-lg font-bold">{en.app.name}</span>
-        </span>
+        <HeaderLogo />
         <span className="text-muted-foreground">{words.support}</span>
         <span className="ml-auto text-muted-foreground">{session?.user.name}</span>
         <SignOutButton className="text-link" />
