@@ -16,7 +16,7 @@ import { useKeptDraft } from "@/hooks/use-kept-draft";
 import { sentBody, useOnceDone, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
 import { apiNow, apiTime } from "@/lib/api/clock";
-import { unwrap } from "@/lib/api/refusal";
+import { ApiError, EmptyAnswer, unwrap } from "@/lib/api/refusal";
 import { waitingIn } from "@/lib/api/repeat-safe";
 import {
   addedByFirstPress,
@@ -53,7 +53,17 @@ const firstSent = new Map<string, Date>();
 async function addHospital(key: string, draft: HospitalDraft, signal: AbortSignal): Promise<Added> {
   const body = hospitalBody(draft);
   const sentBefore = firstSent.get(key);
-  if (!sentBefore) {
+  // A list refused leaves the outcome awaited, as no answer does: Try again looks again.
+  const added = async (since: Date) => addedByFirstPress(await readHospitals(signal).catch((error: unknown) => {
+    throw error instanceof ApiError ? new EmptyAnswer(error.status ?? 200) : error;
+  }), draft, since);
+  if (sentBefore) {
+    // Looked for before it is sent again: its code may have been corrected since, and the API would then add it twice.
+    const ours = await added(sentBefore);
+    if (ours)
+      return { hospital: ours, admin: body.admin };
+  }
+  else {
     // Not known after the computer slept: any answer says it, and this computer's own clock may be wrong.
     if (apiTime.now() === null)
       await readHospitals(signal);
@@ -63,8 +73,8 @@ async function addHospital(key: string, draft: HospitalDraft, signal: AbortSigna
     return { hospital: await unwrap(api.POST("/superadmin/facilities", { body, signal })), admin: body.admin };
   }
   catch (error) {
-    // Sent again after no answer: the code may be taken by the first press's own hospital.
-    const ours = sentBefore && codeTaken(error) ? addedByFirstPress(await readHospitals(signal), draft, sentBefore) : null;
+    // The first press may have gone through only since the list was read: the code is then its own hospital's.
+    const ours = sentBefore && codeTaken(error) ? await added(sentBefore) : null;
     if (!ours)
       throw error;
     return { hospital: ours, admin: body.admin };

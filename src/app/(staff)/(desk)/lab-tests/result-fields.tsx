@@ -42,7 +42,7 @@ export function ResultFields({ draft, at, problems, held, kindFixed = false, onC
 
   return (
     <div className="flex min-w-0 flex-col gap-5">
-      <TextField className="max-w-[460px]" label={words.name} hint={words.nameHint} value={draft.name} maxLength={MOST.name} autoComplete="off" disabled={held} problem={problem("name")} onChange={event => onChange({ name: event.target.value })} />
+      <TextField className="max-w-[460px]" label={words.name} hint={words.nameHint} required value={draft.name} maxLength={MOST.name} autoComplete="off" disabled={held} problem={problem("name")} onChange={event => onChange({ name: event.target.value })} />
       <div className="flex min-w-0 flex-col gap-2">
         <span id={`${id}-kind`} className="font-semibold">{words.kind}</span>
         {kindFixed && draft.kind

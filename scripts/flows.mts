@@ -937,6 +937,8 @@ const changePasswordFlow: Flow = {
       await type(second, third);
       await alert(page, "may or may not have changed").waitFor();
       expect("the change, made at the API", made, 200);
+      expect("the way back, saying nothing was changed", await page.getByRole("link", { name: "Go back without changing it" }).count(), 0);
+      await page.getByRole("link", { name: "Back to your work" }).waitFor();
       person.password = third;
       await page.unroute(changeCall);
       await page.getByRole("button", { name: "Try again" }).click();
@@ -10864,7 +10866,7 @@ const labTestsFlow: Flow = {
     const page = await context.newPage();
     let admin: APIRequestContext | null = null;
     let facilityId = "";
-    interface Shown { code: string; name: string; resultType: string; unit: string | null; choices: string[] | null; abnormalChoices: string[] | null; criticalLow: number | null; criticalHigh: number | null; isActive: boolean; ranges: { high: number | null }[] }
+    interface Shown { id: string; code: string; name: string; resultType: string; unit: string | null; choices: string[] | null; abnormalChoices: string[] | null; criticalLow: number | null; criticalHigh: number | null; isActive: boolean; ranges: { high: number | null }[] }
     interface Test { id: string; name: string; specimenType: string; isActive: boolean; sensitiveCategory: string | null; analytes: Shown[] }
     const NAME = `Flows test ${RUN}`;
     const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
@@ -11113,6 +11115,20 @@ const labTestsFlow: Flow = {
       expect("both in use", (await ours())[0].analytes.map(one => one.isActive), [true, true]);
     });
 
+    await step("a result stopped through a lost answer, and used again by someone else before it is tried again, is said to be in use, as it is", async () => {
+      const { stop } = await loseAnswer(url => url.pathname.startsWith("/lab-analytes/"), "PATCH");
+      await panel.getByRole("button", { name: "Change Flows film" }).click();
+      await region("Flows film").getByRole("button", { name: "Stop using Flows film" }).click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      const film = (await ours())[0].analytes[0];
+      expect("stopped, though no answer came", film.isActive, false);
+      expect("another uses it again", (await admin!.patch(`${API_URL}/lab-analytes/${film.id}`, { headers: as(), data: { isActive: true } })).status(), 200);
+      await region("Flows film").getByRole("button", { name: "Try again" }).click();
+      await panel.getByText("Flows film is in use again.").waitFor();
+      await stop();
+      expect("in use still", (await ours())[0].analytes[0].isActive, true);
+    });
+
     await step("a result added empty says what is missing; in words, it goes last", async () => {
       await panel.getByRole("button", { name: "Add a result" }).click();
       const add = region("Add a result");
@@ -11250,7 +11266,7 @@ const hospitalsFlow: Flow = {
     });
 
     const since = Date.now();
-    await step("its answer lost, it says so and holds the form; tried again, it finds the hospital added once", async () => {
+    await step("its answer lost, it says so and holds the form; tried again, its code corrected meanwhile, it finds the hospital added once", async () => {
       const calls = (url: URL) => url.pathname === "/superadmin/facilities";
       const statuses: number[] = [];
       await page.route(calls, async (route) => {
@@ -11276,10 +11292,16 @@ const hospitalsFlow: Flow = {
       await add.click();
       await alert(page, "No answer: the connection dropped").waitFor();
       expect("the name, held as sent", await field("Hospital's name").isDisabled(), true);
+      const added = async () => ((await (await context.request.get(`${API_URL}/superadmin/facilities`)).json()).facilities as { id: string; name: string }[]).filter(one => one.name === NAME);
+      const [{ id }] = await added();
+      const correct = async (kmhfrCode: string) => expect(`the code, corrected to ${kmhfrCode}`, (await context.request.patch(`${API_URL}/superadmin/facilities/${id}`, { headers: { origin: APP_URL }, data: { kmhfrCode } })).status(), 200);
+      await correct(`${CODE}-X`);
       await form.getByRole("button", { name: "Try again" }).click();
       await page.getByRole("heading", { name: `${NAME} is on Brixa` }).waitFor();
       await page.unroute(calls);
-      expect("done, then refused as there already", statuses, [201, 409]);
+      expect("sent once, and found", statuses, [201]);
+      expect("on Brixa", (await added()).length, 1);
+      await correct(CODE);
       await page.getByText(`An invitation is on its way to Flows Administrator at ${EMAIL}.`).waitFor();
       expect("in the list", await list.getByRole("listitem").filter({ hasText: NAME }).count(), 1);
     });
@@ -11622,6 +11644,15 @@ const mpesaFlow: Flow = {
       await panel.getByRole("button", { name: "Connect M-Pesa" }).click();
       await alert(page, "No answer: the connection dropped").waitFor();
       expect("the paybill, held as sent", await panel.getByLabel("Paybill number").isDisabled(), true);
+      // Read again meanwhile, as when the tab is come back to after a while: Try again stays, as the save still waits.
+      await page.evaluate(() => {
+        const now = Date.now;
+        Object.assign(window, { putClockBack: () => (Date.now = now) });
+        Date.now = () => now() + 60_000;
+        document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+      });
+      await page.getByText("Paybill 600100 · not accepted by Safaricom yet").waitFor();
+      await page.evaluate(() => (window as unknown as { putClockBack: () => void }).putClockBack());
       await panel.getByRole("button", { name: "Try again" }).click();
       await panel.getByText("Waiting for Safaricom to accept the paybill").waitFor();
       expect("one key", [puts.length, new Set(puts.map(one => one.key)).size, puts[0].key !== undefined], [2, 1, true]);

@@ -160,7 +160,7 @@ function ChangePasswordForm({ person, next, onSent }: { person: Person; next: st
         {pending ? en.passwordReset.submitting : send}
       </button>
       <div className="-mt-2 flex flex-wrap justify-between gap-x-4">
-        <Link href={next} className="py-3 text-link underline underline-offset-2">{words.leave}</Link>
+        <Link href={next} className="py-3 text-link underline underline-offset-2">{pending || answerLost ? words.back : words.leave}</Link>
         <Link href={forgotPasswordHref(next)} className="py-3 text-link underline underline-offset-2">{en.signIn.forgot}</Link>
       </div>
     </form>
