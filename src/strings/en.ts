@@ -2261,7 +2261,7 @@ export const en = {
     allowCode: "Allow the code once more",
     allowCodeHint: "For one more payment, today only, taken by somebody other than you. Check first that the transfer covers both.",
     theCode: "Its code",
-    codeAllowed: (name: string, when: string) => `Allowed once more today by ${name}, at ${when}`,
+    codeAllowed: (name: string, when: string) => `Allowed once more by ${name}, at ${when}`,
     onStatement: "On the bank's statement",
     notChecked: "Not checked yet",
     statementChecks: { found: (name: string, when: string) => `Found by ${name}, at ${when}`, not_found: (name: string, when: string) => `Not found by ${name}, at ${when}` },

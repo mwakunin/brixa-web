@@ -37,11 +37,11 @@ export function ToCheck({ pressed, chosen, onBank, onPrompts }: { pressed: Unrec
           actionLabel={words.bank.openLabel}
           onChoose={onBank}
         />
-        {(count > 0 || unsettled || chosen === "prompts") && (
+        {(count > 0 || unsettled || (chosen === "prompts" && !prompts.isError)) && (
           <Row
             chosen={chosen === "prompts"}
             name={words.prompts.title}
-            line={count > 0 ? words.prompts.line(count) : unsettled ? words.prompts.unsettled : words.prompts.none}
+            line={count > 0 ? words.prompts.line(count) : unsettled ? words.prompts.unsettled : prompts.data ? words.prompts.none : words.prompts.checking}
             action={words.open}
             actionLabel={words.prompts.openLabel}
             onChoose={onPrompts}

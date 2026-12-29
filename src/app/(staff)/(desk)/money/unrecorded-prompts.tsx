@@ -9,7 +9,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { WriteProblem } from "@/components/write-problem";
 import { useBusinessDate } from "@/hooks/use-business-date";
-import { unmatchedKey } from "@/hooks/use-cashier";
+import { dueKey, unmatchedKey } from "@/hooks/use-cashier";
 import { unrecordedPromptsKey, useUnrecordedPrompts } from "@/hooks/use-payments";
 import { hasAction, useOnceDone, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { api } from "@/lib/api/client";
@@ -80,6 +80,8 @@ function Prompt({ prompt, onPress, onRecorded }: { prompt: UnrecordedPrompt; onP
     try {
       const { outcome } = await unwrap(api.POST("/mpesa/unrecorded-callbacks/{id}/replay", { params: { path: { id: prompt.id } }, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
       void queryClient.invalidateQueries({ queryKey: unrecordedPromptsKey });
+      if (outcome === "paid")
+        void queryClient.invalidateQueries({ queryKey: dueKey });
       if (outcome === "queued")
         void queryClient.invalidateQueries({ queryKey: unmatchedKey });
       return outcome;

@@ -3429,7 +3429,7 @@ const bankPaymentsFlow: Flow = {
       await page.getByRole("textbox", { name: "Why" }).fill("Flows: paid for two children");
       await page.getByRole("button", { name: "Allow the code once more" }).click();
       await page.getByRole("status").filter({ hasText: "The code can be used once more." }).waitFor();
-      await page.getByText(/^Allowed once more today by /).waitFor();
+      await page.getByText(/^Allowed once more by /).waitFor();
       expect("allowed already, so not offered again", await page.getByRole("button", { name: "One transfer paid for two", exact: true }).count(), 0);
       secondReceipt = (await taking(shared, 10_000)).receiptNumber;
       expect("a third payment with it", (await take(shared, 10_000)).status(), 409);
@@ -3439,14 +3439,16 @@ const bankPaymentsFlow: Flow = {
       await page.getByRole("button", { name: "Back to the bank payments" }).click();
       await row(sharedReceipt).filter({ hasText: `The same code is on ${secondReceipt}` }).first().waitFor();
       const call = `${API_URL}/payments/${taken[0]}/bank-checks`;
+      const lost = Promise.withResolvers<void>();
       await page.route(call, async (route) => {
         // Marked, and the answer lost on its way back.
         await route.fetch();
         await route.abort("connectionreset");
+        lost.resolve();
       }, { times: 1 });
       const notFound = page.getByRole("button", { name: `Mark ${sharedReceipt} not found` });
       await page.getByRole("button", { name: `Mark ${sharedReceipt} found`, exact: true }).click();
-      await notFound.waitFor({ state: "detached" });
+      await lost.promise;
       await tab(/^Found$/).click();
       await page.getByText(/^Marked found by /).first().waitFor();
       await page.getByRole("button", { name: "Try again: mark it" }).click();
@@ -3468,8 +3470,24 @@ const bankPaymentsFlow: Flow = {
       await reread;
       expect("the keyboard, where it was", await page.evaluate(() => document.activeElement?.getAttribute("aria-pressed")), "true");
       expect("nothing said of the other list", await page.getByText(`${sharedReceipt} is marked not found.`).count(), 0);
+      // Marked, and answered once finance has followed it to its new list: nothing is said or moved there either.
       await tab(/^Not found/).click();
-      await row(sharedReceipt).first().waitFor();
+      const saved = Promise.withResolvers<void>();
+      const answerThere = Promise.withResolvers<void>();
+      await page.route(call, async (route) => {
+        const response = await route.fetch();
+        saved.resolve();
+        await answerThere.promise;
+        await route.fulfill({ response });
+      }, { times: 1 });
+      await page.getByRole("button", { name: `Mark ${sharedReceipt} found`, exact: true }).click();
+      await saved.promise;
+      await tab(/^Found$/).click();
+      await page.getByRole("button", { name: "Marking…" }).waitFor();
+      answerThere.resolve();
+      await notFound.waitFor();
+      expect("the keyboard, where it was", await page.evaluate(() => document.activeElement?.getAttribute("aria-pressed")), "true");
+      expect("nothing said of the mark made elsewhere", await page.getByText(`${sharedReceipt} is marked found.`).count(), 0);
     });
 
     await step("with no phone prompt left unrecorded, the desk says nothing of them; one recorded, its answer lost, stays to be sent again, and what one came to while another list was open is said once back", async () => {
@@ -3481,13 +3499,16 @@ const bankPaymentsFlow: Flow = {
       ];
       const [first, second] = callbacks;
       const keys: string[] = [];
+      const read = Promise.withResolvers<void>();
       const answer = Promise.withResolvers<void>();
       await page.route(target => target.pathname.startsWith("/mpesa/unrecorded-callbacks"), async (route) => {
         const call = route.request();
         if (call.method() === "OPTIONS")
           return route.fallback();
-        if (call.method() === "GET")
+        if (call.method() === "GET") {
+          await read.promise;
           return route.fulfill({ status: 200, headers: cors, json: { callbacks } });
+        }
         if (call.url().includes(second.id)) {
           await answer.promise;
           callbacks = callbacks.filter(one => one.id !== second.id);
@@ -3500,9 +3521,12 @@ const bankPaymentsFlow: Flow = {
           return route.abort("connectionreset");
         return route.fulfill({ status: 200, headers: cors, json: { outcome: "paid" } });
       });
-      await page.goto(`${APP_URL}/money`);
-      await page.getByText("2 to record").waitFor();
-      await page.getByRole("button", { name: "Open the phone prompts not recorded" }).click();
+      await page.goto(`${APP_URL}/money?prompts=1`);
+      const desk = page.getByRole("region", { name: "To check", exact: true });
+      await desk.getByText("Reading the phone prompts…").waitFor();
+      expect("nothing said to be recorded before it is read", await page.getByText("Every phone prompt is recorded.").count(), 0);
+      read.resolve();
+      await desk.getByText("2 to record").waitFor();
       const open = page.getByRole("button", { name: "Open the phone prompts not recorded" });
       await page.getByRole("button", { name: "Record KES 500 paid, M-Pesa code FLOWSPROMPT1" }).click();
       const again = page.getByRole("button", { name: "Try again: record it" });

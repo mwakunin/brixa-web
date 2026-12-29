@@ -123,10 +123,21 @@ function Payment({ payment, marks, onOpen, onMarked }: { payment: BankPayment; m
   const waiting = waitingIn(state);
   const yours = payment.receivedBy === facility.membershipId;
 
-  // Only while its list is shown: an answer that comes after another was chosen moves nobody from it.
-  useOnceDone(state, onMarked);
   // Marked, it leaves this list once that is read again; sent again from the list it had already gone to, it stays.
-  const leaving = state.kind === "done" && marks.includes(state.result);
+  const leaves = (outcome: BankOutcome) => marks.includes(outcome);
+  const leaving = state.kind === "done" && leaves(state.result);
+  // Pressed in this list: a mark sent from another may be answered once its payment has come to this one.
+  const pressedHere = useRef(false);
+  // An answer that comes after another list was chosen moves nobody from it.
+  useOnceDone(state, (outcome) => {
+    if (pressedHere.current || leaves(outcome))
+      onMarked(outcome);
+  });
+
+  function press(body: { outcome: BankOutcome }) {
+    pressedHere.current = true;
+    void mark.press(body);
+  }
 
   return (
     <li className="flex flex-col gap-2 rounded-lg border border-border px-3.5 py-2.5">
@@ -149,9 +160,9 @@ function Payment({ payment, marks, onOpen, onMarked }: { payment: BankPayment; m
         <span className="flex flex-wrap items-center gap-2">
           <Button variant="link" aria-label={words.openPaymentLabel(payment.receiptNumber)} onClick={onOpen}>{words.openPayment}</Button>
           {waiting
-            ? <Button variant="quiet" disabled={state.kind === "sending"} onClick={() => void mark.press(waiting.body)}>{state.kind === "sending" ? words.sending : words.tryAgain}</Button>
+            ? <Button variant="quiet" disabled={state.kind === "sending"} onClick={() => press(waiting.body)}>{state.kind === "sending" ? words.sending : words.tryAgain}</Button>
             : !yours && !leaving && marks.map(outcome => (
-                <Button key={outcome} variant="quiet" aria-label={outcome === "found" ? words.foundLabel(payment.receiptNumber) : words.notFoundLabel(payment.receiptNumber)} onClick={() => void mark.press({ outcome })}>
+                <Button key={outcome} variant="quiet" aria-label={outcome === "found" ? words.foundLabel(payment.receiptNumber) : words.notFoundLabel(payment.receiptNumber)} onClick={() => press({ outcome })}>
                   {outcome === "found" ? words.found : words.notFound}
                 </Button>
               ))}
