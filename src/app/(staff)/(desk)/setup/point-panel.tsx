@@ -49,8 +49,10 @@ function placed(saved: Point) {
  * whether emergencies go straight there, saved by one press, sending only
  * what was changed; and stopping its use, or starting it again.
  */
-export function PointPanel({ point, points, items, itemsFailed, onOpen }: {
+export function PointPanel({ point, added, points, items, itemsFailed, onOpen }: {
   point: ServicePoint;
+  /** Whether it was just added: said beside the button, where the one that added it was pressed. */
+  added: boolean;
   points: readonly ServicePoint[];
   /** The price list, for a clinic's fee; null while it is read, or when its read failed. */
   items: readonly PricedItem[] | null;
@@ -77,7 +79,7 @@ export function PointPanel({ point, points, items, itemsFailed, onOpen }: {
         <span className="text-lg text-secondary-foreground">{point.isActive ? [kind, en.setup.waiting(point.waiting)].join(" · ") : [kind, en.setup.notInUse].join(" · ")}</span>
       </div>
       {point.isActive
-        ? <InUse point={point} points={points} items={items} itemsFailed={itemsFailed} onOpen={onOpen} use={use} usedAgain={usedNow === true} />
+        ? <InUse point={point} points={points} items={items} itemsFailed={itemsFailed} onOpen={onOpen} use={use} usedAgain={usedNow === true} added={added && usedNow === null} />
         : <Retired point={point} points={points} use={use} stopped={usedNow === false} />}
     </section>
   );
@@ -86,7 +88,7 @@ export function PointPanel({ point, points, items, itemsFailed, onOpen }: {
 type Use = ReturnType<typeof useRepeatSafe<UseBody, Point>>;
 
 /** A point in use: what may be changed, and stopping its use. */
-function InUse({ point, points, items, itemsFailed, onOpen, use, usedAgain }: { point: ServicePoint; points: readonly ServicePoint[]; items: readonly PricedItem[] | null; itemsFailed: boolean; onOpen: (id: string) => void; use: Use; usedAgain: boolean }) {
+function InUse({ point, points, items, itemsFailed, onOpen, use, usedAgain, added }: { point: ServicePoint; points: readonly ServicePoint[]; items: readonly PricedItem[] | null; itemsFailed: boolean; onOpen: (id: string) => void; use: Use; usedAgain: boolean; added: boolean }) {
   const queryClient = useQueryClient();
   const id = useId();
   const [typed, setTyped] = useState<PointEdits>(() => sentBody<Saving>(savePointAction(point.id))?.edits ?? {});
@@ -106,7 +108,12 @@ function InUse({ point, points, items, itemsFailed, onOpen, use, usedAgain }: { 
   const stopping = waiting === null && waitingIn(use.state) !== null;
   const edits = waiting ? waiting.body.edits : pointEditsLeft(point, typed);
   const shown = pointShown(point, edits);
-  useOnceDone(state, () => setTyped({}));
+  // Said to be added until it is first saved, not again while a later save runs.
+  const [savedOnce, setSavedOnce] = useState(false);
+  useOnceDone(state, () => {
+    setTyped({});
+    setSavedOnce(true);
+  });
 
   function edit(patch: PointEdits) {
     // A change made back to what the record holds is dropped, so it follows the record again.
@@ -199,6 +206,11 @@ function InUse({ point, points, items, itemsFailed, onOpen, use, usedAgain }: { 
         {saved && (
           <Alert variant="done">
             <AlertDescription>{words.saved(point.name)}</AlertDescription>
+          </Alert>
+        )}
+        {added && !savedOnce && state.kind !== "done" && (
+          <Alert variant="done">
+            <AlertDescription>{clinic ? words.addedClinic(point.name) : words.addedTriage(point.name)}</AlertDescription>
           </Alert>
         )}
         {usedAgain && !saved && (

@@ -8,7 +8,7 @@ import { approvedSince, askedAgain, askedPrices, DECIDED_SHOWN, emptyPrices, fro
 
 const TODAY = "2026-12-22";
 
-const item = (over: Partial<PricedItem>): PricedItem => ({ id: "i-1", code: "LAB-FBC", name: "Full blood count", category: "lab", isActive: true, printedName: null, cashPriceCents: 80_000, nextCashPriceCents: null, nextCashPriceFrom: null, ...over });
+const item = (over: Partial<PricedItem>): PricedItem => ({ id: "i-1", code: "LAB-FBC", name: "Full blood count", category: "lab", isActive: true, printedName: null, cashPriceCents: 80_000, nextCashPriceCents: null, nextCashPriceFrom: null, baseUnit: null, packSize: null, ...over });
 const change = (over: Partial<PriceChange>): PriceChange => ({
   id: "c-1",
   status: "pending",
@@ -63,8 +63,8 @@ describe("new prices", () => {
 
   it("asked for again, add the request's prices, keeping what was typed for an item already in", () => {
     const again = askedAgain(draft({}), change({ lines: [
-      { billableItemId: "i-1", code: "LAB-FBC", name: "Full blood count", unitPriceCents: 95_000 },
-      { billableItemId: "i-2", code: "LAB-BG", name: "Blood group", unitPriceCents: 30_050 },
+      { billableItemId: "i-1", code: "LAB-FBC", name: "Full blood count", unitPriceCents: 95_000, baseUnit: null, packSize: null },
+      { billableItemId: "i-2", code: "LAB-BG", name: "Blood group", unitPriceCents: 30_050, baseUnit: null, packSize: null },
     ] }));
     expect(again.lines).toEqual([{ itemId: "i-1", typed: "900" }, { itemId: "i-2", typed: "300.5" }]);
   });

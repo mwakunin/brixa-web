@@ -311,6 +311,8 @@ export const en = {
     joinedTitle: "Invitation accepted",
     joined: (facility: string) => `You can now work at ${facility}. Sign in with the password you already have: anything typed here was not used.`,
     signIn: "Sign in",
+    signedInAs: (name: string) => `This browser is still signed in as ${name}. Sign out first, then sign in with your own email address.`,
+    signOutFirst: "Sign out, then sign in",
   },
   /** What the QR code on a printed document opens, for whoever holds the paper. */
   verify: {
@@ -2072,6 +2074,7 @@ export const en = {
       longHelp: "If it was left open, close it before taking more money: count the drawer under Your shift, at the bottom of this list. Then open a new one.",
       counted: "Cash counted in the drawer, in shillings",
       countedHint: "Every note and coin, the float included. Card, bank and M-Pesa are not in the drawer.",
+      countedBlind: "Check your count before you close: it cannot be changed after. What should be there shows then.",
       countedProblem: "Give the cash counted in whole shillings, such as 4400, or 0 if there is none.",
       closeNow: "Close my shift",
       closing: "Closing…",
@@ -2537,6 +2540,7 @@ export const en = {
     itemProblem: "Choose the item.",
     packsOf: (size: string, unit: string) => `${size} ${unit} a pack`,
     batch: "Batch",
+    batchHint: "Printed on the box, as Batch, B/N or Lot.",
     batchProblem: "A medicine needs its batch number.",
     expires: "Expires",
     expiryProblem: "A medicine needs its expiry date.",
@@ -2546,7 +2550,14 @@ export const en = {
     packs: "Packs",
     loose: (units: string) => `Loose ${units}`,
     units: "units",
-    cost: "Cost of the line",
+    cost: "Total cost (KES)",
+    /** What the total covers, from what is typed, so one pack's cost is not typed for all of them. */
+    costCovers: {
+      nothingYet: "For all of them, not for one.",
+      packs: (packs: string, units: string) => `For all ${packs} packs: ${units}`,
+      onePack: (units: string) => `For the pack: ${units}`,
+      loose: (units: string) => `For ${units}`,
+    },
     costHint: "Each line's cost is in shillings, from the delivery note: 0 if it was donated.",
     costProblem: "Type the cost in shillings, 0 if donated.",
     removeLine: (n: number) => `Take line ${n} off`,
@@ -3297,7 +3308,10 @@ export const en = {
     item: "Item",
     now: "Now",
     newPrice: "New price",
-    newPriceOf: (name: string) => `${name}, new price in shillings`,
+    newPriceOf: (name: string, unit: string | null) => `${name}, new price in shillings${unit ? ` per ${unit}` : ""}`,
+    /** Beside a stocked item's price: what it is for one of, in the item's own unit, so a pack's price is not typed for a tablet's. */
+    perUnit: (unit: string) => `per ${unit}`,
+    packOf: (size: number) => `Pack of ${size.toLocaleString("en-GB")}`,
     currency: "KES",
     priceProblem: "Type the price in shillings, such as 900 or 2.50.",
     unknownItem: "An item no longer on the list",
@@ -3848,6 +3862,8 @@ export const en = {
       yes: "Yes",
       no: "No",
       save: (name: string) => `Save ${name}`,
+      addedClinic: (name: string) => `${name} is added, and patients can be sent to it now. If it charges a fee or is private, choose that above and save.`,
+      addedTriage: (name: string) => `${name} is added: every new visit now joins it.`,
       saved: (name: string) => `${name} is saved.`,
       stop: (name: string) => `Stop using ${name}`,
       stopHelp: "Not used any more? Patients are no longer sent here. It stays in the records, and can be used again.",
@@ -3884,6 +3900,7 @@ export const en = {
     store: {
       kinds: { pharmacy: "Pharmacy store", main: "Main store", ward: "Ward store", other: "Store" },
       save: (name: string) => `Save ${name}`,
+      added: (name: string) => `${name} is set up. Next, load its opening stock from Stock.`,
       saved: (name: string) => `${name} is saved.`,
       stop: (name: string) => `Stop using ${name}`,
       stopHelp: "Not used any more? A store that still holds stock stays in use until it is written off.",
@@ -3907,6 +3924,7 @@ export const en = {
   staffChoice: {
     choose: "Choose who",
     reading: "Reading the staff's names…",
+    nobodyElse: "Nobody else works here yet. The administrator can invite someone on Staff.",
     failed: (why: string) => `The staff's names could not be read: ${why}`,
   },
   writes: {

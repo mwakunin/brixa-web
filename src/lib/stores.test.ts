@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { DeliveryDraft, ItemListed, Received, Store } from "./stores";
 
 import { ApiError } from "./api/refusal";
-import { daysLeftIfSoon, deliveryChecked, emptyDelivery, emptyLine, itemsFound, levelTyped, mayReceive, maySetLevels, pharmacyStore, receivedWarnings, refusedLine, storeSaid, storesRefusal, unitsCounted } from "./stores";
+import { costCovers, daysLeftIfSoon, deliveryChecked, emptyDelivery, emptyLine, itemsFound, levelTyped, mayReceive, maySetLevels, pharmacyStore, receivedWarnings, refusedLine, storeSaid, storesRefusal, unitsCounted } from "./stores";
 
 const store = (over: Partial<Store>): Store => ({ id: "st-1", name: "Pharmacy", kind: "pharmacy", isActive: true, ...over });
 
@@ -24,6 +24,21 @@ describe("a store in a sentence", () => {
   it("is the pharmacy, whatever it is called here, and any other by its name", () => {
     expect(storeSaid(store({ name: "OPD chemist" }))).toBe("the pharmacy");
     expect(storeSaid(store({ kind: "main", name: "Main store" }))).toBe("Main store");
+  });
+});
+
+describe("what a delivery line's total cost covers", () => {
+  const tablets = { baseUnit: "tablet", packSize: 100 };
+
+  it("is every pack, with the units in them, or the loose units", () => {
+    expect(costCovers({ quantity: "5", inPacks: true }, tablets)).toBe("For all 5 packs: 500 tablets");
+    expect(costCovers({ quantity: "1", inPacks: true }, tablets)).toBe("For the pack: 100 tablets");
+    expect(costCovers({ quantity: "30", inPacks: false }, tablets)).toBe("For 30 tablets");
+  });
+
+  it("is all of them, before the item is chosen or a whole number is typed", () => {
+    expect(costCovers({ quantity: "5", inPacks: true }, undefined)).toBe("For all of them, not for one.");
+    expect(costCovers({ quantity: "", inPacks: true }, tablets)).toBe("For all of them, not for one.");
   });
 });
 

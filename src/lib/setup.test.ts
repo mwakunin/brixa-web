@@ -115,7 +115,7 @@ describe("a triage point or clinic", () => {
 });
 
 function item(fields: Partial<PricedItem>): PricedItem {
-  return { id: "i", code: "C1", name: "Consultation", category: "consultation", isActive: true, printedName: null, cashPriceCents: 50_000, nextCashPriceCents: null, nextCashPriceFrom: null, ...fields };
+  return { id: "i", code: "C1", name: "Consultation", category: "consultation", isActive: true, printedName: null, cashPriceCents: 50_000, nextCashPriceCents: null, nextCashPriceFrom: null, baseUnit: null, packSize: null, ...fields };
 }
 
 describe("a clinic's fee", () => {

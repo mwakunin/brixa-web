@@ -32,8 +32,9 @@ const words = en.setup;
 type Chosen
   = | { kind: "facility" }
     | { kind: "mpesa" }
-    | { kind: "point"; id: string }
-    | { kind: "store"; id: string }
+    /** `added` when it was opened by being added, for its panel to say so. */
+    | { kind: "point"; id: string; added?: true }
+    | { kind: "store"; id: string; added?: true }
     | { kind: "newPoint" }
     | { kind: "newStore" }
     | null;
@@ -174,17 +175,17 @@ export function SetupDesk() {
         )}
       </section>
       {chosen?.kind === "newPoint" && points.data
-        ? <NewPointForm triageTaken={triageTaken} onAdded={(point: ServicePoint) => setChosen({ kind: "point", id: point.id })} />
+        ? <NewPointForm triageTaken={triageTaken} onAdded={(point: ServicePoint) => setChosen({ kind: "point", id: point.id, added: true })} />
         : chosen?.kind === "newStore"
-          ? <NewStoreForm onAdded={(store: Store) => setChosen({ kind: "store", id: store.id })} />
+          ? <NewStoreForm onAdded={(store: Store) => setChosen({ kind: "store", id: store.id, added: true })} />
           : chosen?.kind === "facility" && facility.data
             ? <FacilityPanel facility={facility.data} />
             : chosen?.kind === "mpesa" && mpesa.data !== undefined
               ? <MpesaPanel settings={mpesa.data} />
               : openedPoint
-                ? <PointPanel key={openedPoint.id} point={openedPoint} points={allPoints} items={items} itemsFailed={prices.error !== null} onOpen={id => setChosen({ kind: "point", id })} />
+                ? <PointPanel key={openedPoint.id} point={openedPoint} added={chosen?.kind === "point" && chosen.added === true} points={allPoints} items={items} itemsFailed={prices.error !== null} onOpen={id => setChosen({ kind: "point", id })} />
                 : openedStore
-                  ? <StorePanel key={openedStore.id} store={openedStore} stores={allStores} />
+                  ? <StorePanel key={openedStore.id} store={openedStore} added={chosen?.kind === "store" && chosen.added === true} stores={allStores} />
                   : <Empty />}
     </main>
   );

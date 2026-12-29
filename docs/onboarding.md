@@ -149,7 +149,7 @@ The items are now on the list. Their prices are not in use yet: they wait in App
 *The finance manager or a second administrator, on Approvals*
 
 1. Open the request called **New prices**. It holds every price on the sheet.
-2. Check them against the hospital's own price list, then approve.
+2. Check them against the hospital's own price list, then approve. A stocked item's price is for **one unit**, such as "per tablet", with its pack size under its name: a price that is right for the whole pack is wrong here.
 
 Whoever loaded the sheet cannot approve it, even if they are also the finance manager. If nobody else is able to, the administrator can go to Staff, press **Name a stand-in** and choose another member of staff, for up to 31 days.
 

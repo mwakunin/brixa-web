@@ -647,20 +647,44 @@ const invitationFlow: Flow = {
       await alert(page, "at least 10").waitFor();
     });
 
-    await step("accepting sets up the account and says where they can now work", async () => {
+    await step("accepted in a browser someone else is signed in to, it sets up the account, says where they can now work, and signs the other person out before signing in", async () => {
+      await apiSignIn(context.request, seeded("frontdesk"), SEED_PASSWORD);
+      // Signed out below, so no later flow may take this session up.
+      sessions.delete(seeded("frontdesk"));
+      await page.goto(link);
       await page.getByLabel("Choose a password").fill(password);
       await page.getByLabel("Type it again").fill(password);
+      // On a slow connection, or one that drops, no way on to signing in shows before the page knows who is signed in.
+      let answer = () => {};
+      const held = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      await page.route("**/get-session*", async (route) => {
+        await held;
+        await route.abort();
+      });
       await page.getByRole("button", { name: "Accept the invitation" }).click();
       await page.getByRole("heading", { name: "Your account is ready" }).waitFor();
       await page.getByText("You can now work at Sample Hospital").waitFor();
+      expect("links to signing in while it is not known", await page.getByRole("link", { name: "Sign in" }).count(), 0);
+      answer();
+      await alert(page, "No connection").waitFor();
+      expect("links to signing in after a failed read", await page.getByRole("link", { name: "Sign in" }).count(), 0);
+      await page.unroute("**/get-session*");
+      await page.getByRole("button", { name: "Try again" }).click();
+      await page.getByText("This browser is still signed in as ").waitFor();
+      await page.getByRole("button", { name: "Sign out, then sign in" }).click();
+      await page.waitForURL(url => url.pathname === "/sign-in");
+      await page.getByRole("heading", { name: "Sign in" }).waitFor();
     });
 
-    await step("the same link again says it was accepted already", async () => {
+    await step("the same link again says it was accepted already, and leads to signing in", async () => {
       await page.goto(link);
       await page.getByLabel("Choose a password").fill(password);
       await page.getByLabel("Type it again").fill(password);
       await page.getByRole("button", { name: "Accept the invitation" }).click();
       await alert(page, "already been accepted").waitFor();
+      await page.getByRole("link", { name: "Sign in" }).waitFor();
     });
 
     await step("a link without a token, or with a made-up one, says so", async () => {
@@ -699,7 +723,10 @@ const invitationFlow: Flow = {
       await page.getByLabel("Code from the app").fill(wrongCode(secret));
       await page.getByRole("button", { name: "Confirm" }).click();
       await alert(page, "code is not right").waitFor();
-      await page.getByLabel("Code from the app").fill(totp(secret));
+      // Key by key, as a person types it: each key must leave the cursor in the field.
+      const code = totp(secret);
+      await page.getByLabel("Code from the app").pressSequentially(code);
+      expect("the code typed", await page.getByLabel("Code from the app").inputValue(), code);
       await page.getByRole("button", { name: "Confirm" }).click();
       await page.getByRole("heading", { name: "Keep your backup codes" }).waitFor();
       backupCodes = await page.getByRole("list", { name: "Your backup codes" }).getByRole("listitem").allInnerTexts();
@@ -2378,16 +2405,16 @@ const cashierFlow: Flow = {
       expect("bills read", billReads, [`/encounters/${visitId}/charges`]);
     });
 
-    await step("the shift shows what should be in the drawer", async () => {
+    await step("the shift shows its float, not the cash taken nor what should be in the drawer", async () => {
       const shift = page.getByRole("region", { name: "Your shift" });
-      await shift.getByText(/^(Should be in the drawer|No shift open)$/).first().waitFor();
+      await shift.getByText(/^(Opened|No shift open)$/).first().waitFor();
       // A run stopped between closing the shift and opening the next leaves none: one is opened, as at a shift's start.
       if (await shift.getByText("No shift open").count() > 0) {
         await shift.getByLabel("Cash in the drawer now, in shillings").fill("2000");
         await shift.getByRole("button", { name: "Open my shift" }).click();
       }
-      await shift.getByText("Should be in the drawer").waitFor();
-      await shift.getByText(/^KES [\d,]+$/).first().waitFor();
+      await shift.getByText(/, float KES [\d,]+$/).waitFor();
+      expect("the figures the count is checked against", await shift.getByText(/^(Cash taken|Should be in the drawer)$/).count(), 0);
     });
 
     await step("an M-Pesa payment not chosen yet is asked for, and read out with the payments, though none is shown", async () => {
@@ -2526,13 +2553,17 @@ const cashierFlow: Flow = {
       expect("the visit, on the API's list of money due", await dueOnVisit(), undefined);
     });
 
-    await step("closing the shift with the drawer counted says it is right, and a new shift opens with its float", async () => {
+    await step("closing the shift with the drawer counted says what was expected only then, and that it is right; a new shift opens with its float", async () => {
       const shift = page.getByRole("region", { name: "Your shift" });
-      const expected = (await shift.getByText("Should be in the drawer").locator("xpath=following-sibling::dd").innerText()).replace(/^KES /, "");
+      // The screen does not say what should be there, so the API is asked.
+      const read = await context.request.get(`${API_URL}/cashier-shifts/current`, { headers: { "x-facility-id": facilityId } });
+      const expected = ((await read.json() as { shift: { expectedCashCents: number } }).shift.expectedCashCents / 100).toLocaleString("en-KE");
       await shift.getByRole("button", { name: "Close my shift and count the drawer" }).click();
+      await shift.getByText("What should be there shows then.").waitFor();
+      expect("the figures the count is checked against", await shift.getByText(/^(Cash taken|Should be in the drawer)$/).count(), 0);
       await typeInFull("the cash counted", shift.getByLabel("Cash counted in the drawer, in shillings"), `          ${expected}`);
       await shift.getByRole("button", { name: "Close my shift", exact: true }).click();
-      await shift.getByRole("status").filter({ hasText: "Your shift is closed" }).filter({ hasText: "The drawer is right." }).waitFor();
+      await shift.getByRole("status").filter({ hasText: "Your shift is closed" }).filter({ hasText: `KES ${expected} was expected.` }).filter({ hasText: "The drawer is right." }).waitFor();
       await typeInFull("the float", shift.getByLabel("Cash in the drawer now, in shillings"), "          2,000");
       await shift.getByRole("button", { name: "Open my shift" }).click();
       await shift.getByText(/^\d\d:\d\d, float KES 2,000$/).waitFor();
@@ -2603,7 +2634,7 @@ const approvalsFlow: Flow = {
     let itemName = "";
     /** What the shelf held of the batch before the flow, for the end to put back. */
     let held = 0;
-    let priced: { id: string; name: string; cashPriceCents: number }[] = [];
+    let priced: { id: string; name: string; cashPriceCents: number; baseUnit: string | null; packSize: number | null }[] = [];
     const priceRequests: string[] = [];
     const NOTE = `Flows: approvals ${RUN}`;
     const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
@@ -2804,7 +2835,7 @@ const approvalsFlow: Flow = {
 
     await step("the administrator asks for new prices", async () => {
       admin = await elsewhereAs("admin");
-      const { items } = await ok("reading the price list", admin.get(`${API_URL}/billable-items`, { headers: as() })) as { items: { id: string; name: string; isActive: boolean; cashPriceCents: number | null }[] };
+      const { items } = await ok("reading the price list", admin.get(`${API_URL}/billable-items`, { headers: as() })) as { items: { id: string; name: string; isActive: boolean; cashPriceCents: number | null; baseUnit: string | null; packSize: number | null }[] };
       priced = items.filter(one => one.isActive && one.cashPriceCents !== null).slice(0, 2) as typeof priced;
       await askPrices(`${NOTE} dearer`, priced.map(one => ({ billableItemId: one.id, unitPriceCents: one.cashPriceCents + 10_000 })));
     });
@@ -2876,7 +2907,12 @@ const approvalsFlow: Flow = {
       await page.getByRole("columnheader", { name: "Now" }).waitFor();
       await page.getByRole("cell", { name: kes(priced[0].cashPriceCents), exact: true }).first().waitFor();
       expect("a day still to come", await page.getByText("Its day has passed").count(), 0);
-      expect("each price, now and new", (await cells()).sort(), priced.map(one => [one.name, kes(one.cashPriceCents), kes(one.cashPriceCents + 10_000)]).sort());
+      expect("each price, now and new", (await cells()).sort(), priced.map(one => [
+        // A stocked item's pack is under its name, and its new price says what it is for one of.
+        one.packSize === null ? one.name : `${one.name} Pack of ${one.packSize.toLocaleString("en-GB")}`,
+        kes(one.cashPriceCents),
+        `${kes(one.cashPriceCents + 10_000)}${one.baseUnit === null ? "" : ` per ${one.baseUnit}`}`,
+      ]).sort());
       await page.unroute(call);
       await page.getByRole("button", { name: "Wrong amount or item" }).click();
       await page.getByRole("button", { name: "Reject, with a reason" }).click();
@@ -8603,7 +8639,8 @@ const storesFlow: Flow = {
       await delivery().getByLabel("Expires", { exact: true }).fill(expires);
       await delivery().getByLabel("How many").fill("30");
       await delivery().getByLabel("Counted in").selectOption("loose");
-      await delivery().getByLabel("Cost of the line").fill("1,500.50");
+      await delivery().getByLabel("Total cost (KES)").fill("1,500.50");
+      await delivery().getByText("For 30 tablets", { exact: true }).waitFor();
     };
     const inDays = (days: number) => new Date(Date.now() + 3 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
 
@@ -8681,7 +8718,7 @@ const storesFlow: Flow = {
       await page.waitForURL("**/stock");
       await header.getByRole("link", { name: "Deliveries" }).click();
       await page.waitForURL("**/deliveries");
-      expect("the supplier, the batch and its cost", [await delivery().getByLabel("Supplier").inputValue(), await delivery().getByLabel("Batch", { exact: true }).inputValue(), await delivery().getByLabel("Cost of the line").inputValue()], [supplier, batch, "1,500.50"]);
+      expect("the supplier, the batch and its cost", [await delivery().getByLabel("Supplier").inputValue(), await delivery().getByLabel("Batch", { exact: true }).inputValue(), await delivery().getByLabel("Total cost (KES)").inputValue()], [supplier, batch, "1,500.50"]);
     });
 
     await step("a batch with 60 days left is told before it is received; a lost answer is tried again under one key, and it is received once", async () => {
@@ -10584,6 +10621,19 @@ const pricesFlow: Flow = {
         expect("sent three times under one key", [keys.length, new Set(keys).size, keys[0] !== undefined], [3, 1, true]);
         expect("today's price, none", (await line.getByRole("cell").nth(1).textContent())?.trim(), "No price");
         expect("its form, put away", await adding.count(), 0);
+        // Its price is for one of what it is counted in, said where it is typed and where it is approved.
+        await line.getByText("Pack of 100", { exact: true }).waitFor();
+        await line.getByText(`per ${unit}`, { exact: true }).waitFor();
+        await prices.getByLabel(`${MEDICINE}, new price in shillings per ${unit}`, { exact: true }).fill("2.50");
+        await prices.getByRole("button", { name: "Supplier's price" }).click();
+        await prices.getByLabel("Anything to add (needed for Other)").fill(NOTE);
+        await prices.getByRole("button", { name: "Ask for approval of 1 price" }).click();
+        const asked = desk.getByRole("region", { name: "The request", exact: true });
+        const askedLine = asked.getByRole("row").filter({ hasText: MEDICINE });
+        await askedLine.getByText("Pack of 100", { exact: true }).waitFor();
+        expect("the price asked for", (await askedLine.getByRole("cell").last().textContent())?.trim(), `KES 2.50 per ${unit}`);
+        await asked.getByRole("button", { name: "Withdraw" }).click();
+        await asked.getByText("Withdrawn", { exact: false }).first().waitFor();
         const stocked = ((await read("/stock-items")).items as { code: string; name: string; category: string; baseUnit: string; packSize: number; drug: { genericName: string } | null }[]).filter(one => one.code === MEDICINE_CODE);
         expect("kept in stock once, as typed", stocked.map(one => [one.name, one.category, one.baseUnit, one.packSize, one.drug?.genericName.toLowerCase().includes("paracetamol")]), [[MEDICINE, "drug", unit, 100, true]]);
       }
@@ -10594,8 +10644,12 @@ const pricesFlow: Flow = {
 
     await step("what the flow asked for and left waiting is withdrawn; the item and the medicine added stay", async () => {
       if (finance && facilityId !== "") {
-        for (const { id } of (await ours()).filter(one => one.status === "pending"))
-          expect("withdrawing the request", (await finance.post(`${API_URL}/price-changes/${id}/withdraw`, { headers: as() })).status(), 200);
+        // Only whoever asked may withdraw: finance's own, and the medicine's price, the administrator's.
+        for (const { id } of (await ours()).filter(one => one.status === "pending")) {
+          const withdraw = async (who: APIRequestContext) => (await who.post(`${API_URL}/price-changes/${id}/withdraw`, { headers: as() })).status();
+          const byFinance = await withdraw(finance);
+          expect("withdrawing the request", byFinance === 200 || admin === null ? byFinance : await withdraw(admin), 200);
+        }
       }
       await admin?.dispose();
       await finance?.dispose();
@@ -11038,6 +11092,7 @@ const setupFlow: Flow = {
       await alert(page, "No answer: the connection dropped").waitFor();
       await form.getByRole("button", { name: "Try again" }).click();
       await panel.getByText("0 waiting").waitFor();
+      await panel.getByText(`${CLINIC} is added, and patients can be sent to it now.`).waitFor();
       await stop();
       expect("sent twice under one key", [keys.length, new Set(keys).size], [2, 1]);
       expect("added once, a clinic in use", (await ours()).map(one => [one.kind, one.isActive, one.consultationItemId, one.emergencyArea]), [["consultation", true, null, false]]);
@@ -11049,6 +11104,7 @@ const setupFlow: Flow = {
       await panel.getByRole("group", { name: "Emergency area" }).getByRole("button", { name: "Yes" }).click();
       await panel.getByRole("button", { name: `Save ${CLINIC}` }).click();
       await panel.getByText(`${CLINIC} is saved.`).waitFor();
+      expect("no longer said to be just added", await panel.getByText(`${CLINIC} is added`).count(), 0);
       expect("the fee and the mark, saved", (await ours()).map(one => [one.consultationItemId, one.emergencyArea]), [[fee.id, true]]);
       const row = list("Triage and clinics").getByRole("listitem").filter({ hasText: CLINIC });
       await row.getByText("Emergency area").waitFor();

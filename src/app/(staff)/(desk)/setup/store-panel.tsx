@@ -35,9 +35,10 @@ function placed(saved: Store) {
 
 /**
  * A store: its name, saved by the one button, and stopping its use, which
- * the API refuses while it holds stock; or, retired, using it again.
+ * the API refuses while it holds stock; or, retired, using it again. One just
+ * added says so beside the button, where the one that added it was pressed.
  */
-export function StorePanel({ store, stores }: { store: Store; stores: readonly Store[] }) {
+export function StorePanel({ store, added, stores }: { store: Store; added: boolean; stores: readonly Store[] }) {
   const queryClient = useQueryClient();
   const head = useRef<HTMLHeadingElement>(null);
   useEffect(() => head.current?.focus(), [store.isActive]);
@@ -67,7 +68,12 @@ export function StorePanel({ store, stores }: { store: Store; stores: readonly S
   // A new save waits for an unanswered Stop using: its answer would hide this save's Try again.
   const stopping = waiting === null && useWaiting !== null;
   const name = waiting ? waiting.body.typed : typed ?? store.name;
-  useOnceDone(state, () => setTyped(undefined));
+  // Said to be set up until it is first saved, not again while a later save runs.
+  const [savedOnce, setSavedOnce] = useState(false);
+  useOnceDone(state, () => {
+    setTyped(undefined);
+    setSavedOnce(true);
+  });
 
   function press() {
     if (waiting) {
@@ -132,6 +138,11 @@ export function StorePanel({ store, stores }: { store: Store; stores: readonly S
                 {saved && (
                   <Alert variant="done">
                     <AlertDescription>{words.saved(store.name)}</AlertDescription>
+                  </Alert>
+                )}
+                {added && !savedOnce && state.kind !== "done" && usedNow === null && (
+                  <Alert variant="done">
+                    <AlertDescription>{words.added(store.name)}</AlertDescription>
                   </Alert>
                 )}
                 {usedNow === true && !saved && (
