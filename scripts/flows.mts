@@ -647,20 +647,29 @@ const invitationFlow: Flow = {
       await alert(page, "at least 10").waitFor();
     });
 
-    await step("accepting sets up the account and says where they can now work", async () => {
+    await step("accepted in a browser someone else is signed in to, it sets up the account, says where they can now work, and signs the other person out before signing in", async () => {
+      await apiSignIn(context.request, seeded("frontdesk"), SEED_PASSWORD);
+      // Signed out below, so no later flow may take this session up.
+      sessions.delete(seeded("frontdesk"));
+      await page.goto(link);
       await page.getByLabel("Choose a password").fill(password);
       await page.getByLabel("Type it again").fill(password);
       await page.getByRole("button", { name: "Accept the invitation" }).click();
       await page.getByRole("heading", { name: "Your account is ready" }).waitFor();
       await page.getByText("You can now work at Sample Hospital").waitFor();
+      await page.getByText("This browser is still signed in as ").waitFor();
+      await page.getByRole("button", { name: "Sign out, then sign in" }).click();
+      await page.waitForURL(url => url.pathname === "/sign-in");
+      await page.getByRole("heading", { name: "Sign in" }).waitFor();
     });
 
-    await step("the same link again says it was accepted already", async () => {
+    await step("the same link again says it was accepted already, and leads to signing in", async () => {
       await page.goto(link);
       await page.getByLabel("Choose a password").fill(password);
       await page.getByLabel("Type it again").fill(password);
       await page.getByRole("button", { name: "Accept the invitation" }).click();
       await alert(page, "already been accepted").waitFor();
+      await page.getByRole("link", { name: "Sign in" }).waitFor();
     });
 
     await step("a link without a token, or with a made-up one, says so", async () => {
@@ -10598,6 +10607,7 @@ const pricesFlow: Flow = {
         await line.getByText(`per ${unit}`, { exact: true }).waitFor();
         await prices.getByLabel(`${MEDICINE}, new price in shillings per ${unit}`, { exact: true }).fill("2.50");
         await prices.getByRole("button", { name: "Supplier's price" }).click();
+        await prices.getByLabel("Anything to add (needed for Other)").fill(NOTE);
         await prices.getByRole("button", { name: "Ask for approval of 1 price" }).click();
         const asked = desk.getByRole("region", { name: "The request", exact: true });
         const askedLine = asked.getByRole("row").filter({ hasText: MEDICINE });
@@ -10615,8 +10625,12 @@ const pricesFlow: Flow = {
 
     await step("what the flow asked for and left waiting is withdrawn; the item and the medicine added stay", async () => {
       if (finance && facilityId !== "") {
-        for (const { id } of (await ours()).filter(one => one.status === "pending"))
-          expect("withdrawing the request", (await finance.post(`${API_URL}/price-changes/${id}/withdraw`, { headers: as() })).status(), 200);
+        // Only whoever asked may withdraw: finance's own, and the medicine's price, the administrator's.
+        for (const { id } of (await ours()).filter(one => one.status === "pending")) {
+          const withdraw = async (who: APIRequestContext) => (await who.post(`${API_URL}/price-changes/${id}/withdraw`, { headers: as() })).status();
+          const byFinance = await withdraw(finance);
+          expect("withdrawing the request", byFinance === 200 || admin === null ? byFinance : await withdraw(admin), 200);
+        }
       }
       await admin?.dispose();
       await finance?.dispose();

@@ -311,6 +311,8 @@ export const en = {
     joinedTitle: "Invitation accepted",
     joined: (facility: string) => `You can now work at ${facility}. Sign in with the password you already have: anything typed here was not used.`,
     signIn: "Sign in",
+    signedInAs: (name: string) => `This browser is still signed in as ${name}. Sign out first, then sign in with your own email address.`,
+    signOutFirst: "Sign out, then sign in",
   },
   /** What the QR code on a printed document opens, for whoever holds the paper. */
   verify: {

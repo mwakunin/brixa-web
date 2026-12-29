@@ -68,7 +68,12 @@ export function StorePanel({ store, added, stores }: { store: Store; added: bool
   // A new save waits for an unanswered Stop using: its answer would hide this save's Try again.
   const stopping = waiting === null && useWaiting !== null;
   const name = waiting ? waiting.body.typed : typed ?? store.name;
-  useOnceDone(state, () => setTyped(undefined));
+  // Said to be set up until it is first saved, not again while a later save runs.
+  const [savedOnce, setSavedOnce] = useState(false);
+  useOnceDone(state, () => {
+    setTyped(undefined);
+    setSavedOnce(true);
+  });
 
   function press() {
     if (waiting) {
@@ -135,7 +140,7 @@ export function StorePanel({ store, added, stores }: { store: Store; added: bool
                     <AlertDescription>{words.saved(store.name)}</AlertDescription>
                   </Alert>
                 )}
-                {added && state.kind !== "done" && usedNow === null && (
+                {added && !savedOnce && state.kind !== "done" && usedNow === null && (
                   <Alert variant="done">
                     <AlertDescription>{words.added(store.name)}</AlertDescription>
                   </Alert>

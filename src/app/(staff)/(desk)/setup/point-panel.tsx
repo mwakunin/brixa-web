@@ -108,7 +108,12 @@ function InUse({ point, points, items, itemsFailed, onOpen, use, usedAgain, adde
   const stopping = waiting === null && waitingIn(use.state) !== null;
   const edits = waiting ? waiting.body.edits : pointEditsLeft(point, typed);
   const shown = pointShown(point, edits);
-  useOnceDone(state, () => setTyped({}));
+  // Said to be added until it is first saved, not again while a later save runs.
+  const [savedOnce, setSavedOnce] = useState(false);
+  useOnceDone(state, () => {
+    setTyped({});
+    setSavedOnce(true);
+  });
 
   function edit(patch: PointEdits) {
     // A change made back to what the record holds is dropped, so it follows the record again.
@@ -203,7 +208,7 @@ function InUse({ point, points, items, itemsFailed, onOpen, use, usedAgain, adde
             <AlertDescription>{words.saved(point.name)}</AlertDescription>
           </Alert>
         )}
-        {added && state.kind !== "done" && (
+        {added && !savedOnce && state.kind !== "done" && (
           <Alert variant="done">
             <AlertDescription>{clinic ? words.addedClinic(point.name) : words.addedTriage(point.name)}</AlertDescription>
           </Alert>

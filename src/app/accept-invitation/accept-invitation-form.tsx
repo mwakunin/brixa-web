@@ -7,8 +7,10 @@ import { formCard, OutcomeTitle, primaryAction, Problem } from "@/components/for
 import { NewPasswordFields, useNewPassword } from "@/components/new-password-fields";
 import type { paths } from "@/lib/api/schema";
 
+import { useSignOut } from "@/hooks/use-sign-out";
 import { api } from "@/lib/api/client";
 import { failureText } from "@/lib/api/refusal";
+import { useSession } from "@/lib/auth-client";
 import { acceptFailureText } from "@/lib/invitation";
 import { SIGN_IN_PATH } from "@/lib/navigation";
 import { en } from "@/strings/en";
@@ -18,11 +20,13 @@ type Accepted = paths["/invitations/accept"]["post"]["responses"][200]["content"
 /**
  * A new member of staff chooses their password; someone who already has an
  * account leaves it empty, keeps theirs, and gains the membership. The API
- * tells which happened, and the page says so, then sends them to sign in.
+ * tells which happened, and the page says so, then sends them to sign in:
+ * also when the link was used already.
  */
 export function AcceptInvitationForm({ token }: { token: string }) {
   const [pending, setPending] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [usedAlready, setUsedAlready] = useState(false);
   const [accepted, setAccepted] = useState<Accepted | null>(null);
   const newPassword = useNewPassword(() => setProblem(null));
 
@@ -34,6 +38,7 @@ export function AcceptInvitationForm({ token }: { token: string }) {
     }
     setPending(true);
     setProblem(null);
+    setUsedAlready(false);
     try {
       // No password: someone who has an account already keeps theirs.
       const { password } = newPassword;
@@ -43,6 +48,7 @@ export function AcceptInvitationForm({ token }: { token: string }) {
         return;
       }
       setProblem(acceptFailureText(response.status, error));
+      setUsedAlready(error !== undefined && "code" in error && error.code === "already_accepted");
     }
     catch (error) {
       setProblem(failureText(error));
@@ -55,7 +61,7 @@ export function AcceptInvitationForm({ token }: { token: string }) {
       <div className={formCard}>
         <OutcomeTitle>{accepted.accountCreated ? en.acceptInvitation.createdTitle : en.acceptInvitation.joinedTitle}</OutcomeTitle>
         <p>{accepted.accountCreated ? en.acceptInvitation.created(accepted.facilityName) : en.acceptInvitation.joined(accepted.facilityName)}</p>
-        <Link href={SIGN_IN_PATH} className={primaryAction}>{en.acceptInvitation.signIn}</Link>
+        <SignInNext />
       </div>
     );
   }
@@ -70,6 +76,28 @@ export function AcceptInvitationForm({ token }: { token: string }) {
       <button type="submit" disabled={pending} className={primaryAction}>
         {pending ? en.acceptInvitation.submitting : en.acceptInvitation.submit}
       </button>
+      {usedAlready && <SignInNext />}
     </form>
+  );
+}
+
+/**
+ * On to signing in. Someone signed in in this browser, such as the
+ * administrator who sent the invitation, is signed out first: the sign-in
+ * page would go straight on to their desk, not the invited person's.
+ */
+function SignInNext() {
+  const { data: session } = useSession();
+  const { signOut, state } = useSignOut();
+  if (!session)
+    return <Link href={SIGN_IN_PATH} className={primaryAction}>{en.acceptInvitation.signIn}</Link>;
+  return (
+    <>
+      <p>{en.acceptInvitation.signedInAs(session.user.name)}</p>
+      {state === "failed" && <Problem><p>{en.session.signOutFailed}</p></Problem>}
+      <button type="button" disabled={state === "pending"} onClick={() => void signOut()} className={primaryAction}>
+        {state === "pending" ? en.session.signingOut : en.acceptInvitation.signOutFirst}
+      </button>
+    </>
   );
 }
