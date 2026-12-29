@@ -58,6 +58,7 @@ export function StaffChoice({ label, hint, value, onChange, problem, disabled = 
       </select>
       {hint && <p id={hintId} className="text-sm text-muted-foreground">{hint}</p>}
       {problem && <p id={problemId} data-problem className="text-sm font-semibold text-problem-foreground">{problem}</p>}
+      {staff.data && choices.length === 0 && <p className="max-w-[420px] text-sm font-semibold">{words.nobodyElse}</p>}
       {staff.error !== null && (
         <p className="flex flex-wrap items-center gap-x-3 text-sm text-problem-foreground">
           {words.failed(failureText(staff.error))}

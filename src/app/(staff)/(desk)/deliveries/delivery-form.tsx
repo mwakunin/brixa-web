@@ -17,7 +17,7 @@ import { api } from "@/lib/api/client";
 import { failureText, unwrap } from "@/lib/api/refusal";
 import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
 import { unitName } from "@/lib/pharmacy";
-import { daysLeftIfSoon, deliveryChecked, emptyLine, grouped, refusedLine, storeSaid, storesRefusal } from "@/lib/stores";
+import { costCovers, daysLeftIfSoon, deliveryChecked, emptyLine, grouped, refusedLine, storeSaid, storesRefusal } from "@/lib/stores";
 import { cn } from "@/lib/utils";
 import { en } from "@/strings/en";
 
@@ -232,8 +232,9 @@ function LineFields({ n, line, items, today, held, problems, refusal, onChange, 
           {problems.item && <p id={`${id}-item-problem`} data-problem className="text-sm font-semibold text-problem-foreground">{words.itemProblem}</p>}
         </div>
         <TextField
-          className="w-[140px]"
+          className="w-[170px]"
           label={words.batch}
+          hint={words.batchHint}
           value={line.batchNumber}
           maxLength={60}
           disabled={held}
@@ -272,8 +273,9 @@ function LineFields({ n, line, items, today, held, problems, refusal, onChange, 
           </select>
         </div>
         <TextField
-          className="w-[150px]"
+          className="w-[190px]"
           label={words.cost}
+          hint={costCovers(line, item)}
           inputMode="decimal"
           value={line.cost}
           disabled={held}

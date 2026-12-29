@@ -2537,6 +2537,7 @@ export const en = {
     itemProblem: "Choose the item.",
     packsOf: (size: string, unit: string) => `${size} ${unit} a pack`,
     batch: "Batch",
+    batchHint: "Printed on the box, as Batch, B/N or Lot.",
     batchProblem: "A medicine needs its batch number.",
     expires: "Expires",
     expiryProblem: "A medicine needs its expiry date.",
@@ -2546,7 +2547,14 @@ export const en = {
     packs: "Packs",
     loose: (units: string) => `Loose ${units}`,
     units: "units",
-    cost: "Cost of the line",
+    cost: "Total cost (KES)",
+    /** What the total covers, from what is typed, so one pack's cost is not typed for all of them. */
+    costCovers: {
+      nothingYet: "For all of them, not for one.",
+      packs: (packs: string, units: string) => `For all ${packs} packs: ${units}`,
+      onePack: (units: string) => `For the pack: ${units}`,
+      loose: (units: string) => `For ${units}`,
+    },
     costHint: "Each line's cost is in shillings, from the delivery note: 0 if it was donated.",
     costProblem: "Type the cost in shillings, 0 if donated.",
     removeLine: (n: number) => `Take line ${n} off`,
@@ -3851,6 +3859,8 @@ export const en = {
       yes: "Yes",
       no: "No",
       save: (name: string) => `Save ${name}`,
+      addedClinic: (name: string) => `${name} is added, and patients can be sent to it now. If it charges a fee or is private, choose that above and save.`,
+      addedTriage: (name: string) => `${name} is added: every new visit now joins it.`,
       saved: (name: string) => `${name} is saved.`,
       stop: (name: string) => `Stop using ${name}`,
       stopHelp: "Not used any more? Patients are no longer sent here. It stays in the records, and can be used again.",
@@ -3887,6 +3897,7 @@ export const en = {
     store: {
       kinds: { pharmacy: "Pharmacy store", main: "Main store", ward: "Ward store", other: "Store" },
       save: (name: string) => `Save ${name}`,
+      added: (name: string) => `${name} is set up. Next, load its opening stock from Stock.`,
       saved: (name: string) => `${name} is saved.`,
       stop: (name: string) => `Stop using ${name}`,
       stopHelp: "Not used any more? A store that still holds stock stays in use until it is written off.",
@@ -3910,6 +3921,7 @@ export const en = {
   staffChoice: {
     choose: "Choose who",
     reading: "Reading the staff's names…",
+    nobodyElse: "Nobody else works here yet. The administrator can invite someone on Staff.",
     failed: (why: string) => `The staff's names could not be read: ${why}`,
   },
   writes: {

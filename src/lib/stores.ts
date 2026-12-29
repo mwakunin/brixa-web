@@ -95,6 +95,18 @@ export function unitsCounted(quantity: number, unit: string): string {
   return `${grouped(quantity)} ${unitName(unit, quantity)}`;
 }
 
+/** What a delivery line's total cost covers, by what is typed so far: "For all 5 packs: 500 tablets". */
+export function costCovers(line: Pick<LineDraft, "quantity" | "inPacks">, item: Pick<ItemListed, "baseUnit" | "packSize"> | undefined): string {
+  const said = en.deliveries.costCovers;
+  const count = countTyped(line.quantity);
+  if (!item || count === null)
+    return said.nothingYet;
+  if (!line.inPacks)
+    return said.loose(unitsCounted(count, item.baseUnit));
+  const units = unitsCounted(count * item.packSize, item.baseUnit);
+  return count === 1 ? said.onePack(units) : said.packs(grouped(count), units);
+}
+
 /** The days before its expiry within which a batch is received with a warning: the API's (`EXPIRY_WARNING_DAYS`). */
 const WARNING_DAYS = 90;
 

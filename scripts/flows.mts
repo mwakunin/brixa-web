@@ -8611,7 +8611,8 @@ const storesFlow: Flow = {
       await delivery().getByLabel("Expires", { exact: true }).fill(expires);
       await delivery().getByLabel("How many").fill("30");
       await delivery().getByLabel("Counted in").selectOption("loose");
-      await delivery().getByLabel("Cost of the line").fill("1,500.50");
+      await delivery().getByLabel("Total cost (KES)").fill("1,500.50");
+      await delivery().getByText("For 30 tablets", { exact: true }).waitFor();
     };
     const inDays = (days: number) => new Date(Date.now() + 3 * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
 
@@ -8689,7 +8690,7 @@ const storesFlow: Flow = {
       await page.waitForURL("**/stock");
       await header.getByRole("link", { name: "Deliveries" }).click();
       await page.waitForURL("**/deliveries");
-      expect("the supplier, the batch and its cost", [await delivery().getByLabel("Supplier").inputValue(), await delivery().getByLabel("Batch", { exact: true }).inputValue(), await delivery().getByLabel("Cost of the line").inputValue()], [supplier, batch, "1,500.50"]);
+      expect("the supplier, the batch and its cost", [await delivery().getByLabel("Supplier").inputValue(), await delivery().getByLabel("Batch", { exact: true }).inputValue(), await delivery().getByLabel("Total cost (KES)").inputValue()], [supplier, batch, "1,500.50"]);
     });
 
     await step("a batch with 60 days left is told before it is received; a lost answer is tried again under one key, and it is received once", async () => {
@@ -11058,6 +11059,7 @@ const setupFlow: Flow = {
       await alert(page, "No answer: the connection dropped").waitFor();
       await form.getByRole("button", { name: "Try again" }).click();
       await panel.getByText("0 waiting").waitFor();
+      await panel.getByText(`${CLINIC} is added, and patients can be sent to it now.`).waitFor();
       await stop();
       expect("sent twice under one key", [keys.length, new Set(keys).size], [2, 1]);
       expect("added once, a clinic in use", (await ours()).map(one => [one.kind, one.isActive, one.consultationItemId, one.emergencyArea]), [["consultation", true, null, false]]);
@@ -11069,6 +11071,7 @@ const setupFlow: Flow = {
       await panel.getByRole("group", { name: "Emergency area" }).getByRole("button", { name: "Yes" }).click();
       await panel.getByRole("button", { name: `Save ${CLINIC}` }).click();
       await panel.getByText(`${CLINIC} is saved.`).waitFor();
+      expect("no longer said to be just added", await panel.getByText(`${CLINIC} is added`).count(), 0);
       expect("the fee and the mark, saved", (await ours()).map(one => [one.consultationItemId, one.emergencyArea]), [[fee.id, true]]);
       const row = list("Triage and clinics").getByRole("listitem").filter({ hasText: CLINIC });
       await row.getByText("Emergency area").waitFor();
