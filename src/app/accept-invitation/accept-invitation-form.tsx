@@ -87,8 +87,11 @@ export function AcceptInvitationForm({ token }: { token: string }) {
  * page would go straight on to their desk, not the invited person's.
  */
 function SignInNext() {
-  const { data: session } = useSession();
+  const { data: session, isPending } = useSession();
   const { signOut, state } = useSignOut();
+  // Not known yet who is signed in: the link could still lead to their desk.
+  if (isPending)
+    return <button type="button" disabled className={primaryAction}>{en.acceptInvitation.signIn}</button>;
   if (!session)
     return <Link href={SIGN_IN_PATH} className={primaryAction}>{en.acceptInvitation.signIn}</Link>;
   return (

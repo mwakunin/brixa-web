@@ -654,10 +654,22 @@ const invitationFlow: Flow = {
       await page.goto(link);
       await page.getByLabel("Choose a password").fill(password);
       await page.getByLabel("Type it again").fill(password);
+      // On a slow connection, no way on to signing in shows before the page knows who is signed in.
+      let answer = () => {};
+      const held = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      await page.route("**/get-session*", async (route) => {
+        await held;
+        await route.continue();
+      });
       await page.getByRole("button", { name: "Accept the invitation" }).click();
       await page.getByRole("heading", { name: "Your account is ready" }).waitFor();
       await page.getByText("You can now work at Sample Hospital").waitFor();
+      expect("links to signing in while it is not known", await page.getByRole("link", { name: "Sign in" }).count(), 0);
+      answer();
       await page.getByText("This browser is still signed in as ").waitFor();
+      await page.unroute("**/get-session*");
       await page.getByRole("button", { name: "Sign out, then sign in" }).click();
       await page.waitForURL(url => url.pathname === "/sign-in");
       await page.getByRole("heading", { name: "Sign in" }).waitFor();
