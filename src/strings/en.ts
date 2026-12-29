@@ -2151,6 +2151,7 @@ export const en = {
       title: "Phone prompts not recorded",
       openLabel: "Open the phone prompts not recorded",
       line: (count: number) => `${count} to record`,
+      unsettled: "Open to see what the last one came to",
       checking: "Reading the phone prompts…",
       readFailed: (why: string) => `The phone prompts not recorded could not be read: ${why}`,
       help: "Safaricom answered these prompts, but Brixa could not record the answer when it came. Record each one here: a payment already recorded is never taken twice.",

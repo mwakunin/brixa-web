@@ -5,8 +5,9 @@ import { useState } from "react";
 
 import { type FindTerms, NO_TERMS, PaymentFinder } from "@/components/money/payment-finder";
 import { PaymentPanel } from "@/components/money/payment-panel";
+import { useKept } from "@/hooks/use-kept";
 import { idParam } from "@/lib/navigation";
-import { bankParam, type BankPaymentsShown } from "@/lib/payments";
+import { bankParam, type BankPaymentsShown, type UnrecordedPrompt } from "@/lib/payments";
 import { en } from "@/strings/en";
 
 import { BankPayments } from "./bank-payments";
@@ -34,6 +35,8 @@ export function Money() {
   const bank = bankParam(params.get("bank"));
   const prompts = params.get("prompts") !== null;
   const [terms, setTerms] = useState<FindTerms>(NO_TERMS);
+  // The phone prompts pressed here, as last listed: what one comes to is shown, though it has left the list or its panel was left.
+  const [pressed, setPressed] = useKept<UnrecordedPrompt[]>("money:prompts", () => []);
 
   function choose(id: string) {
     window.history.replaceState(null, "", `?payment=${id}`);
@@ -52,6 +55,7 @@ export function Money() {
       <div className="flex min-h-0 w-[340px] shrink-0 flex-col gap-4 overflow-y-auto lg:w-[380px] xl:w-[420px] 2xl:w-[460px]">
         <LeftShifts chosenId={shiftId} onChoose={chooseShift} />
         <ToCheck
+          pressed={pressed}
           chosen={shiftId || chosenId ? null : bank ? "bank" : prompts ? "prompts" : null}
           onBank={() => showBank("waiting")}
           onPrompts={() => window.history.replaceState(null, "", "?prompts=1")}
@@ -71,7 +75,7 @@ export function Money() {
           : bank
             ? <BankPayments shown={bank} onShow={showBank} onOpen={id => window.history.replaceState(null, "", `?payment=${id}&bank=${bank}`)} />
             : prompts
-              ? <UnrecordedPrompts />
+              ? <UnrecordedPrompts pressed={pressed} onPress={prompt => setPressed(known => [...known.filter(one => one.id !== prompt.id), prompt])} />
               : (
                   <section aria-label={words.thePayment} className="flex min-w-0 flex-1 flex-col items-center justify-center gap-2 rounded-xl border border-border bg-card p-6 text-center">
                     <h1 className="text-title font-bold">{words.nobodyChosen}</h1>

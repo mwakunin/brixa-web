@@ -119,6 +119,8 @@ function useAmong(names: string[], holds: (scoped: string) => boolean): string[]
 
 const awaitedIn = (scoped: string) => waitingIn(actions.get(scoped)) !== null;
 
+const unsettled = (scoped: string) => awaitedIn(scoped) || actions.unseen(scoped);
+
 const refusedUnseen = (scoped: string) => actions.get(scoped).kind === "refused" && actions.unseen(scoped);
 
 /** Which of the actions `names` are being sent or wait for their answer, kept up to date: for a list to keep their work within reach. */
@@ -129,6 +131,11 @@ export function useAwaitedAmong(names: string[]): string[] {
 /** Which of the actions `names` were refused with no screen showing it since, kept up to date: for a list to keep their work within reach until it is. */
 export function useRefusedUnseenAmong(names: string[]): string[] {
   return useAmong(names, refusedUnseen);
+}
+
+/** Which of the actions `names` wait for their answer, or came to something no screen has shown, kept up to date: for a list to keep the way to them. */
+export function useUnsettledAmong(names: string[]): string[] {
+  return useAmong(names, unsettled);
 }
 
 /** Whether the action `name` has anything to show: an answer still awaited, or one that came while no screen showed it. */
