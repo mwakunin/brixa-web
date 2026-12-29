@@ -3347,13 +3347,17 @@ const bankPaymentsFlow: Flow = {
     let missingId = "";
     const taken: string[] = [];
     const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
-    const take = (reference: string, amountCents: number) => cashier.post(`${API_URL}/payments`, { headers: as(), data: { patientId, method: "bank", reference, amountCents } });
+    // Any payment taken is kept to be reversed, one that should have been refused too.
+    const take = async (reference: string, amountCents: number) => {
+      const answered = await cashier.post(`${API_URL}/payments`, { headers: as(), data: { patientId, method: "bank", reference, amountCents } });
+      if (answered.status() === 201)
+        taken.push((await answered.json() as { id: string }).id);
+      return answered;
+    };
     const taking = async (reference: string, amountCents: number) => {
       const answered = await take(reference, amountCents);
       expect("taking a bank payment", answered.status(), 201);
-      const payment = await answered.json() as { id: string; receiptNumber: string };
-      taken.push(payment.id);
-      return payment;
+      return await answered.json() as { id: string; receiptNumber: string };
     };
     const row = (receipt: string) => page.getByRole("listitem").filter({ hasText: receipt });
     const tab = (called: RegExp) => page.getByRole("group", { name: "Show" }).getByRole("button", { name: called });
@@ -3448,7 +3452,7 @@ const bankPaymentsFlow: Flow = {
       }, { times: 1 });
       const notFound = page.getByRole("button", { name: `Mark ${sharedReceipt} not found` });
       await page.getByRole("button", { name: `Mark ${sharedReceipt} found`, exact: true }).click();
-      await lost.promise;
+      await within("the mark, sent and its answer lost", lost.promise);
       await tab(/^Found$/).click();
       await page.getByText(/^Marked found by /).first().waitFor();
       await page.getByRole("button", { name: "Try again: mark it" }).click();
@@ -3481,7 +3485,7 @@ const bankPaymentsFlow: Flow = {
         await route.fulfill({ response });
       }, { times: 1 });
       await page.getByRole("button", { name: `Mark ${sharedReceipt} found`, exact: true }).click();
-      await saved.promise;
+      await within("the mark, saved and its answer held", saved.promise);
       await tab(/^Found$/).click();
       await page.getByRole("button", { name: "Marking…" }).waitFor();
       answerThere.resolve();

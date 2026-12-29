@@ -71,7 +71,7 @@ export function BankPayments({ shown, onShow, onOpen }: { shown: BankPaymentsSho
           <Button variant="link" className="self-start" onClick={() => void list.refetch()}>{en.errors.tryAgain}</Button>
         </Alert>
       )}
-      {!data && !list.isError && <p className="text-muted-foreground">{words.checking}</p>}
+      {!data && !list.isError && <p role="status" className="text-muted-foreground">{words.checking}</p>}
       {data && (data.payments.length === 0
         ? <p className="text-secondary-foreground">{words.none[shown]}</p>
         : (

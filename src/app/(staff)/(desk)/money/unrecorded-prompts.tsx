@@ -59,8 +59,10 @@ export function UnrecordedPrompts({ pressed, onPress }: { pressed: UnrecordedPro
           <Button variant="link" className="self-start" onClick={() => void list.refetch()}>{en.errors.tryAgain}</Button>
         </Alert>
       )}
-      {!list.data && !list.isError && <p role="status" className="text-muted-foreground">{words.checking}</p>}
-      {list.data?.length === 0 && gone.length === 0 && <p className="text-secondary-foreground">{words.none}</p>}
+      {/* Always there, so what it comes to say is read out. */}
+      <p role="status" className="text-secondary-foreground empty:sr-only">
+        {list.data ? gone.length + listed.length === 0 && words.none : !list.isError && words.checking}
+      </p>
       {gone.length + listed.length > 0 && (
         <ul aria-labelledby={headingId} className="flex max-w-[1000px] flex-col gap-2">
           {[...gone, ...listed].map(prompt => (
