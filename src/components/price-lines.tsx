@@ -7,7 +7,11 @@ import { en } from "@/strings/en";
 
 const words = en.approvals.prices;
 
-/** The new prices asked for, each beside today's while the request waits: once it is decided, today's may be the new one. */
+/**
+ * The new prices asked for, each beside today's while the request waits: once
+ * it is decided, today's may be the new one. A stocked item's says what it is
+ * for one of, and its pack, so a pack's price asked for a tablet is seen.
+ */
 export function PriceLines({ lines, waits }: { lines: PriceChange["lines"]; waits: boolean }) {
   const list = usePriceList();
   const now = new Map((list.data ?? []).map(item => [item.id, item.cashPriceCents]));
@@ -34,9 +38,15 @@ export function PriceLines({ lines, waits }: { lines: PriceChange["lines"]; wait
         <tbody>
           {lines.map(line => (
             <tr key={line.billableItemId} className="border-b border-secondary align-middle">
-              <td className="py-2.5 pr-3 font-semibold">{line.name}</td>
+              <td className="py-2.5 pr-3">
+                <span className="block font-semibold">{line.name}</span>
+                {line.packSize != null && <span className="block text-sm text-muted-foreground">{en.prices.packOf(line.packSize)}</span>}
+              </td>
               {waits && <td className="py-2.5 pr-3 text-right sm:whitespace-nowrap">{priceNow(line.billableItemId)}</td>}
-              <td className="py-2.5 text-right font-semibold sm:whitespace-nowrap">{formatKes(line.unitPriceCents)}</td>
+              <td className="py-2.5 text-right sm:whitespace-nowrap">
+                <span className="font-semibold">{formatKes(line.unitPriceCents)}</span>
+                {line.baseUnit && ` ${en.prices.perUnit(line.baseUnit)}`}
+              </td>
             </tr>
           ))}
         </tbody>

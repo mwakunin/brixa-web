@@ -2606,7 +2606,7 @@ const approvalsFlow: Flow = {
     let itemName = "";
     /** What the shelf held of the batch before the flow, for the end to put back. */
     let held = 0;
-    let priced: { id: string; name: string; cashPriceCents: number }[] = [];
+    let priced: { id: string; name: string; cashPriceCents: number; baseUnit: string | null; packSize: number | null }[] = [];
     const priceRequests: string[] = [];
     const NOTE = `Flows: approvals ${RUN}`;
     const as = () => ({ "x-facility-id": facilityId, "origin": APP_URL });
@@ -2807,7 +2807,7 @@ const approvalsFlow: Flow = {
 
     await step("the administrator asks for new prices", async () => {
       admin = await elsewhereAs("admin");
-      const { items } = await ok("reading the price list", admin.get(`${API_URL}/billable-items`, { headers: as() })) as { items: { id: string; name: string; isActive: boolean; cashPriceCents: number | null }[] };
+      const { items } = await ok("reading the price list", admin.get(`${API_URL}/billable-items`, { headers: as() })) as { items: { id: string; name: string; isActive: boolean; cashPriceCents: number | null; baseUnit: string | null; packSize: number | null }[] };
       priced = items.filter(one => one.isActive && one.cashPriceCents !== null).slice(0, 2) as typeof priced;
       await askPrices(`${NOTE} dearer`, priced.map(one => ({ billableItemId: one.id, unitPriceCents: one.cashPriceCents + 10_000 })));
     });
@@ -2879,7 +2879,12 @@ const approvalsFlow: Flow = {
       await page.getByRole("columnheader", { name: "Now" }).waitFor();
       await page.getByRole("cell", { name: kes(priced[0].cashPriceCents), exact: true }).first().waitFor();
       expect("a day still to come", await page.getByText("Its day has passed").count(), 0);
-      expect("each price, now and new", (await cells()).sort(), priced.map(one => [one.name, kes(one.cashPriceCents), kes(one.cashPriceCents + 10_000)]).sort());
+      expect("each price, now and new", (await cells()).sort(), priced.map(one => [
+        // A stocked item's pack is under its name, and its new price says what it is for one of.
+        one.packSize === null ? one.name : `${one.name} Pack of ${one.packSize.toLocaleString("en-GB")}`,
+        kes(one.cashPriceCents),
+        `${kes(one.cashPriceCents + 10_000)}${one.baseUnit === null ? "" : ` per ${one.baseUnit}`}`,
+      ]).sort());
       await page.unroute(call);
       await page.getByRole("button", { name: "Wrong amount or item" }).click();
       await page.getByRole("button", { name: "Reject, with a reason" }).click();
@@ -10587,6 +10592,18 @@ const pricesFlow: Flow = {
         expect("sent three times under one key", [keys.length, new Set(keys).size, keys[0] !== undefined], [3, 1, true]);
         expect("today's price, none", (await line.getByRole("cell").nth(1).textContent())?.trim(), "No price");
         expect("its form, put away", await adding.count(), 0);
+        // Its price is for one of what it is counted in, said where it is typed and where it is approved.
+        await line.getByText("Pack of 100", { exact: true }).waitFor();
+        await line.getByText(`per ${unit}`, { exact: true }).waitFor();
+        await prices.getByLabel(`${MEDICINE}, new price in shillings per ${unit}`, { exact: true }).fill("2.50");
+        await prices.getByRole("button", { name: "Supplier's price" }).click();
+        await prices.getByRole("button", { name: "Ask for approval of 1 price" }).click();
+        const asked = desk.getByRole("region", { name: "The request", exact: true });
+        const askedLine = asked.getByRole("row").filter({ hasText: MEDICINE });
+        await askedLine.getByText("Pack of 100", { exact: true }).waitFor();
+        expect("the price asked for", (await askedLine.getByRole("cell").last().textContent())?.trim(), `KES 2.50 per ${unit}`);
+        await asked.getByRole("button", { name: "Withdraw" }).click();
+        await asked.getByText("Withdrawn", { exact: false }).first().waitFor();
         const stocked = ((await read("/stock-items")).items as { code: string; name: string; category: string; baseUnit: string; packSize: number; drug: { genericName: string } | null }[]).filter(one => one.code === MEDICINE_CODE);
         expect("kept in stock once, as typed", stocked.map(one => [one.name, one.category, one.baseUnit, one.packSize, one.drug?.genericName.toLowerCase().includes("paracetamol")]), [[MEDICINE, "drug", unit, 100, true]]);
       }

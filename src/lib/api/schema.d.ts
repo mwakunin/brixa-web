@@ -33658,6 +33658,8 @@ export interface paths {
                                 cashPriceCents: number | null;
                                 nextCashPriceCents: number | null;
                                 nextCashPriceFrom: string | null;
+                                baseUnit: string | null;
+                                packSize: number | null;
                             }[];
                         };
                     };
@@ -33771,6 +33773,8 @@ export interface paths {
                             cashPriceCents: number | null;
                             nextCashPriceCents: number | null;
                             nextCashPriceFrom: string | null;
+                            baseUnit: string | null;
+                            packSize: number | null;
                         };
                     };
                 };
@@ -34122,6 +34126,8 @@ export interface paths {
                                     code: string;
                                     name: string;
                                     unitPriceCents: number;
+                                    baseUnit: string | null;
+                                    packSize: number | null;
                                 }[];
                             }[];
                         };
@@ -34285,6 +34291,8 @@ export interface paths {
                                 code: string;
                                 name: string;
                                 unitPriceCents: number;
+                                baseUnit: string | null;
+                                packSize: number | null;
                             }[];
                         };
                     };
@@ -34475,6 +34483,8 @@ export interface paths {
                                 code: string;
                                 name: string;
                                 unitPriceCents: number;
+                                baseUnit: string | null;
+                                packSize: number | null;
                             }[];
                         };
                     };
@@ -34660,6 +34670,8 @@ export interface paths {
                                 code: string;
                                 name: string;
                                 unitPriceCents: number;
+                                baseUnit: string | null;
+                                packSize: number | null;
                             }[];
                         };
                     };
@@ -34836,6 +34848,8 @@ export interface paths {
                                 code: string;
                                 name: string;
                                 unitPriceCents: number;
+                                baseUnit: string | null;
+                                packSize: number | null;
                             }[];
                         };
                     };

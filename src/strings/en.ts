@@ -3297,7 +3297,10 @@ export const en = {
     item: "Item",
     now: "Now",
     newPrice: "New price",
-    newPriceOf: (name: string) => `${name}, new price in shillings`,
+    newPriceOf: (name: string, unit: string | null) => `${name}, new price in shillings${unit ? ` per ${unit}` : ""}`,
+    /** Beside a stocked item's price: what it is for one of, in the item's own unit, so a pack's price is not typed for a tablet's. */
+    perUnit: (unit: string) => `per ${unit}`,
+    packOf: (size: number) => `Pack of ${size.toLocaleString("en-GB")}`,
     currency: "KES",
     priceProblem: "Type the price in shillings, such as 900 or 2.50.",
     unknownItem: "An item no longer on the list",
