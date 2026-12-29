@@ -24,7 +24,10 @@ export function PendingStatus({ message }: { message: string | null }) {
   return <p role="status" className="sr-only">{message ?? ""}</p>;
 }
 
+/** One function, not one made at each render: React calls a new ref again, which took the cursor out of a field at every key. */
+const focusOnAppearing = (heading: HTMLHeadingElement | null) => heading?.focus();
+
 /** The heading of an outcome, focused when it appears so a screen reader reads it rather than nothing. */
 export function OutcomeTitle({ children }: { children: React.ReactNode }) {
-  return <h1 ref={heading => heading?.focus()} tabIndex={-1} className="text-title font-semibold">{children}</h1>;
+  return <h1 ref={focusOnAppearing} tabIndex={-1} className="text-title font-semibold">{children}</h1>;
 }

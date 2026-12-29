@@ -699,7 +699,10 @@ const invitationFlow: Flow = {
       await page.getByLabel("Code from the app").fill(wrongCode(secret));
       await page.getByRole("button", { name: "Confirm" }).click();
       await alert(page, "code is not right").waitFor();
-      await page.getByLabel("Code from the app").fill(totp(secret));
+      // Key by key, as a person types it: each key must leave the cursor in the field.
+      const code = totp(secret);
+      await page.getByLabel("Code from the app").pressSequentially(code);
+      expect("the code typed", await page.getByLabel("Code from the app").inputValue(), code);
       await page.getByRole("button", { name: "Confirm" }).click();
       await page.getByRole("heading", { name: "Keep your backup codes" }).waitFor();
       backupCodes = await page.getByRole("list", { name: "Your backup codes" }).getByRole("listitem").allInnerTexts();
