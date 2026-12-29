@@ -91,7 +91,8 @@ The administrator is emailed a link that works for 7 days. Until they join, the 
 
 *The administrator, on Setup*
 
-1. **The hospital's details.** Type the phone number and address, then press **Save the hospital's details**. Appointment reminders give this phone number, and receipts print this address.
+1. **The hospital's details.** Type the phone number and address, then press **Save the hospital's details**. Appointment reminders give this phone number, and receipts print both.
+   - **The logo and letterhead**, if the hospital has them. Open **Logo**, choose the picture, press **See it on a sample receipt**, then **Save the logo**. It shows beside the hospital's name on every screen. Do the same for **Letterhead**, with a picture of only the strip at the top of the page. It is printed across the top of every receipt, slip and report, in place of the logo, phone and address. The Reports page and the controlled drugs register, which the browser prints itself, show the hospital's name alone.
 2. **One triage point.** Press **Add a triage point or clinic** and choose Triage. Every new visit starts there. Without one, new patients join no queue.
 3. **Each clinic.** Add them one at a time, named as staff say it. Without a clinic, triage has nowhere to send patients. Leave the fee for step 7.
 4. **The emergency area**, if there is one. Open that clinic and mark it **Emergency area**. Emergencies then go straight there. Only one clinic can have this mark.

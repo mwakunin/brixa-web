@@ -7,6 +7,7 @@ import type { MpesaSettings } from "@/lib/mpesa-setup";
 import { api } from "@/lib/api/client";
 import { ApiError, EmptyAnswer, unwrap } from "@/lib/api/refusal";
 import { readAfresh } from "@/lib/api/repeat-safe";
+import { shownPicture } from "@/lib/facility-images";
 import { settingsKept } from "@/lib/mpesa-setup";
 
 import { storesKey } from "./use-stores";
@@ -24,6 +25,15 @@ export function useFacilityDetails() {
   return useQuery({
     queryKey: facilityKey,
     queryFn: async () => unwrap(api.GET("/facility")),
+  });
+}
+
+/** The hospital's logo or letterhead (`GET /facility/images/{id}`), for a page to show. It never changes under its id, so it is read once. */
+export function useFacilityPicture(id: string) {
+  return useQuery({
+    queryKey: ["facility-picture", id],
+    queryFn: async () => shownPicture(await unwrap(api.GET("/facility/images/{id}", { params: { path: { id } }, parseAs: "blob" }))),
+    staleTime: Infinity,
   });
 }
 

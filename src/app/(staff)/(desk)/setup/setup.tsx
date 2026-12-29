@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 
+import type { ImageKind } from "@/lib/facility-images";
 import type { MpesaSettings } from "@/lib/mpesa-setup";
 import type { PricedItem } from "@/lib/prices";
 import type { FacilityDetails, ServicePoint } from "@/lib/setup";
@@ -15,11 +16,13 @@ import { usePriceList, useServicePoints } from "@/hooks/use-desk";
 import { sentBody } from "@/hooks/use-repeat-safe";
 import { useAllStores, useFacilityDetails, useMpesaSettings } from "@/hooks/use-setup";
 import { failureText } from "@/lib/api/refusal";
+import { imageInUse } from "@/lib/facility-images";
 import { printedPhone } from "@/lib/phone";
 import { pharmacyInUse, pointsListed, storesListed, triageInUse } from "@/lib/setup";
 import { en } from "@/strings/en";
 
 import { FacilityPanel } from "./facility-panel";
+import { ImagePanel } from "./image-panel";
 import { MpesaPanel, SAVE_MPESA } from "./mpesa-panel";
 import { ADD_POINT, NewPointForm } from "./new-point-form";
 import { ADD_STORE, NewStoreForm } from "./new-store-form";
@@ -28,9 +31,13 @@ import { StorePanel } from "./store-panel";
 
 const words = en.setup;
 
+/** The hospital's pictures, in the list's order. */
+const IMAGES: ImageKind[] = ["logo", "letterhead"];
+
 /** What the desk has on the right. */
 type Chosen
   = | { kind: "facility" }
+    | { kind: "image"; image: ImageKind }
     | { kind: "mpesa" }
     /** `added` when it was opened by being added, for its panel to say so. */
     | { kind: "point"; id: string; added?: true }
@@ -41,7 +48,7 @@ type Chosen
 
 /**
  * The Setup desk, the administrator's (from the Rules board, unsketched): on
- * the left the hospital and its M-Pesa paybill, its triage points and clinics, its
+ * the left the hospital, its logo and letterhead and its M-Pesa paybill, its triage points and clinics, its
  * stores, and those no longer in use; on the right the one opened, or one being added.
  * The API checks every call: the desk is listed for the administrator alone.
  */
@@ -102,7 +109,7 @@ export function SetupDesk() {
     <main className="flex min-h-0 w-full flex-1 gap-5 px-6 py-4">
       <section aria-label={words.list} className="flex min-h-0 w-[300px] shrink-0 flex-col gap-3 overflow-y-auto rounded-xl border border-border bg-card p-5 lg:w-[340px] xl:w-[360px] 2xl:w-[400px]">
         {facility.data && (
-          <Part title={words.hospital} count={mpesa.data === undefined ? 1 : 2}>
+          <Part title={words.hospital} count={mpesa.data === undefined ? 3 : 4}>
             <Row
               chosen={chosen?.kind === "facility"}
               name={facility.data.name}
@@ -111,6 +118,17 @@ export function SetupDesk() {
               actionLabel={words.openOne(facility.data.name)}
               onChoose={() => setChosen({ kind: "facility" })}
             />
+            {IMAGES.map(image => (
+              <Row
+                key={image}
+                chosen={chosen?.kind === "image" && chosen.image === image}
+                name={words.images[image].title}
+                line={imageInUse(facility.data, image) ? words.images.rowInUse : words.images.rowNone}
+                action={words.open}
+                actionLabel={words.openOne(words.images[image].title)}
+                onChoose={() => setChosen({ kind: "image", image })}
+              />
+            ))}
             {mpesa.data !== undefined && (
               <Row
                 chosen={chosen?.kind === "mpesa"}
@@ -180,13 +198,15 @@ export function SetupDesk() {
           ? <NewStoreForm onAdded={(store: Store) => setChosen({ kind: "store", id: store.id, added: true })} />
           : chosen?.kind === "facility" && facility.data
             ? <FacilityPanel facility={facility.data} />
-            : chosen?.kind === "mpesa" && mpesa.data !== undefined
-              ? <MpesaPanel settings={mpesa.data} />
-              : openedPoint
-                ? <PointPanel key={openedPoint.id} point={openedPoint} added={chosen?.kind === "point" && chosen.added === true} points={allPoints} items={items} itemsFailed={prices.error !== null} onOpen={id => setChosen({ kind: "point", id })} />
-                : openedStore
-                  ? <StorePanel key={openedStore.id} store={openedStore} added={chosen?.kind === "store" && chosen.added === true} stores={allStores} />
-                  : <Empty />}
+            : chosen?.kind === "image" && facility.data
+              ? <ImagePanel key={chosen.image} kind={chosen.image} facility={facility.data} />
+              : chosen?.kind === "mpesa" && mpesa.data !== undefined
+                ? <MpesaPanel settings={mpesa.data} />
+                : openedPoint
+                  ? <PointPanel key={openedPoint.id} point={openedPoint} added={chosen?.kind === "point" && chosen.added === true} points={allPoints} items={items} itemsFailed={prices.error !== null} onOpen={id => setChosen({ kind: "point", id })} />
+                  : openedStore
+                    ? <StorePanel key={openedStore.id} store={openedStore} added={chosen?.kind === "store" && chosen.added === true} stores={allStores} />
+                    : <Empty />}
     </main>
   );
 }

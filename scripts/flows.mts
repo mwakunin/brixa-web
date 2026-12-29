@@ -10997,13 +10997,13 @@ const leftShiftFlow: Flow = {
 
 const setupFlow: Flow = {
   name: "setup",
-  about: "the administrator opens Setup and the hospital's details: told nothing has changed, refused a phone number the API does not recognise, then saves a new one alone through a lost answer under one key; adds a clinic, told what is missing first and offered no second triage point, through a lost answer; gives it a fee and makes it the emergency area, which the other clinics then name; stops using it, which takes the mark off, and uses it again; the triage point warns it is the only one; the pharmacy store, holding stock, is refused when stopped",
+  about: "the administrator opens Setup and the hospital's details: told nothing has changed, refused a phone number the API does not recognise, then saves a new one alone through a lost answer under one key; chooses a logo, told when a file is no picture, sees it on a sample receipt and saves it through a lost answer, and the header shows it; a whole page is refused as a letterhead, and a strip saved; both are taken off; adds a clinic, told what is missing first and offered no second triage point, through a lost answer; gives it a fee and makes it the emergency area, which the other clinics then name; stops using it, which takes the mark off, and uses it again; the triage point warns it is the only one; the pharmacy store, holding stock, is refused when stopped",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
     let admin: APIRequestContext | null = null;
     let facilityId = "";
-    let before = { phone: null as string | null, address: null as string | null };
+    let before = { phone: null as string | null, address: null as string | null, logoId: null as string | null, letterheadId: null as string | null };
     interface Point { id: string; name: string; kind: string; consultationItemId: string | null; emergencyArea: boolean; isActive: boolean }
     interface Item { id: string; name: string; category: string; isActive: boolean }
     const CLINIC = `Flows clinic ${RUN}`;
@@ -11080,6 +11080,79 @@ const setupFlow: Flow = {
       expect("the phone, as dialled", await phone.inputValue(), "0712 000 999");
     });
 
+    /** A made-up picture, `width` by `height`, as a file chosen from the computer. */
+    const drawn = async (name: string, width: number, height: number) => {
+      const url = await page.evaluate(([w, h]) => {
+        const canvas = Object.assign(document.createElement("canvas"), { width: w, height: h });
+        const context = canvas.getContext("2d")!;
+        context.fillStyle = "#0f766e";
+        context.fillRect(0, 0, w, h);
+        context.fillStyle = "#ffffff";
+        context.font = `${Math.round(h / 3)}px sans-serif`;
+        context.fillText("FLOWS", w / 20, h / 1.6);
+        return canvas.toDataURL("image/png");
+      }, [width, height]);
+      return { name, mimeType: "image/png", buffer: Buffer.from(url.split(",")[1], "base64") };
+    };
+    const headerLogo = page.locator("header span > img");
+
+    await step("the logo: none chosen, and a file that is no picture, each said; one chosen is seen on a sample receipt, saved through a lost answer under one key, and shown beside the hospital's name", async () => {
+      await page.getByRole("button", { name: "Open Logo", exact: true }).click();
+      const logo = region("Logo");
+      const save = logo.getByRole("button", { name: "Save the logo" });
+      await save.click();
+      await logo.getByText("Choose a picture first.").waitFor();
+      await logo.locator("input[type=file]").setInputFiles({ name: "logo.png", mimeType: "image/png", buffer: Buffer.from("not a picture") });
+      await logo.getByText("That file could not be opened as a picture.").waitFor();
+      await logo.locator("input[type=file]").setInputFiles(await drawn("flows-logo.png", 1200, 900));
+      await logo.getByRole("heading", { name: "Not saved yet: flows-logo.png" }).waitFor();
+      expect("the problem, once a picture is chosen", await logo.locator("[data-problem]").count(), 0);
+      const popup = context.waitForEvent("page");
+      await logo.getByRole("button", { name: "See it on a sample receipt" }).click();
+      const sample = await popup;
+      await sample.waitForURL(/^blob:/);
+      await sample.close();
+      expect("nothing saved by the sample", (await read("/facility")).logoId, before.logoId);
+      const { keys, bodies, stop } = await loseAnswer(url => url.href === `${API_URL}/facility/images/logo`, "PUT");
+      await save.click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      expect("another picture, not to be chosen meanwhile", await logo.locator("input[type=file]").isEnabled(), false);
+      await logo.getByRole("button", { name: "Try again" }).click();
+      await logo.getByText("The logo is saved.").waitFor();
+      await stop();
+      expect("the file field, once saved", await logo.locator("input[type=file]").inputValue(), "");
+      expect("sent twice under one key, the same picture", [keys.length, new Set(keys).size, keys[0] !== undefined, new Set(bodies.map(body => JSON.stringify(body))).size], [2, 1, true, 1]);
+      await logo.getByRole("img", { name: "The logo of Sample Hospital" }).waitFor();
+      await headerLogo.waitFor();
+      // Drawn 1200 by 900: sent, kept and shown at 400 by 300.
+      expect("the logo in the header, in its own shape", await headerLogo.evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight]), [400, 300]);
+      await page.getByRole("listitem").filter({ hasText: "Logo" }).getByText("In use").waitFor();
+    });
+
+    await step("the letterhead: a whole page is refused in the API's words, which go once another is chosen; a strip is saved; taken off, both rows say none, and the header shows the name alone", async () => {
+      await page.getByRole("button", { name: "Open Letterhead" }).click();
+      const letterhead = region("Letterhead");
+      const save = letterhead.getByRole("button", { name: "Save the letterhead" });
+      await letterhead.locator("input[type=file]").setInputFiles(await drawn("page.png", 1240, 1754));
+      await letterhead.getByRole("heading", { name: "Not saved yet: page.png" }).waitFor();
+      await save.click();
+      await alert(page, "A letterhead is a wide strip").waitFor();
+      await letterhead.locator("input[type=file]").setInputFiles(await drawn("strip.png", 2000, 300));
+      await letterhead.getByRole("heading", { name: "Not saved yet: strip.png" }).waitFor();
+      expect("the refusal of the page before it", await letterhead.getByRole("alert").count(), 0);
+      await save.click();
+      await letterhead.getByText("The letterhead is saved.").waitFor();
+      await letterhead.getByRole("img", { name: "The letterhead of Sample Hospital" }).waitFor();
+      await letterhead.getByRole("button", { name: "Take the letterhead off" }).click();
+      await letterhead.getByText("The letterhead is taken off.").waitFor();
+      await page.getByRole("button", { name: "Open Logo", exact: true }).click();
+      await region("Logo").getByRole("button", { name: "Take the logo off" }).click();
+      await region("Logo").getByText("The logo is taken off.").waitFor();
+      await headerLogo.waitFor({ state: "detached" });
+      const now = await read("/facility");
+      expect("neither in use", [now.logoId, now.letterheadId], [null, null]);
+    });
+
     await step("a clinic added empty says what is missing; added through a lost answer under one key, it is added once and opened", async () => {
       await page.getByRole("button", { name: "Add a clinic", exact: true }).click();
       const form = region("A new triage point or clinic");
@@ -11140,11 +11213,17 @@ const setupFlow: Flow = {
       expect("the pharmacy, still in use", ((await read("/stores")).stores as { name: string; isActive: boolean }[]).filter(one => one.name === "Pharmacy").map(one => one.isActive), [true]);
     });
 
-    await step("the hospital's phone and address are put back, and the clinic added is unmarked and stops being used; it stays until a re-seed", async () => {
+    await step("the hospital's phone, address and pictures are put back, and the clinic added is unmarked and stops being used; it stays until a re-seed", async () => {
       if (admin && facilityId !== "") {
         const now = await read("/facility");
         if (now.phone !== before.phone || now.address !== before.address)
           expect("putting the details back", (await admin.patch(`${API_URL}/facility`, { headers: as(), data: { phone: before.phone, address: before.address } })).status(), 200);
+        for (const [kind, was, is] of [["logo", before.logoId, now.logoId], ["letterhead", before.letterheadId, now.letterheadId]] as const) {
+          if (was === is)
+            continue;
+          const file = was && (await (await admin.get(`${API_URL}/facility/images/${was}`, { headers: as() })).body()).toString("base64");
+          expect(`putting the ${kind} back`, (await admin.put(`${API_URL}/facility/images/${kind}`, { headers: as(), data: { file } })).status(), 200);
+        }
         for (const one of (await ours()).filter(point => point.isActive || point.emergencyArea))
           expect("retiring the clinic", (await admin.patch(`${API_URL}/service-points/${one.id}`, { headers: as(), data: { isActive: false, emergencyArea: false } })).status(), 200);
       }
