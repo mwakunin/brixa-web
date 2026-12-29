@@ -161,7 +161,7 @@ There were two sessions. This first one walked boards 1 to 9. The second, on 202
   - **How to pay:** M-Pesa comes first among the choices, paybill before prompt. Both are in the API already, and cash and card stay. SHA waits for the API's SHA work, after go-live.
   - **One receipt per payment, with what is still owed:** already in the API. A payment on a bill prints what was applied and what the bill still owes.
   - **The receipt needs three things it lacks (brixa-api):** the facility's address (it prints the name, KMHFR code and county), the services or items paid for with their amounts (it prints the bill's number), and the cashier's name.
-  - **Closing alone:** already in the API. The cashier closes their own shift with the cash counted, and the system works out what should be there and the difference. M-Pesa is not in the drawer, and is matched on the M-Pesa list. A second person's sign-off is not needed for go-live.
+  - **Closing alone:** already in the API. The cashier closes their own shift with the cash counted, and the system works out what should be there and the difference. Both show only once the shift is closed, so the count is the cashier's own and not copied (the owner, 2026-12-29). M-Pesa is not in the drawer, and is matched on the M-Pesa list. A second person's sign-off is not needed for go-live.
   - **Who approves a waiver:** the in-charge, given the role that approves, which is the finance manager or the administrator. How they approve is a decision for the owner: on their own screen, as the API requires now, or recorded by the cashier after a phone call.
   - eTIMS is not needed for now.
 
