@@ -21,10 +21,11 @@ import { en } from "@/strings/en";
 const words = en.cashier.shift;
 
 /**
- * The cashier's own shift: what it has taken and what should be in the
- * drawer, closing it with the cash counted, or, with none open, opening one
- * with the float. Cash and card are taken inside it; every figure is the
- * API's, the expected cash and the variance included.
+ * The cashier's own shift: closing it with the cash counted, or, with none
+ * open, opening one with the float. Cash and card are taken inside it. The
+ * count is blind: the cash taken and what should be in the drawer are not
+ * shown until it is closed. Every figure is the API's, the expected cash and
+ * the variance included.
  */
 export function YourShift() {
   const id = useId();
@@ -124,7 +125,7 @@ interface Closing {
 
 type Close = ReturnType<typeof useRepeatSafe<Closing, Shift>>;
 
-/** The shift open now, with what it has taken, and closing it once the drawer is counted. */
+/** The shift open now, and closing it once the drawer is counted: what should be there is left out, so it cannot be copied. */
 function Takings({ shift, close }: { shift: Shift; close: Close }) {
   const today = useBusinessDate();
   const waiting = waitingIn(close.state);
@@ -134,10 +135,8 @@ function Takings({ shift, close }: { shift: Shift; close: Close }) {
   const figures = [
     { label: words.opened, value: words.openedAt(printedSince(new Date(shift.openedAt), today), formatKes(shift.openingFloatCents)) },
     { label: words.payments, value: String(shift.paymentCount) },
-    { label: words.cashTaken, value: formatKes(shift.cashCents) },
-    // Shown once there is some, so the drawer's figure is explained.
+    // Shown once there is some.
     ...(shift.cashRefundsCents > 0 ? [{ label: words.cashRefunded, value: formatKes(shift.cashRefundsCents) }] : []),
-    { label: words.inDrawer, value: formatKes(shift.expectedCashCents) },
   ];
   return (
     <>
@@ -188,7 +187,7 @@ function CloseForm({ shiftId, close, onCancel }: { shiftId: string; close: Close
     <form onSubmit={submit} noValidate className="flex flex-col gap-3 border-t border-secondary pt-3">
       <TextField
         label={words.counted}
-        hint={words.countedHint}
+        hint={`${words.countedHint} ${words.countedBlind}`}
         inputMode="numeric"
         autoComplete="off"
         value={waiting ? String(waiting.body.declaredCashCents / 100) : typed}

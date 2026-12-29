@@ -2402,16 +2402,16 @@ const cashierFlow: Flow = {
       expect("bills read", billReads, [`/encounters/${visitId}/charges`]);
     });
 
-    await step("the shift shows what should be in the drawer", async () => {
+    await step("the shift shows its float, not the cash taken nor what should be in the drawer", async () => {
       const shift = page.getByRole("region", { name: "Your shift" });
-      await shift.getByText(/^(Should be in the drawer|No shift open)$/).first().waitFor();
+      await shift.getByText(/^(Opened|No shift open)$/).first().waitFor();
       // A run stopped between closing the shift and opening the next leaves none: one is opened, as at a shift's start.
       if (await shift.getByText("No shift open").count() > 0) {
         await shift.getByLabel("Cash in the drawer now, in shillings").fill("2000");
         await shift.getByRole("button", { name: "Open my shift" }).click();
       }
-      await shift.getByText("Should be in the drawer").waitFor();
-      await shift.getByText(/^KES [\d,]+$/).first().waitFor();
+      await shift.getByText(/, float KES [\d,]+$/).waitFor();
+      expect("the figures the count is checked against", await shift.getByText(/^(Cash taken|Should be in the drawer)$/).count(), 0);
     });
 
     await step("an M-Pesa payment not chosen yet is asked for, and read out with the payments, though none is shown", async () => {
@@ -2550,13 +2550,17 @@ const cashierFlow: Flow = {
       expect("the visit, on the API's list of money due", await dueOnVisit(), undefined);
     });
 
-    await step("closing the shift with the drawer counted says it is right, and a new shift opens with its float", async () => {
+    await step("closing the shift with the drawer counted says what was expected only then, and that it is right; a new shift opens with its float", async () => {
       const shift = page.getByRole("region", { name: "Your shift" });
-      const expected = (await shift.getByText("Should be in the drawer").locator("xpath=following-sibling::dd").innerText()).replace(/^KES /, "");
+      // The screen does not say what should be there, so the API is asked.
+      const read = await context.request.get(`${API_URL}/cashier-shifts/current`, { headers: { "x-facility-id": facilityId } });
+      const expected = ((await read.json() as { shift: { expectedCashCents: number } }).shift.expectedCashCents / 100).toLocaleString("en-KE");
       await shift.getByRole("button", { name: "Close my shift and count the drawer" }).click();
+      await shift.getByText("What should be there shows then.").waitFor();
+      expect("the figures the count is checked against", await shift.getByText(/^(Cash taken|Should be in the drawer)$/).count(), 0);
       await typeInFull("the cash counted", shift.getByLabel("Cash counted in the drawer, in shillings"), `          ${expected}`);
       await shift.getByRole("button", { name: "Close my shift", exact: true }).click();
-      await shift.getByRole("status").filter({ hasText: "Your shift is closed" }).filter({ hasText: "The drawer is right." }).waitFor();
+      await shift.getByRole("status").filter({ hasText: "Your shift is closed" }).filter({ hasText: `KES ${expected} was expected.` }).filter({ hasText: "The drawer is right." }).waitFor();
       await typeInFull("the float", shift.getByLabel("Cash in the drawer now, in shillings"), "          2,000");
       await shift.getByRole("button", { name: "Open my shift" }).click();
       await shift.getByText(/^\d\d:\d\d, float KES 2,000$/).waitFor();
