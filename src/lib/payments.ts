@@ -19,10 +19,25 @@ export type Refund = paths["/refunds"]["get"]["responses"][200]["content"]["appl
 export type PaymentReversal = paths["/payment-reversals"]["get"]["responses"][200]["content"]["application/json"]["reversals"][number];
 export type Invoice = paths["/invoices/{id}"]["get"]["responses"][200]["content"]["application/json"];
 
+/** Which bank payments the Money desk lists: not looked for yet, not on the bank's statement, or found on it. */
+export type BankPaymentsShown = NonNullable<NonNullable<paths["/bank-payments"]["get"]["parameters"]["query"]>["show"]>;
+export type BankPayments = paths["/bank-payments"]["get"]["responses"][200]["content"]["application/json"];
+export type BankPayment = BankPayments["payments"][number];
+export type BankOutcome = paths["/payments/{id}/bank-checks"]["post"]["requestBody"]["content"]["application/json"]["outcome"];
+export type UnrecordedPrompt = paths["/mpesa/unrecorded-callbacks"]["get"]["responses"][200]["content"]["application/json"]["callbacks"][number];
+export type PromptOutcome = paths["/mpesa/unrecorded-callbacks/{id}/replay"]["post"]["responses"][200]["content"]["application/json"]["outcome"];
+
+export const BANK_PAYMENTS_SHOWN: readonly BankPaymentsShown[] = ["waiting", "not_found", "found"];
+
+/** The bank payments a `?bank=` in the address asks for; null when it asks for none. */
+export function bankParam(value: string | null): BankPaymentsShown | null {
+  return BANK_PAYMENTS_SHOWN.find(shown => shown === value) ?? null;
+}
+
 export const REVERSAL_REASONS: readonly ReversalReason[] = ["wrong_patient", "wrong_amount", "recorded_twice", "other"];
 
 /** What is wrong with a payment: each puts it right its own way. */
-export type PutRight = "reverse" | "move" | "refund" | "credit" | "release";
+export type PutRight = "reverse" | "move" | "refund" | "credit" | "release" | "allow_code";
 
 /**
  * What a search sends: the words typed, and the day when one is given. The
@@ -83,6 +98,11 @@ export function heldPayouts(payment: PaymentRecord): PaymentRefund[] {
   return payment.refunds.filter(refund => refund.payoutStartedAt !== null && refund.paidAt === null && refund.reversedAt === null);
 }
 
+/** Whether a payment's code could be allowed once more: it stands, has one from the bank or M-Pesa, and is not allowed already. */
+export function codeCanBeAllowed(payment: PaymentRecord): boolean {
+  return payment.reversedAt === null && payment.reference !== null && payment.codeAllowed === null && ["bank", "mpesa_c2b", "mpesa_stk"].includes(payment.method);
+}
+
 /** What is chosen and typed to put a payment right, kept as it is while the panel is open. */
 export interface PutRightDraft {
   choice: PutRight | null;
@@ -110,7 +130,8 @@ export type PutRightSend
     | { kind: "refund"; amountCents: number; reason: string }
     | { kind: "credit"; invoiceId: string; amountCents: number; reason: string }
     | { kind: "cancel_charge"; chargeId: string; reason: string }
-    | { kind: "release"; refundId: string; reason: string };
+    | { kind: "release"; refundId: string; reason: string }
+    | { kind: "allow_code"; reason: string };
 
 export type PutRightField = "choice" | "why" | "bill" | "line" | "payout" | "amount" | "reason";
 
@@ -124,7 +145,8 @@ export function refundAmount(draft: PutRightDraft, unallocatedCents: number): st
  * asks for a reversal, with its reason as a code; the Money desk reverses
  * it, with the reason in words. A billed charge is credited whole, its name
  * kept in the reason; one not billed yet is cancelled. A payout held is
- * released, the only one or the one chosen. The API checks the rest: an
+ * released, the only one or the one chosen. A code is allowed for one more
+ * payment, when one transfer paid for two. The API checks the rest: an
  * amount larger than what is left, a payment taken by whoever reverses it,
  * a reason too short.
  */
@@ -189,6 +211,8 @@ export function putRightFor(draft: PutRightDraft, { asks, unallocatedCents, line
         problems.reason = words.sayReason;
       return refund && reason ? { ok: true, send: { kind: "release", refundId: refund.id, reason } } : { ok: false, problems };
     }
+    case "allow_code":
+      return reason ? { ok: true, send: { kind: "allow_code", reason } } : { ok: false, problems: { reason: words.sayReason } };
   }
 }
 

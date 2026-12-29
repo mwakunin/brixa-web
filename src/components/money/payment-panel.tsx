@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { approvalsKey } from "@/hooks/use-approvals";
 import { useBusinessDate } from "@/hooks/use-business-date";
 import { accountKey, dueKey, useBills } from "@/hooks/use-cashier";
-import { paymentKey, paymentSearchKey, refundsKey, reversalsKey, toPayKey, useInvoices, usePaymentRecord } from "@/hooks/use-payments";
+import { bankPaymentsKey, paymentKey, paymentSearchKey, refundsKey, reversalsKey, toPayKey, useInvoices, usePaymentRecord } from "@/hooks/use-payments";
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { adjustmentsKey } from "@/hooks/use-waivers";
 import { api } from "@/lib/api/client";
@@ -25,7 +25,7 @@ import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
 import { printedSince } from "@/lib/dates";
 import { documentFailureText, documentTab, openDocument } from "@/lib/documents";
 import { centsFromShillings, formatKes } from "@/lib/money";
-import { creditLines, emptyPutRight, heldPayouts, liveAllocations, putRightFor, refundAmount, REVERSAL_REASONS, unbilledCharges } from "@/lib/payments";
+import { codeCanBeAllowed, creditLines, emptyPutRight, heldPayouts, liveAllocations, putRightFor, refundAmount, REVERSAL_REASONS, unbilledCharges } from "@/lib/payments";
 import { en } from "@/strings/en";
 
 const words = en.money;
@@ -68,6 +68,9 @@ async function sendPutRight(paymentId: string, send: PutRightSend, key: string, 
     case "release":
       await unwrap(api.POST("/refunds/{id}/release-payout", { params: { path: { id: send.refundId } }, headers, signal, body: { reason: send.reason } }));
       break;
+    case "allow_code":
+      await unwrap(api.POST("/payments/{id}/code-allowances", { ...payment, body: { reason: send.reason } }));
+      break;
   }
   return send.kind;
 }
@@ -77,7 +80,8 @@ async function sendPutRight(paymentId: string, send: PutRightSend, key: string, 
  * finance or the administrator reverses it, takes it off the wrong bill,
  * asks to give money back, asks for a credit note on a wrong charge or
  * cancels one not billed yet, or releases a payout a cashier started and
- * cannot finish. A refund paid out prints its slip again here. At
+ * cannot finish, or allows its code once more when one transfer paid for
+ * two. A refund paid out prints its slip again here. At
  * the cashier (`asks`), the cashier asks to reverse it or to give money
  * back, and finance or the in-charge decides under Approvals.
  *
@@ -90,7 +94,7 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
   id: string;
   /** At the cashier: asking, never doing. */
   asks: boolean;
-  /** The way back to the search, where there is one. */
+  /** The way back to the search, or to the list it was opened from, where there is one. */
   onBack?: () => void;
   backLabel?: string;
 }) {
@@ -136,6 +140,7 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
       void queryClient.invalidateQueries({ queryKey: ["invoices"] });
       void queryClient.invalidateQueries({ queryKey: ["encounters"] });
       void queryClient.invalidateQueries({ queryKey: toPayKey });
+      void queryClient.invalidateQueries({ queryKey: bankPaymentsKey });
       // What the patient owes, and the credit they hold, at the cashier.
       const patientId = queryClient.getQueryData<PaymentRecord>(paymentKey(id))?.patient?.id;
       if (patientId)
@@ -224,6 +229,7 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
         ...(allocations.length > 0 || payment.encounterId ? ["credit" as const] : []),
         // A payout a cashier started and cannot finish.
         ...(held.length > 0 ? ["release" as const] : []),
+        ...(codeCanBeAllowed(payment) ? ["allow_code" as const] : []),
       ];
   // A reversal already asked for is decided in Approvals, not asked for again.
   const choices = payment.reversalRequestId ? offered.filter(choice => choice !== "reverse") : offered;
@@ -249,7 +255,9 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
               ? (chosenLine ? words.credit(formatKes(chosenLine.amountCents)) : chosenCharge ? words.cancelCharge(formatKes(chosenCharge.amountCents)) : words.creditBare)
               : shown.choice === "release"
                 ? (chosenPayout ? words.release(formatKes(chosenPayout.amountCents)) : words.releaseBare)
-                : words.choose;
+                : shown.choice === "allow_code"
+                  ? words.allowCode
+                  : words.choose;
 
   function print(documentId: string) {
     setPrintProblem(null);
@@ -303,6 +311,16 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
         <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
           <Fact label={words.how}>{howPaid(payment)}</Fact>
           <Fact label={words.takenBy}>{words.takenAt(payment.receivedByName ?? "", printedSince(new Date(payment.receivedAt), today))}</Fact>
+          {!asks && payment.method === "bank" && (
+            <Fact label={words.onStatement}>
+              {payment.bankCheck
+                ? words.statementChecks[payment.bankCheck.outcome](payment.bankCheck.byName ?? words.someone, printedSince(new Date(payment.bankCheck.at), today))
+                : words.notChecked}
+            </Fact>
+          )}
+          {!asks && payment.codeAllowed && (
+            <Fact label={words.theCode}>{words.codeAllowed(payment.codeAllowed.byName ?? words.someone, printedSince(new Date(payment.codeAllowed.at), today))}</Fact>
+          )}
           <Fact label={words.towards}>
             {allocations.length === 0 ? words.noBill : allocations.map(allocation => <span key={allocation.id} className="block">{words.towardsBill(allocation.invoiceNumber ?? "", formatKes(allocation.amountCents))}</span>)}
           </Fact>
@@ -433,6 +451,9 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
                 )}
                 <TextField label={words.why} hint={words.releaseHint} autoComplete="off" maxLength={REASON_MAX} value={shown.reason} problem={problems.reason} onChange={event => change({ reason: event.target.value })} />
               </>
+            )}
+            {shown.choice === "allow_code" && (
+              <TextField label={words.why} hint={words.allowCodeHint} autoComplete="off" maxLength={REASON_MAX} value={shown.reason} problem={problems.reason} onChange={event => change({ reason: event.target.value })} />
             )}
           </fieldset>
         )}

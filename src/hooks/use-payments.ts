@@ -2,6 +2,8 @@
 
 import { useQueries, useQuery } from "@tanstack/react-query";
 
+import type { BankPaymentsShown } from "@/lib/payments";
+
 import { api } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/refusal";
 
@@ -16,6 +18,8 @@ export const invoiceKey = (id: string) => ["invoices", id] as const;
 export const refundsKey = ["refunds"] as const;
 export const reversalsKey = ["payment-reversals"] as const;
 export const toPayKey = ["refunds", "to-pay"] as const;
+export const bankPaymentsKey = ["bank-payments"] as const;
+export const unrecordedPromptsKey = ["mpesa", "unrecorded-prompts"] as const;
 
 /**
  * Payments found (`GET /payments`), at most 20, newest first. Audited and
@@ -87,5 +91,26 @@ export function useRefundsToPay() {
     queryKey: toPayKey,
     queryFn: async () => (await unwrap(api.GET("/refunds", { params: { query: { toPay: "true" } } }))).refunds
       .toSorted((a, b) => (a.decidedAt ?? a.requestedAt).localeCompare(b.decidedAt ?? b.requestedAt)),
+  });
+}
+
+/**
+ * Bank payments to look for on the bank's statement, at most 100, with how
+ * many wait and how many were not found in all (`GET /bank-payments`).
+ */
+export function useBankPayments(show: BankPaymentsShown) {
+  return useQuery({
+    queryKey: [...bankPaymentsKey, show],
+    queryFn: async () => unwrap(api.GET("/bank-payments", { params: { query: { show } } })),
+    // Others take, mark and reverse payments meanwhile: opened, the list is as it stands.
+    refetchOnMount: "always",
+  });
+}
+
+/** What Safaricom said of prompts to a phone that could not be recorded as it came, oldest first (`GET /mpesa/unrecorded-callbacks`). */
+export function useUnrecordedPrompts() {
+  return useQuery({
+    queryKey: unrecordedPromptsKey,
+    queryFn: async () => (await unwrap(api.GET("/mpesa/unrecorded-callbacks"))).callbacks,
   });
 }
