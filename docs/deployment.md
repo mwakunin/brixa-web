@@ -17,7 +17,7 @@ The app and the API must be two hosts under **one registrable domain**, for exam
 
 | Where | Setting | Value |
 |---|---|---|
-| App, when it is built | `NEXT_PUBLIC_API_URL` | The API's HTTPS origin, such as `https://api.<domain>`. It is built into the app's code, so changing it means building again |
+| App, when it is built | `NEXT_PUBLIC_API_URL` | The API's HTTPS origin, such as `https://api.<domain>`. It is built into the app's code, and into the header that says where its pages may send anything (`src/lib/security-headers.ts`), so changing it means building again |
 | API | `APP_URL` | The app's exact origin, such as `https://app.<domain>`. The API's CORS and Better Auth trust this origin and no other, and links in emails point to it |
 | API | `BETTER_AUTH_URL` | The API's own HTTPS URL |
 

@@ -349,6 +349,7 @@ It holds up to 10,000 patients, in one file. If the register is longer, speak to
 | The first administrator's email was typed wrong | The same button: correct the address, then send. The old link stops working |
 | A staff invitation was lost, expired or sent to the wrong address | On Staff, open the invitation. Press **Withdraw invitation** if it still works, then send a new one |
 | Someone wants to change their password | They press their own name at the top of the screen. It asks for the password they use now, and signs out their other devices |
+| Someone is asked to sign in again during the day | A sign-in lasts 12 hours, then ends by itself, so a shared computer is never left open for days. They sign in again and come back to the page they were on |
 | Someone forgot their password | They press the forgotten password link on the sign-in page. The email's link works for one hour |
 | Someone lost their phone | They press **Use a backup code instead** when asked for a code |
 | Someone lost their phone and their backup codes | They ask Brixa support, who first call a number they already have, to be sure it is really them. Then on Hospitals, support presses **Reset someone's two-step sign-in**. The person signs in with their password and sets up the app again. If support's screen says no answer came, call the person before pressing **Try again**: once they have set up the new app, pressing it takes that one off too. If they have, reload the page instead, which clears the form |
