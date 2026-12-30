@@ -6,6 +6,14 @@ import { createAuthClient } from "better-auth/react";
 import { API_URL } from "@/lib/env";
 
 /**
+ * How often an open page asks whether its sign-in still holds. Otherwise it
+ * asks only when the tab is looked at again, and a patient or a report left
+ * showing would stay on the screen after the sign-in ended. Asking never
+ * makes a sign-in last longer: the API ends it 12 hours from its start.
+ */
+const SESSION_CHECK_SECONDS = 5 * 60;
+
+/**
  * Better Auth, talking to the API where it lives.
  *
  * Accounts are invite-only: there is no sign-up here, only sign-in and
@@ -20,6 +28,7 @@ import { API_URL } from "@/lib/env";
 export const authClient = createAuthClient({
   baseURL: API_URL,
   fetchOptions: { credentials: "include" },
+  sessionOptions: { refetchInterval: SESSION_CHECK_SECONDS },
   // The account's role, which only tells Brixa support from everyone else: a role at a hospital comes from the membership.
   plugins: [twoFactorClient(), inferAdditionalFields({ user: { role: { type: "string", required: false, input: false } } })],
 });
