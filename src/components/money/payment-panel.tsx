@@ -81,9 +81,10 @@ async function sendPutRight(paymentId: string, send: PutRightSend, key: string, 
  * asks to give money back, asks for a credit note on a wrong charge or
  * cancels one not billed yet, or releases a payout a cashier started and
  * cannot finish, or allows its code once more when one transfer paid for
- * two. A refund paid out prints its slip again here. At
- * the cashier (`asks`), the cashier asks to reverse it or to give money
- * back, and finance or the in-charge decides under Approvals.
+ * two. Its receipt prints again here, until the payment is reversed, and so
+ * does the slip of a refund paid out. At the cashier (`asks`), the cashier
+ * asks to reverse it or to give money back, and finance or the in-charge
+ * decides under Approvals.
  *
  * One press sends what is chosen, repeat-safe: with no answer, it is held
  * as sent, and the only way on is Try again. The API refuses a reversal by
@@ -309,6 +310,12 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
           </Alert>
         )}
         <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
+          {/* A reversed payment's receipt no longer counts: it is not offered. */}
+          {!payment.reversedAt && (
+            <Fact label={words.itsReceipt}>
+              <Button variant="link" onClick={() => print(payment.documentId)}>{words.print(payment.receiptNumber)}</Button>
+            </Fact>
+          )}
           <Fact label={words.how}>{howPaid(payment)}</Fact>
           <Fact label={words.takenBy}>{words.takenAt(payment.receivedByName ?? "", printedSince(new Date(payment.receivedAt), today))}</Fact>
           {!asks && payment.method === "bank" && (
@@ -335,7 +342,7 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
                       : words.refundLine(formatKes(refund.amountCents), words.refundStates[refundState(refund)])}
                     {/* Its slip, for the patient to sign, printed again. */}
                     {refund.paidAt && !refund.reversedAt && refund.documentId && refund.number && (
-                      <Button variant="link" onClick={() => print(refund.documentId!)}>{words.printSlip(refund.number)}</Button>
+                      <Button variant="link" onClick={() => print(refund.documentId!)}>{words.print(refund.number)}</Button>
                     )}
                   </span>
                 ))}

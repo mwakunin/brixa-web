@@ -1829,7 +1829,7 @@ export const en = {
     work: "The cashier's work",
     pageTitle: "Cashier",
     findPayment: "Find a payment",
-    findHelp: "To put a payment right: reverse one recorded by mistake, or give money back.",
+    findHelp: "To print a receipt again, or to put a payment right: reverse one recorded by mistake, or give money back.",
     refunds: {
       toPayOut: "To pay out",
       approvedBy: (name: string, when: string) => `Approved by ${name}, ${when}`,
@@ -2193,7 +2193,7 @@ export const en = {
     reversedBadge: "Reversed",
     methods: { cash: "Cash", card: "Card", bank: "Bank", mpesa_c2b: "M-Pesa", mpesa_stk: "M-Pesa" },
     nobodyChosen: "No payment chosen",
-    nobodyChosenHelp: "Find a payment on the left by its receipt, its M-Pesa code, or the patient, to put it right.",
+    nobodyChosenHelp: "Find a payment on the left by its receipt, its M-Pesa code, or the patient, to print its receipt again or put it right.",
     thePayment: "The payment",
     checking: "Reading the payment…",
     readFailed: (why: string) => `The payment could not be read: ${why}`,
@@ -2210,7 +2210,9 @@ export const en = {
     refundLine: (amount: string, state: string) => `${amount}, ${state}`,
     refundStates: { pending: "waiting for approval", approved: "approved, to pay out", paid: "paid out", rejected: "rejected", withdrawn: "withdrawn", undone: "undone" },
     beingPaidOut: (name: string, when: string) => `being paid out by ${name} since ${when}`,
-    printSlip: (number: string) => `Print ${number}`,
+    itsReceipt: "Receipt",
+    /** A receipt or a refund's slip, printed again by its number. */
+    print: (number: string) => `Print ${number}`,
     reversed: (when: string) => `Reversed ${when}`,
     reversedHelp: "Its receipt no longer counts, and what it paid is owed again. Nothing more can be done with it.",
     reversalWaits: "A request to reverse it is waiting for approval.",

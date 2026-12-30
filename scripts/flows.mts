@@ -3084,7 +3084,7 @@ const moneyFlow: Flow = {
       expect(what, answered.status(), status);
       return answered.json();
     };
-    const paymentNow = async (id: string) => ok("reading the payment", cashier!.get(`${API_URL}/payments/${id}`, { headers: as() })) as Promise<{ reversedAt: string | null; reversalRequestId: string | null; unallocatedCents: number; allocations: { id: string; reversedAt: string | null }[] }>;
+    const paymentNow = async (id: string) => ok("reading the payment", cashier!.get(`${API_URL}/payments/${id}`, { headers: as() })) as Promise<{ documentId: string; reversedAt: string | null; reversalRequestId: string | null; unallocatedCents: number; allocations: { id: string; reversedAt: string | null }[] }>;
     const find = async (typed: string, on = "") => {
       await page.getByLabel("Receipt number, M-Pesa code, or the patient's number or name").fill(typed);
       await page.getByLabel("Paid on").fill(on);
@@ -3133,6 +3133,17 @@ const moneyFlow: Flow = {
       await page.getByRole("button", { name: "Recorded by mistake", exact: true }).click();
       await page.getByRole("button", { name: "Ask to reverse the payment of KES 200" }).click();
       await page.getByText("Choose why.").waitFor();
+    });
+
+    await step("the cashier prints its receipt again from the payment found", async () => {
+      const [receipt, read] = await Promise.all([
+        context.waitForEvent("page"),
+        page.waitForResponse(response => response.request().method() === "GET" && response.url().endsWith("/pdf")),
+        page.getByRole("button", { name: /^Print RCT-/ }).click(),
+      ]);
+      expect("the document read", [read.status(), read.url()], [200, `${API_URL}/documents/${(await paymentNow(mistakeId)).documentId}/pdf`]);
+      await receipt.waitForURL(/^blob:/);
+      await receipt.close();
     });
 
     await step("the cashier asks for it to be reversed, through a lost answer under one key", async () => {
@@ -3218,6 +3229,7 @@ const moneyFlow: Flow = {
       await finance.getByRole("status").filter({ hasText: "The payment is reversed." }).waitFor();
       await finance.getByText(/^Reversed /).waitFor();
       expect("no way to put it right again", await finance.getByRole("group", { name: "What is wrong?" }).count(), 0);
+      expect("its receipt, no longer offered", await finance.getByRole("button", { name: /^Print RCT-/ }).count(), 0);
       expect("the payment, reversed", (await paymentNow(mistakeId)).reversedAt !== null, true);
 
       // A charge on the other's bill is credited, whole.
