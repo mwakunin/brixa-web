@@ -3135,7 +3135,14 @@ const moneyFlow: Flow = {
       await page.getByText("Choose why.").waitFor();
     });
 
-    await step("the cashier prints its receipt again from the payment found", async () => {
+    await step("the cashier prints its receipt again from the payment found, told once, at once, when the connection is gone", async () => {
+      await context.setOffline(true);
+      const [none] = await Promise.all([context.waitForEvent("page"), page.getByRole("button", { name: /^Print RCT-/ }).click()]);
+      await alert(page, "The payment could not be read again").waitFor();
+      if (!none.isClosed())
+        await none.waitForEvent("close");
+      expect("alerts on the payment", await page.getByRole("region", { name: "The payment" }).getByRole("alert").count(), 1);
+      await context.setOffline(false);
       const [receipt, read] = await Promise.all([
         context.waitForEvent("page"),
         page.waitForResponse(response => response.request().method() === "GET" && response.url().endsWith("/pdf")),
@@ -3225,24 +3232,46 @@ const moneyFlow: Flow = {
       await again.waitFor();
       await rows.filter({ hasText: referenceTwo }).click();
       await heading(finance).filter({ hasText: "KES 200" }).waitFor();
+      let papers = 0;
+      const countPapers = (request: { url: () => string }) => { papers += request.url().endsWith("/pdf") ? 1 : 0; };
+      financeContext.on("request", countPapers);
+      context.on("request", countPapers);
+      // Finance presses its receipt too, on a slow connection: the payment is read before the reversal, and answered after it.
+      const paymentRead = `${API_URL}/payments/${mistakeId}`;
+      let answerLate = () => {};
+      const answeredLate = new Promise<void>(resolve => (answerLate = resolve));
+      let readBefore = () => {};
+      const before = new Promise<void>(resolve => (readBefore = resolve));
+      await finance.route(paymentRead, async (route) => {
+        const answer = await route.fetch();
+        readBefore();
+        await answeredLate;
+        await route.fulfill({ response: answer });
+      }, { times: 1 });
+      const [slow] = await Promise.all([financeContext.waitForEvent("page"), finance.getByRole("button", { name: /^Print RCT-/ }).click()]);
+      await before;
       await finance.getByRole("button", { name: "Recorded by mistake", exact: true }).click();
       await finance.getByRole("button", { name: "Wrong patient", exact: true }).click();
       await finance.getByLabel("Anything to add (needed for Other)").fill("Flows: another patient's");
       await finance.getByRole("button", { name: "Reverse the payment of KES 200" }).click();
       await finance.getByRole("status").filter({ hasText: "The payment is reversed." }).waitFor();
       await finance.getByText(/^Reversed /).waitFor();
+      const late = finance.waitForResponse(paymentRead);
+      answerLate();
+      await (await late).finished();
+      if (!slow.isClosed())
+        await slow.waitForEvent("close");
+      await finance.getByText(/^Reversed /).waitFor();
       expect("no way to put it right again", await finance.getByRole("group", { name: "What is wrong?" }).count(), 0);
       expect("its receipt, no longer offered", await finance.getByRole("button", { name: /^Print RCT-/ }).count(), 0);
       expect("the payment, reversed", (await paymentNow(mistakeId)).reversedAt !== null, true);
       // The cashier's screen does not know yet: the press says so, and no receipt marked VOID opens.
-      let papers = 0;
-      const countPapers = (request: { url: () => string }) => { papers += request.url().endsWith("/pdf") ? 1 : 0; };
-      context.on("request", countPapers);
       const [tab] = await Promise.all([context.waitForEvent("page"), again.click()]);
       await page.getByText(/^Reversed /).waitFor();
       if (!tab.isClosed())
         await tab.waitForEvent("close");
       context.off("request", countPapers);
+      financeContext.off("request", countPapers);
       expect("receipts opened, and still offered", [papers, await again.count()], [0, 0]);
 
       // A charge on the other's bill is credited, whole.

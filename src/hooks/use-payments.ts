@@ -43,12 +43,16 @@ async function readPayment(id: string) {
 /**
  * The payment as it stands at this moment, shown wherever it is open: read
  * before its receipt or a refund's slip is printed, since another member of
- * staff may have reversed it after it was opened here.
+ * staff may have reversed it after it was opened here. A read already under
+ * way is stopped, not joined, and one begun meanwhile (a reversal made on
+ * the panel) takes this one's place, so a late answer never puts back what
+ * was there. Stopped by a second press it fails, rather than give what the
+ * panel showed before; and it says at once that the connection is gone.
  */
 export async function readPaymentNow(queryClient: QueryClient, id: string) {
-  const now = await readPayment(id);
-  queryClient.setQueryData(paymentKey(id), now);
-  return now;
+  const queryKey = paymentKey(id);
+  await queryClient.cancelQueries({ queryKey, exact: true }, { silent: true, revert: false });
+  return queryClient.fetchQuery({ queryKey, queryFn: () => readPayment(id), staleTime: 0, networkMode: "always" });
 }
 
 /**

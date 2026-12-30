@@ -267,15 +267,17 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
   async function print(documentOf: (now: PaymentRecord) => string | null) {
     setPrintProblem(null);
     const tab = documentTab();
+    // Not read: the panel says why, as for any read of it, or a second press prints instead.
+    const now = await readPaymentNow(queryClient, id).catch(() => null);
+    const documentId = now && documentOf(now);
+    if (documentId === null) {
+      tab?.close();
+      return;
+    }
     try {
-      const documentId = documentOf(await readPaymentNow(queryClient, id));
-      if (documentId === null)
-        tab?.close();
-      else
-        await openDocument(documentId, tab);
+      await openDocument(documentId, tab);
     }
     catch (error) {
-      tab?.close();
       setPrintProblem(documentFailureText(error));
     }
   }
