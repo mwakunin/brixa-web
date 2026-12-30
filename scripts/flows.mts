@@ -11128,8 +11128,9 @@ const setupFlow: Flow = {
       const failed = page.waitForEvent("requestfailed", request => request.url() === samples);
       fail();
       await failed;
+      // Its tab, opened for the sample, is closed by the app.
       if (!lateTab.isClosed())
-        await lateTab.waitForEvent("close", { timeout: 5_000 }).catch(() => lateTab.close());
+        await lateTab.waitForEvent("close", { timeout: 5_000 });
       expect("the first picture's failed sample, not said beside the other", await logo.getByRole("alert").count(), 0);
       await page.unroute(samples);
       await logo.locator("input[type=file]").setInputFiles(await drawn("flows-logo.png", 1200, 900));

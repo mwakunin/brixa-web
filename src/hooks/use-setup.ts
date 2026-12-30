@@ -8,7 +8,7 @@ import type { FacilityDetails } from "@/lib/setup";
 
 import { api } from "@/lib/api/client";
 import { ApiError, EmptyAnswer, unwrap } from "@/lib/api/refusal";
-import { putAnswer, readAfresh } from "@/lib/api/repeat-safe";
+import { inTurn, putAnswer, readAfresh } from "@/lib/api/repeat-safe";
 import { shownPicture } from "@/lib/facility-images";
 import { settingsKept } from "@/lib/mpesa-setup";
 
@@ -31,6 +31,9 @@ export function useFacilityDetails() {
   });
 }
 
+/** The reads of the hospital's details after a save, one at a time (`keepFacility`). */
+const facilityReads = new Map<string, Promise<void>>();
+
 /**
  * Reads the hospital's details afresh once a save of any of them is
  * answered: its phone and address, its logo or its letterhead. The answer
@@ -38,14 +41,18 @@ export function useFacilityDetails() {
  * may be older than another save made since, and would take a new logo off
  * the screen. The logo in the header, which is shown from the list of where
  * the person works, follows. A read refused leaves the write's outcome
- * awaited, as `keepMpesa` does.
+ * awaited, as `keepMpesa` does. Two saves answered together read in turn:
+ * the second would stop the first's read, which would then put back the
+ * logo there was before it.
  */
-export async function keepFacility(queryClient: QueryClient, key: string, signal: AbortSignal): Promise<void> {
-  const now = await readAfresh<FacilityDetails>(queryClient, key, facilityKey, () => unwrap(api.GET("/facility", { signal }))).catch((error: unknown) => {
-    throw error instanceof ApiError ? new EmptyAnswer(error.status ?? 200) : error;
+export function keepFacility(queryClient: QueryClient, key: string, signal: AbortSignal): Promise<void> {
+  return inTurn(facilityReads, "facility", async () => {
+    const now = await readAfresh<FacilityDetails>(queryClient, key, facilityKey, () => unwrap(api.GET("/facility", { signal }))).catch((error: unknown) => {
+      throw error instanceof ApiError ? new EmptyAnswer(error.status ?? 200) : error;
+    });
+    if (now)
+      await putAnswer<MyFacility[]>(queryClient, key, myFacilitiesKey, mine => mine?.map(one => (one.id === now.id ? { ...one, logoId: now.logoId } : one)));
   });
-  if (now)
-    await putAnswer<MyFacility[]>(queryClient, key, myFacilitiesKey, mine => mine?.map(one => (one.id === now.id ? { ...one, logoId: now.logoId } : one)));
 }
 
 /** The hospital's logo or letterhead (`GET /facility/images/{id}`), for a page to show. It never changes under its id, so it is read once. */
