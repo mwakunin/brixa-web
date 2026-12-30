@@ -1,6 +1,6 @@
 "use client";
 
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { type QueryClient, useQueries, useQuery } from "@tanstack/react-query";
 
 import type { BankPaymentsShown } from "@/lib/payments";
 
@@ -36,6 +36,21 @@ export function usePaymentSearch(search: { q: string; on?: string } | null) {
   });
 }
 
+async function readPayment(id: string) {
+  return unwrap(api.GET("/payments/{id}", { params: { path: { id } } }));
+}
+
+/**
+ * The payment as it stands at this moment, shown wherever it is open: read
+ * before its receipt or a refund's slip is printed, since another member of
+ * staff may have reversed it after it was opened here.
+ */
+export async function readPaymentNow(queryClient: QueryClient, id: string) {
+  const now = await readPayment(id);
+  queryClient.setQueryData(paymentKey(id), now);
+  return now;
+}
+
 /**
  * A payment and where it went (`GET /payments/{id}`): its bills, what is
  * left on it, and what was given back. Audited: read when it is opened.
@@ -43,7 +58,7 @@ export function usePaymentSearch(search: { q: string; on?: string } | null) {
 export function usePaymentRecord(id: string) {
   return useQuery({
     queryKey: paymentKey(id),
-    queryFn: async () => unwrap(api.GET("/payments/{id}", { params: { path: { id } } })),
+    queryFn: () => readPayment(id),
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
   });

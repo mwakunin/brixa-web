@@ -3219,7 +3219,10 @@ const moneyFlow: Flow = {
       await rows.nth(1).waitFor();
       expect("both payments, the newest first", (await rows.allInnerTexts()).map(text => text.includes(referenceTwo)), [true, false]);
 
-      // The mistake is reversed outright.
+      // The mistake is reversed outright, while the cashier has it open.
+      await page.goto(`${APP_URL}/cashier?payment=${mistakeId}`);
+      const again = page.getByRole("button", { name: /^Print RCT-/ });
+      await again.waitFor();
       await rows.filter({ hasText: referenceTwo }).click();
       await heading(finance).filter({ hasText: "KES 200" }).waitFor();
       await finance.getByRole("button", { name: "Recorded by mistake", exact: true }).click();
@@ -3231,6 +3234,16 @@ const moneyFlow: Flow = {
       expect("no way to put it right again", await finance.getByRole("group", { name: "What is wrong?" }).count(), 0);
       expect("its receipt, no longer offered", await finance.getByRole("button", { name: /^Print RCT-/ }).count(), 0);
       expect("the payment, reversed", (await paymentNow(mistakeId)).reversedAt !== null, true);
+      // The cashier's screen does not know yet: the press says so, and no receipt marked VOID opens.
+      let papers = 0;
+      const countPapers = (request: { url: () => string }) => { papers += request.url().endsWith("/pdf") ? 1 : 0; };
+      context.on("request", countPapers);
+      const [tab] = await Promise.all([context.waitForEvent("page"), again.click()]);
+      await page.getByText(/^Reversed /).waitFor();
+      if (!tab.isClosed())
+        await tab.waitForEvent("close");
+      context.off("request", countPapers);
+      expect("receipts opened, and still offered", [papers, await again.count()], [0, 0]);
 
       // A charge on the other's bill is credited, whole.
       await rows.filter({ hasText: referenceOne }).click();
