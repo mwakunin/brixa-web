@@ -10714,7 +10714,7 @@ const pricesFlow: Flow = {
 
 const reportsFlow: Flow = {
   name: "reports",
-  about: "finance opens Reports and sees today's takings as the API worked them out; each day chosen is read once, days typed only once shown, and too many are refused unread; the takings are saved as a file and printed, alone on the paper",
+  about: "finance opens Reports and sees today's takings as the API worked them out; each day chosen is read once, days typed only once shown, and too many are refused unread; the takings are saved as a file and printed, alone on the paper, and leave the screen by themselves once the sign-in has ended",
   async run(browser, step) {
     const { context } = await freshContext(browser);
     const page = await context.newPage();
@@ -10823,6 +10823,17 @@ const reportsFlow: Flow = {
       finally {
         await page.emulateMedia({ media: null });
       }
+    });
+
+    await step("left open and touched by nobody, the takings leave the screen within five minutes of the sign-in ending", async () => {
+      await page.clock.install();
+      await page.reload();
+      await shown();
+      await report().getByRole("row", { name: /^In all/ }).first().waitFor();
+      // As a browser does by itself, 12 hours after the sign-in.
+      await context.clearCookies();
+      await page.clock.fastForward("05:00");
+      await page.waitForURL(url => url.pathname === "/sign-in" && url.searchParams.get("next") === "/reports");
     });
 
     await step("the browsers are closed", async () => {

@@ -35479,7 +35479,7 @@ export interface paths {
         };
         /**
          * An encounter's charges
-         * @description Cancelled ones included, marked. `totalCents` counts only those still standing.
+         * @description For the roles that read the bill, each under the name the bill prints. Cancelled ones included, marked. `totalCents` counts only those still standing.
          */
         get: {
             parameters: {
