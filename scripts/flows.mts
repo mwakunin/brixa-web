@@ -11112,6 +11112,28 @@ const setupFlow: Flow = {
       const sample = await popup;
       await sample.waitForURL(/^blob:/);
       await sample.close();
+      // Another picture is chosen while this one's sample is on its way, which then fails.
+      const samples = `${API_URL}/facility/images/logo/sample`;
+      let fail = () => {};
+      const failing = new Promise<void>(resolve => (fail = resolve));
+      await page.route(samples, async (route) => {
+        await failing;
+        await route.abort("connectionreset");
+      });
+      const late = context.waitForEvent("page");
+      await logo.getByRole("button", { name: "See it on a sample receipt" }).click();
+      const lateTab = await late;
+      await logo.locator("input[type=file]").setInputFiles(await drawn("flows-other.png", 600, 600));
+      await logo.getByRole("heading", { name: "Not saved yet: flows-other.png" }).waitFor();
+      const failed = page.waitForEvent("requestfailed", request => request.url() === samples);
+      fail();
+      await failed;
+      if (!lateTab.isClosed())
+        await lateTab.waitForEvent("close", { timeout: 5_000 }).catch(() => lateTab.close());
+      expect("the first picture's failed sample, not said beside the other", await logo.getByRole("alert").count(), 0);
+      await page.unroute(samples);
+      await logo.locator("input[type=file]").setInputFiles(await drawn("flows-logo.png", 1200, 900));
+      await logo.getByRole("heading", { name: "Not saved yet: flows-logo.png" }).waitFor();
       expect("nothing saved by the sample", (await read("/facility")).logoId, before.logoId);
       const { keys, bodies, stop } = await loseAnswer(url => url.href === `${API_URL}/facility/images/logo`, "PUT");
       await save.click();
@@ -11140,9 +11162,22 @@ const setupFlow: Flow = {
       await letterhead.locator("input[type=file]").setInputFiles(await drawn("strip.png", 2000, 300));
       await letterhead.getByRole("heading", { name: "Not saved yet: strip.png" }).waitFor();
       expect("the refusal of the page before it", await letterhead.getByRole("alert").count(), 0);
+      // Its answer is lost, and the logo is changed before it is sent again: the first answer, given again, names the old logo.
+      const { keys, stop } = await loseAnswer(url => url.href === `${API_URL}/facility/images/letterhead`, "PUT");
       await save.click();
+      await alert(page, "No answer: the connection dropped").waitFor();
+      await page.getByRole("button", { name: "Open Logo", exact: true }).click();
+      await region("Logo").locator("input[type=file]").setInputFiles(await drawn("flows-second.png", 500, 500));
+      await region("Logo").getByRole("button", { name: "Save the logo" }).click();
+      await region("Logo").getByText("The logo is saved.").waitFor();
+      await page.getByRole("button", { name: "Open Letterhead" }).click();
+      await letterhead.getByRole("button", { name: "Try again" }).click();
       await letterhead.getByText("The letterhead is saved.").waitFor();
+      await stop();
+      expect("sent twice under one key", [keys.length, new Set(keys).size], [2, 1]);
       await letterhead.getByRole("img", { name: "The letterhead of Sample Hospital" }).waitFor();
+      // Drawn square, unlike the one before it.
+      expect("the logo changed meanwhile, still in the header", await headerLogo.evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight]), [400, 400]);
       await letterhead.getByRole("button", { name: "Take the letterhead off" }).click();
       await letterhead.getByText("The letterhead is taken off.").waitFor();
       await page.getByRole("button", { name: "Open Logo", exact: true }).click();

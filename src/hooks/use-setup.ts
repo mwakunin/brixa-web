@@ -2,14 +2,17 @@
 
 import { type QueryClient, useQuery } from "@tanstack/react-query";
 
+import type { MyFacility } from "@/lib/facility";
 import type { MpesaSettings } from "@/lib/mpesa-setup";
+import type { FacilityDetails } from "@/lib/setup";
 
 import { api } from "@/lib/api/client";
 import { ApiError, EmptyAnswer, unwrap } from "@/lib/api/refusal";
-import { readAfresh } from "@/lib/api/repeat-safe";
+import { putAnswer, readAfresh } from "@/lib/api/repeat-safe";
 import { shownPicture } from "@/lib/facility-images";
 import { settingsKept } from "@/lib/mpesa-setup";
 
+import { myFacilitiesKey } from "./use-my-facilities";
 import { storesKey } from "./use-stores";
 
 /*
@@ -26,6 +29,23 @@ export function useFacilityDetails() {
     queryKey: facilityKey,
     queryFn: async () => unwrap(api.GET("/facility")),
   });
+}
+
+/**
+ * Reads the hospital's details afresh once a save of any of them is
+ * answered: its phone and address, its logo or its letterhead. The answer
+ * itself is not shown: given again from the first time its key was sent, it
+ * may be older than another save made since, and would take a new logo off
+ * the screen. The logo in the header, which is shown from the list of where
+ * the person works, follows. A read refused leaves the write's outcome
+ * awaited, as `keepMpesa` does.
+ */
+export async function keepFacility(queryClient: QueryClient, key: string, signal: AbortSignal): Promise<void> {
+  const now = await readAfresh<FacilityDetails>(queryClient, key, facilityKey, () => unwrap(api.GET("/facility", { signal }))).catch((error: unknown) => {
+    throw error instanceof ApiError ? new EmptyAnswer(error.status ?? 200) : error;
+  });
+  if (now)
+    await putAnswer<MyFacility[]>(queryClient, key, myFacilitiesKey, mine => mine?.map(one => (one.id === now.id ? { ...one, logoId: now.logoId } : one)));
 }
 
 /** The hospital's logo or letterhead (`GET /facility/images/{id}`), for a page to show. It never changes under its id, so it is read once. */

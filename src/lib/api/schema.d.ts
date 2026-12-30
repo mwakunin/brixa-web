@@ -126,7 +126,7 @@ export interface paths {
         };
         /**
          * Facilities I can work in
-         * @description The facility picker. Lists the signed-in user's active memberships, one per facility, with the roles held there. A user with one membership goes straight in; a user with several picks one and sends its id in the X-Facility-Id header on every tenant request. Suspended facilities are listed so the user can see why they are locked out.
+         * @description The facility picker. Lists the signed-in user's active memberships, one per facility, with the roles held there. A user with one membership goes straight in; a user with several picks one and sends its id in the X-Facility-Id header on every tenant request. Suspended facilities are listed so the user can see why they are locked out; a suspended one's logo, like the rest of it, cannot be read.
          */
         get: {
             parameters: {
@@ -2093,7 +2093,7 @@ export interface paths {
         put?: never;
         /**
          * See how a logo or letterhead would print
-         * @description A made-up receipt with this picture at its head, marked SAMPLE. Nothing is kept.
+         * @description A made-up receipt with this picture at its head, marked SAMPLE. Nothing is kept, so an Idempotency-Key is ignored.
          */
         post: {
             parameters: {
