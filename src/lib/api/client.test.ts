@@ -5,8 +5,8 @@ import { chooseFacility, type MyFacility, settle } from "@/lib/facility";
 import { FACILITY_HEADER, facilityHeader } from "./client";
 import { IDEMPOTENCY_HEADER, madeHere, toSend } from "./repeat-safe";
 
-const main: MyFacility = { id: "f-main", name: "Sample Hospital", status: "active", membershipId: "m-main", roles: ["records_clerk"], standingIn: [] };
-const westside: MyFacility = { id: "f-west", name: "Sample Hospital, Westside", status: "active", membershipId: "m-west", roles: ["records_clerk", "cashier"], standingIn: [] };
+const main: MyFacility = { id: "f-main", name: "Sample Hospital", status: "active", membershipId: "m-main", roles: ["records_clerk"], standingIn: [], logoId: null };
+const westside: MyFacility = { id: "f-west", name: "Sample Hospital, Westside", status: "active", membershipId: "m-west", roles: ["records_clerk", "cashier"], standingIn: [], logoId: null };
 
 type OnRequest = NonNullable<typeof facilityHeader.onRequest>;
 

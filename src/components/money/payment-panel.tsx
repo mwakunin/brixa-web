@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { approvalsKey } from "@/hooks/use-approvals";
 import { useBusinessDate } from "@/hooks/use-business-date";
 import { accountKey, dueKey, useBills } from "@/hooks/use-cashier";
-import { bankPaymentsKey, paymentKey, paymentSearchKey, refundsKey, reversalsKey, toPayKey, useInvoices, usePaymentRecord } from "@/hooks/use-payments";
+import { bankPaymentsKey, paymentKey, paymentSearchKey, refundsKey, readPaymentNow, reversalsKey, toPayKey, useInvoices, usePaymentRecord } from "@/hooks/use-payments";
 import { sentBody, useRepeatSafe } from "@/hooks/use-repeat-safe";
 import { adjustmentsKey } from "@/hooks/use-waivers";
 import { api } from "@/lib/api/client";
@@ -25,7 +25,7 @@ import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
 import { printedSince } from "@/lib/dates";
 import { documentFailureText, documentTab, openDocument } from "@/lib/documents";
 import { centsFromShillings, formatKes } from "@/lib/money";
-import { codeCanBeAllowed, creditLines, emptyPutRight, heldPayouts, liveAllocations, putRightFor, refundAmount, REVERSAL_REASONS, unbilledCharges } from "@/lib/payments";
+import { codeCanBeAllowed, creditLines, emptyPutRight, heldPayouts, liveAllocations, putRightFor, receiptOf, refundAmount, REVERSAL_REASONS, slipOf, unbilledCharges } from "@/lib/payments";
 import { en } from "@/strings/en";
 
 const words = en.money;
@@ -81,9 +81,10 @@ async function sendPutRight(paymentId: string, send: PutRightSend, key: string, 
  * asks to give money back, asks for a credit note on a wrong charge or
  * cancels one not billed yet, or releases a payout a cashier started and
  * cannot finish, or allows its code once more when one transfer paid for
- * two. A refund paid out prints its slip again here. At
- * the cashier (`asks`), the cashier asks to reverse it or to give money
- * back, and finance or the in-charge decides under Approvals.
+ * two. Its receipt prints again here, until the payment is reversed, and so
+ * does the slip of a refund paid out. At the cashier (`asks`), the cashier
+ * asks to reverse it or to give money back, and finance or the in-charge
+ * decides under Approvals.
  *
  * One press sends what is chosen, repeat-safe: with no answer, it is held
  * as sent, and the only way on is Try again. The API refuses a reversal by
@@ -259,9 +260,26 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
                   ? words.allowCode
                   : words.choose;
 
-  function print(documentId: string) {
+  /**
+   * Prints the receipt, or a refund's slip, if it still counts. One reversed since the payment was opened here does
+   * not: the payment, read again, then says so on the panel, and nothing opens marked VOID.
+   */
+  async function print(documentOf: (now: PaymentRecord) => string | null) {
     setPrintProblem(null);
-    openDocument(documentId, documentTab()).catch(error => setPrintProblem(documentFailureText(error)));
+    const tab = documentTab();
+    // Not read: the panel says why, as for any read of it, or a second press prints instead.
+    const now = await readPaymentNow(queryClient, id).catch(() => null);
+    const documentId = now && documentOf(now);
+    if (documentId === null) {
+      tab?.close();
+      return;
+    }
+    try {
+      await openDocument(documentId, tab);
+    }
+    catch (error) {
+      setPrintProblem(documentFailureText(error));
+    }
   }
 
   return (
@@ -309,6 +327,12 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
           </Alert>
         )}
         <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
+          {/* A reversed payment's receipt no longer counts: it is not offered. */}
+          {receiptOf(payment) && (
+            <Fact label={words.itsReceipt}>
+              <Button variant="link" onClick={() => void print(receiptOf)}>{words.print(payment.receiptNumber)}</Button>
+            </Fact>
+          )}
           <Fact label={words.how}>{howPaid(payment)}</Fact>
           <Fact label={words.takenBy}>{words.takenAt(payment.receivedByName ?? "", printedSince(new Date(payment.receivedAt), today))}</Fact>
           {!asks && payment.method === "bank" && (
@@ -334,8 +358,8 @@ export function PaymentPanel({ id, asks, onBack, backLabel }: {
                       ? words.refundLine(formatKes(refund.amountCents), words.beingPaidOut(refund.payoutStartedByName ?? "", printedSince(new Date(refund.payoutStartedAt), today)))
                       : words.refundLine(formatKes(refund.amountCents), words.refundStates[refundState(refund)])}
                     {/* Its slip, for the patient to sign, printed again. */}
-                    {refund.paidAt && !refund.reversedAt && refund.documentId && refund.number && (
-                      <Button variant="link" onClick={() => print(refund.documentId!)}>{words.printSlip(refund.number)}</Button>
+                    {slipOf(payment, refund.id) && refund.number && (
+                      <Button variant="link" onClick={() => void print(now => slipOf(now, refund.id))}>{words.print(refund.number)}</Button>
                     )}
                   </span>
                 ))}

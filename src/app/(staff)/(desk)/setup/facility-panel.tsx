@@ -11,10 +11,10 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { WriteProblem } from "@/components/write-problem";
 import { sentBody, useOnceDone, useRepeatSafe } from "@/hooks/use-repeat-safe";
-import { facilityKey } from "@/hooks/use-setup";
+import { keepFacility } from "@/hooks/use-setup";
 import { api } from "@/lib/api/client";
 import { unwrap } from "@/lib/api/refusal";
-import { IDEMPOTENCY_HEADER, putAnswer, waitingIn } from "@/lib/api/repeat-safe";
+import { IDEMPOTENCY_HEADER, waitingIn } from "@/lib/api/repeat-safe";
 import { ADDRESS_MOST, facilityChange, facilityEditsLeft, phoneShown, setupRefusal } from "@/lib/setup";
 import { en } from "@/strings/en";
 
@@ -39,7 +39,7 @@ export function FacilityPanel({ facility }: { facility: FacilityDetails }) {
 
   const save = useRepeatSafe<Saving, FacilityDetails>(SAVE_FACILITY, async ({ key, body }, signal) => {
     const saved = await unwrap(api.PATCH("/facility", { body: body.body, headers: { [IDEMPOTENCY_HEADER]: key }, signal }));
-    await putAnswer<FacilityDetails>(queryClient, key, facilityKey, saved);
+    await keepFacility(queryClient, key, signal);
     return saved;
   });
   const { state } = save;

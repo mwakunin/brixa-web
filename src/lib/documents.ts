@@ -32,16 +32,20 @@ export function documentFailureText(error: unknown): string {
   return error instanceof TabBlocked ? en.documents.blocked : failureText(error);
 }
 
+/** Opens a printed document's PDF (`GET /documents/{id}/pdf`, audited) in `tab`, or in a new one, for the browser to print. */
+export function openDocument(documentId: string, tab: Window | null = null): Promise<void> {
+  return openPdf(() => api.GET("/documents/{id}/pdf", { params: { path: { id: documentId } }, parseAs: "blob" }), tab);
+}
+
 /**
- * Opens a printed document's PDF (`GET /documents/{id}/pdf`, audited) in
- * `tab`, or in a new one, for the browser to print. The PDF is held in
+ * Opens the PDF `read` gives in `tab`, or in a new one. It is held in
  * memory only, and let go once the tab has it. A tab given is closed if
- * the document cannot be read; with no tab to open it in, it fails with
+ * the PDF cannot be read; with no tab to open it in, it fails with
  * `TabBlocked`, so the screen can say so.
  */
-export async function openDocument(documentId: string, tab: Window | null = null): Promise<void> {
+export async function openPdf(read: () => Promise<{ data?: Blob; error?: unknown; response: Response }>, tab: Window | null): Promise<void> {
   try {
-    const { data, error, response } = await api.GET("/documents/{id}/pdf", { params: { path: { id: documentId } }, parseAs: "blob" });
+    const { data, error, response } = await read();
     if (!data)
       throw new ApiError(refusalOf(response.status, error), response.status);
     const url = URL.createObjectURL(data);

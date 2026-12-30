@@ -98,6 +98,17 @@ export function heldPayouts(payment: PaymentRecord): PaymentRefund[] {
   return payment.refunds.filter(refund => refund.payoutStartedAt !== null && refund.paidAt === null && refund.reversedAt === null);
 }
 
+/** The receipt to print, while it counts: a reversed payment's no longer does. */
+export function receiptOf(payment: PaymentRecord): string | null {
+  return payment.reversedAt === null ? payment.documentId : null;
+}
+
+/** The slip to print of a payment's refund, once it is paid out and while it counts. */
+export function slipOf(payment: PaymentRecord, refundId: string): string | null {
+  const refund = payment.refunds.find(one => one.id === refundId);
+  return refund && refund.paidAt !== null && refund.reversedAt === null ? refund.documentId : null;
+}
+
 /** Whether a payment's code could be allowed once more: it stands, has one from the bank or M-Pesa, and is not allowed already. */
 export function codeCanBeAllowed(payment: PaymentRecord): boolean {
   return payment.reversedAt === null && payment.reference !== null && payment.codeAllowed === null && ["bank", "mpesa_c2b", "mpesa_stk"].includes(payment.method);

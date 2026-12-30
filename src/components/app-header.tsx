@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 
 import { HeaderLogo } from "@/components/brand";
 import { useWorking } from "@/components/facility-gate";
+import { FacilityPicture } from "@/components/facility-picture";
 import { SignOutButton } from "@/components/sign-out-button";
 import { YourName } from "@/components/your-name";
 import { deskAt, desksFor } from "@/lib/desks";
@@ -28,7 +29,11 @@ export function AppHeader() {
   return (
     <header className="flex flex-none flex-wrap items-center gap-x-4 gap-y-1 border-b border-border bg-card px-6 py-2">
       <HeaderLogo />
-      <span className="text-muted-foreground">{facility.name}</span>
+      <span className="flex items-center gap-2.5 text-muted-foreground">
+        {/* The name beside it says whose it is. */}
+        {facility.logoId && <FacilityPicture key={facility.logoId} id={facility.logoId} alt="" className="h-10 w-auto max-w-[120px] flex-none" />}
+        {facility.name}
+      </span>
       {desks.length > 1
         ? (
             <nav aria-label={en.header.yourDesks} className="flex flex-wrap gap-1 rounded-[26px] bg-secondary p-1">
